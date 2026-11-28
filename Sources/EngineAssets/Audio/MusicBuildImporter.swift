@@ -27,6 +27,7 @@ public struct MusicBuildImporter: AssetImporter {
             throw AssetError.unreadable("not a music build: \(error)")
         }
         for problem in build.problems() { context.warn(problem) }
+        Self.checkSamples(of: build, &context)
         return ImportedAsset()
     }
 }

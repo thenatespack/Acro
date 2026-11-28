@@ -149,13 +149,13 @@ public enum CookError: Error, Equatable, CustomStringConvertible {
 }
 
 public enum AssetCooker {
-    /// Importers whose source files ship unchanged: audio is streamed, and builder files that
+    /// Importers whose source files ship unchanged: audio is streamed (synthesized `.sfx` and `.music` too), and builder files that
     /// game code reads as written at run time (data tables, behavior trees, UI layouts, dialogues…).
-    public static let shippedAsWritten: Set<String> = ["audio", "table", "behavior", "ui", "timeline", "vscript", "dialogue"]
+    public static let shippedAsWritten: Set<String> = ["audio", "table", "behavior", "ui", "timeline", "vscript", "dialogue", "sfx", "music"]
     /// Of those, the ones whose references are cooked along with them: `asset:<id>`s, and string
     /// values naming a file by its path under `Assets/` (see `pathReferences`): a dialogue's
-    /// portraits and `uiLayout`, a timeline's sounds and effects, a layout's images…
-    public static let followsReferences: Set<String> = ["timeline", "vscript", "ui", "dialogue"]
+    /// portraits and `uiLayout`, a timeline's sounds and effects, a layout's images, a song's samples…
+    public static let followsReferences: Set<String> = ["timeline", "vscript", "ui", "dialogue", "music"]
     /// Imported assets that also ship their source, which games read at run time: sprite frames
     /// and tags, tilemaps (`assets.tilemap(path:)`), path curves (`PathFollower`) and the terrain
     /// heights paths follow.

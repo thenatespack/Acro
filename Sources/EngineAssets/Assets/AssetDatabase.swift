@@ -212,6 +212,7 @@ public final class AssetDatabase {
         pack = nil
         index = LibraryIndex.load(from: Self.indexURL(project))
         if ProcessInfo.processInfo.environment["ENGINE_HOT_RELOAD"].map({ $0 != "0" && !$0.isEmpty }) == true { startWatching() }
+        registerMusicSampleSource()
     }
 
     /// A read-only database over a cooked pack (AssetPack.swift): its assets resolve from the
@@ -230,6 +231,7 @@ public final class AssetDatabase {
                 sourceHash: entry.data?.hash ?? "", size: Int64(entry.byteCount), modified: 0)
         }
         idsByPath = Dictionary(records.values.map { ($0.path, $0.id) }, uniquingKeysWith: { first, _ in first })
+        registerMusicSampleSource()
     }
 
     /// The Library index entry of `id` (what was last imported, with which settings).

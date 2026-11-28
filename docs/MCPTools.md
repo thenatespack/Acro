@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 319 tools.
+named by its id (see README › Use the editor › AI control). 320 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -41,7 +41,7 @@ optional arguments.
 | `material` | [`material.get`](#materialget), [`material.set`](#materialset) |
 | `materialGraph` | [`materialGraph.assign`](#materialgraphassign), [`materialGraph.edit`](#materialgraphedit), [`materialGraph.get`](#materialgraphget), [`materialGraph.new`](#materialgraphnew), [`materialGraph.nodes`](#materialgraphnodes), [`materialGraph.open`](#materialgraphopen), [`materialGraph.set`](#materialgraphset) |
 | `meshBuild` | [`meshBuild.edit`](#meshbuildedit), [`meshBuild.examples`](#meshbuildexamples), [`meshBuild.get`](#meshbuildget), [`meshBuild.new`](#meshbuildnew), [`meshBuild.open`](#meshbuildopen), [`meshBuild.preview`](#meshbuildpreview), [`meshBuild.set`](#meshbuildset) |
-| `music` | [`music.edit`](#musicedit), [`music.exportMidi`](#musicexportmidi), [`music.exportWav`](#musicexportwav), [`music.generate`](#musicgenerate), [`music.get`](#musicget), [`music.importMidi`](#musicimportmidi), [`music.new`](#musicnew), [`music.open`](#musicopen), [`music.play`](#musicplay), [`music.set`](#musicset), [`music.suggestChords`](#musicsuggestchords) |
+| `music` | [`music.edit`](#musicedit), [`music.exportMidi`](#musicexportmidi), [`music.exportWav`](#musicexportwav), [`music.generate`](#musicgenerate), [`music.get`](#musicget), [`music.importMidi`](#musicimportmidi), [`music.importSoundFont`](#musicimportsoundfont), [`music.new`](#musicnew), [`music.open`](#musicopen), [`music.play`](#musicplay), [`music.set`](#musicset), [`music.suggestChords`](#musicsuggestchords) |
 | `navigation` | [`navigation.bake`](#navigationbake), [`navigation.overlay`](#navigationoverlay), [`navigation.query`](#navigationquery) |
 | `net` | [`net.overlay`](#netoverlay), [`net.setConditions`](#netsetconditions), [`net.start`](#netstart), [`net.stats`](#netstats), [`net.stop`](#netstop), [`net.view`](#netview) |
 | `panel` | [`panel.close`](#panelclose), [`panel.dock`](#paneldock), [`panel.focus`](#panelfocus), [`panel.list`](#panellist), [`panel.open`](#panelopen), [`panel.popOut`](#panelpopout) |
@@ -2935,7 +2935,7 @@ Arguments:
 - `swing?`: number
 - `tempo?`: number
 - `timeSignature?`: [integer]
-- `tracks?`: [{delay?: number, instrument?: string, mute?: boolean, name: string, octave?: integer, pan?: number, pattern?: object, remove?: boolean, rename?: string, reverb?: number, snapToScale?: boolean, synth?: object, volume?: number}]
+- `tracks?`: [{delay?: number, instrument?: string, mute?: boolean, name: string, octave?: integer, pan?: number, pattern?: object, remove?: boolean, rename?: string, reverb?: number, samples?: object, snapToScale?: boolean, synth?: object, volume?: number}]
 
 Result:
 
@@ -3083,11 +3083,37 @@ Result:
 - `sections`: [{bars: integer, beats: number, chords: [object], key: string, name: string, notes: object, startsAt: [number]}]
 - `warnings`: [string]
 
+### `music.importSoundFont`
+
+**Import SoundFont** · _undoable_
+
+Lists the presets of a SoundFont 2 (.sf2) file in the project (`soundFont` or `soundFontPath`), or, with a song (`asset` or `path`) and `track`, imports one preset (`preset` name, or `bank` + `program`; default the first) as that track's sampled instrument in one undoable step: each sample is written as a WAV file (stereo pairs as one stereo file) in `folder` and the track's `samples` gets a zone per key zone with root key, key and velocity ranges, loop points and mode, tuning, attenuation as gain, pan and the volume envelope. Not imported: modulators, the filter, LFOs, the modulation envelope, exclusive classes, key-scaled envelopes and scale tuning (listed in `unsupported`). Undo restores the song; the WAV files stay. A track's `samples` plays recorded sounds instead of its synth preset (the preset still plays when a sample is missing): {zones: [{sample (a WAV, Ogg, MP3 or .sfx path under Assets/), root (note the recording plays, default C4), low / high (note range, default all), velocityLow / velocityHigh (0-127), loop (default on when loopStart or loopEnd is set), loopStart / loopEnd (frames), loopUntilRelease, tune (cents), gain (dB), pan, attack, hold, decay, sustain, release}]} (a zone can be just its path; one sample with a root plays across the whole keyboard); on a drum track {drums: {kick: "Sounds/kick.wav", snare: {sample, gain, tune}, …}} (drums without one use the synth kit). The track's `synth` tweaks (attack, decay, sustain, release, cutoff, resonance, filter envelope, vibrato, volume, octave) play on top. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `bank?`: integer
+- `folder?`: string
+- `path?`: string
+- `preset?`: string
+- `program?`: integer
+- `soundFont?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `soundFontPath?`: string
+- `track?`: string
+
+Result:
+
+- `files?`: [string]
+- `imported?`: {bank: integer, index: integer, name: string, program: integer, zoneCount?: integer}
+- `music?`: {asset: asset id, bars: integer, build: {arrangement?: [string], genre?: string, key?: string, master?: object, mood?: string, sampleRate?: integer, scale?: string (12 cases), sections?: [object], seed?: integer, swing?: number, tempo?: number, timeSignature?: [integer], tracks?: [object]}, clip: asset id, duration: number, path: string, played?: boolean, sections: [object], warnings: [string]}
+- `presets`: [{bank: integer, index: integer, name: string, program: integer, zoneCount?: integer}]
+- `unsupported?`: [string]
+
 ### `music.new`
 
 **New Music**
 
-Writes a .music file in `folder` (default: the Assets root): a whole generated song (key, tempo, sections with chord progressions, arrangement, bass, chords, arpeggio, a melody written as notes, drums) from `mood`, `genre` and `seed` (defaults happy, pop, 1; the same seed gives the same song), with optional key / scale / tempo overrides; or `build`. It imports as an audio file, so AssetDatabase.play loops it on the music bus and an AudioEmitter's `clip` can point at it. Returns the song, its sections with their chords spelled out, duration and warnings. Change it with music.edit, hear it with music.play. A .music file is a song (every key optional): key (root note name: C, F#, Bb), scale (major, naturalMinor, harmonicMinor, melodicMinor, dorian, phrygian, lydian, mixolydian, locrian, pentatonicMajor, pentatonicMinor, blues), tempo (BPM), timeSignature [beats per bar, beat unit], swing 0-1, seed, sections (each: name (intro, verse, preChorus, chorus, bridge, outro or any), bars, progression in Roman numerals, chordBeats (beats per chord without a length, default one bar), optional key/scale change, tracks {trackName: {pattern, notes, replace, mute}}), arrangement (section names in play order; empty plays each once), tracks (each: name, instrument, synth (tweaks: wave, wave2, mix2, semitones2, detune, unison, spread, pulseWidth, fm, fmRatio, fmDecay, attack, decay, sustain, release, cutoff, resonance, filterEnv, filterAttack, filterDecay, filterSustain, keyTrack, vibrato, vibratoRate, vibratoDelay, volume, reverb, octave), pattern {kind, style, rate (beats per note), octave, velocity, fill, density, seed}, volume 0-1, pan -1..1, reverb 0-1, delay 0-1, octave, snapToScale, mute), master {volume, reverbSize, reverbMix, delayBeats, delayFeedback, delayMix}. Progressions: case sets the triad (I major, i minor), ° or dim, + or aug, ø half-diminished; 7 (dominant on a major numeral), maj7, 9, sus2, sus4, add9; inversions 6, 64, 65, 43, 42 or /3 /5 /7; borrowed chords with b or # count from the major scale (bVII, bVI, bIII, iv); secondary chords V/V, V7/ii, vii°/V; a length in beats after a colon (IV:2); % repeats. Pattern kinds and styles: bass (root, rootFifth, walking, octave, pulse, sustained), chords (block, strum, stabs, offbeat, pad), arpeggio (up, down, upDown, random), melody (lyrical, busy, sparse), drums (rock, fourOnFloor, halfTime, shuffle, breakbeat, march, waltz, sparse, chip; with fills at section ends), none. Notes (a section track's explicit notes): pitch ("C4", "F#3"; on drum tracks a drum: kick, snare, clap, closedHat, openHat, lowTom, midTom, highTom, crash, ride, rim) or degree (1 = the key's root) with octave, start (beats from the section's start), length (beats), velocity 0-1. Instruments: lead, softLead, pad, bass, subBass, pluck, bell, keys, strings, organ, chipSquare, chipPulse, chipTriangle; drum kits drums, drums808, chipDrums. The file plays anywhere an audio file does (looped on the music bus by AssetDatabase.play, or an AudioEmitter's clip); it is rendered by a built-in synth as it streams.
+Writes a .music file in `folder` (default: the Assets root): a whole generated song (key, tempo, sections with chord progressions, arrangement, bass, chords, arpeggio, a melody written as notes, drums) from `mood`, `genre` and `seed` (defaults happy, pop, 1; the same seed gives the same song), with optional key / scale / tempo overrides; or `build`. It imports as an audio file, so AssetDatabase.play loops it on the music bus and an AudioEmitter's `clip` can point at it. Returns the song, its sections with their chords spelled out, duration and warnings. Change it with music.edit, hear it with music.play. A .music file is a song (every key optional): key (root note name: C, F#, Bb), scale (major, naturalMinor, harmonicMinor, melodicMinor, dorian, phrygian, lydian, mixolydian, locrian, pentatonicMajor, pentatonicMinor, blues), tempo (BPM), timeSignature [beats per bar, beat unit], swing 0-1, seed, sections (each: name (intro, verse, preChorus, chorus, bridge, outro or any), bars, progression in Roman numerals, chordBeats (beats per chord without a length, default one bar), optional key/scale change, tracks {trackName: {pattern, notes, replace, mute}}), arrangement (section names in play order; empty plays each once), tracks (each: name, instrument, synth (tweaks: wave, wave2, mix2, semitones2, detune, unison, spread, pulseWidth, fm, fmRatio, fmDecay, attack, decay, sustain, release, cutoff, resonance, filterEnv, filterAttack, filterDecay, filterSustain, keyTrack, vibrato, vibratoRate, vibratoDelay, volume, reverb, octave), pattern {kind, style, rate (beats per note), octave, velocity, fill, density, seed}, volume 0-1, pan -1..1, reverb 0-1, delay 0-1, octave, snapToScale, mute, samples (recorded sounds instead of the synth: see music.importSoundFont)), master {volume, reverbSize, reverbMix, delayBeats, delayFeedback, delayMix}. Progressions: case sets the triad (I major, i minor), ° or dim, + or aug, ø half-diminished; 7 (dominant on a major numeral), maj7, 9, sus2, sus4, add9; inversions 6, 64, 65, 43, 42 or /3 /5 /7; borrowed chords with b or # count from the major scale (bVII, bVI, bIII, iv); secondary chords V/V, V7/ii, vii°/V; a length in beats after a colon (IV:2); % repeats. Pattern kinds and styles: bass (root, rootFifth, walking, octave, pulse, sustained), chords (block, strum, stabs, offbeat, pad), arpeggio (up, down, upDown, random), melody (lyrical, busy, sparse), drums (rock, fourOnFloor, halfTime, shuffle, breakbeat, march, waltz, sparse, chip; with fills at section ends), none. Notes (a section track's explicit notes): pitch ("C4", "F#3"; on drum tracks a drum: kick, snare, clap, closedHat, openHat, lowTom, midTom, highTom, crash, ride, rim) or degree (1 = the key's root) with octave, start (beats from the section's start), length (beats), velocity 0-1. Instruments: lead, softLead, pad, bass, subBass, pluck, bell, keys, strings, organ, chipSquare, chipPulse, chipTriangle; drum kits drums, drums808, chipDrums. The file plays anywhere an audio file does (looped on the music bus by AssetDatabase.play, or an AudioEmitter's clip); it is rendered by a built-in synth as it streams.
 
 Arguments:
 

@@ -229,10 +229,12 @@ extension MusicBuild {
             if let kit = MusicDrumKit(rawValue: track.instrument) {
                 events.append(MIDIEvent(tick: 0, .programChange(channel: channel, program: MusicMIDIPrograms.drumProgram(for: kit))))
             } else {
-                if MusicInstruments(rawValue: track.instrument) == nil {
+                // A sampled instrument with a known GM program (an imported SoundFont preset) uses it.
+                let sampledProgram = track.samples?.isEmpty == false ? track.samples?.program.map { min(max($0, 0), 127) } : nil
+                if sampledProgram == nil, MusicInstruments(rawValue: track.instrument) == nil {
                     warnings.append("track \"\(track.name)\": \"\(track.instrument)\" has no General MIDI program; written as a synth lead")
                 }
-                events.append(MIDIEvent(tick: 0, .programChange(channel: channel, program: MusicMIDIPrograms.program(for: track.instrument))))
+                events.append(MIDIEvent(tick: 0, .programChange(channel: channel, program: sampledProgram ?? MusicMIDIPrograms.program(for: track.instrument))))
             }
             let volume = min(max(track.volume ?? 0.8, 0), 1)
             events.append(MIDIEvent(tick: 0, .controlChange(channel: channel, controller: 7, value: Int((volume * 127).rounded()))))

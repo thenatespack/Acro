@@ -22,7 +22,8 @@ package enum EditorBuildersAudio {
     }()
 
     static var music: EditorBuilderModule {
-        EditorBuilderModule(panelID: EditorLayout.musicBuilder, title: "Music Builder", commands: EditorMusicBuildCommands.all + EditorMusicExportCommands.all, asset: musicAsset,
+        EditorBuilderModule(panelID: EditorLayout.musicBuilder, title: "Music Builder",
+                            commands: EditorMusicBuildCommands.all + EditorMusicExportCommands.all + EditorMusicSampleCommands.all, asset: musicAsset,
                             inspector: { context in
             let session = context.session, id = context.asset
             guard session.isMusicBuildFile(id) else { return nil }
