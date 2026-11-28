@@ -2,11 +2,13 @@ import EditorCore
 import Engine
 import Foundation
 
-/// The sampled-instrument tools of the music builder: `music.importSoundFont`. (Setting a
-/// track's samples by hand is `music.edit` {tracks: [{name, samples}]}.)
+/// The sampled-instrument tools of the music builder: `music.importSoundFont`, `music.importSfz`,
+/// `music.instruments` and `music.useInstrument`. (Setting a track's samples by hand is
+/// `music.edit` {tracks: [{name, samples}]}.)
 @MainActor
 public enum EditorMusicSampleCommands {
-    public static let all: [any EditorCommand.Type] = [MusicImportSoundFontCommand.self]
+    public static let all: [any EditorCommand.Type] = [MusicImportSoundFontCommand.self, MusicImportSfzCommand.self, MusicInstrumentsCommand.self,
+                                                        MusicUseInstrumentCommand.self]
 
     static let samplesDoc = """
         A track's `samples` plays recorded sounds instead of its synth preset (the preset still plays when a sample is \

@@ -210,6 +210,7 @@ public struct AssetImporterRegistry: Sendable {
         registry.register(PrefabFileImporter())
         registry.register(TextureImporter())
         registry.register(SoundFontImporter())
+        registry.register(SFZImporter())
         registry.register(GLTFImporter())
         registry.register(AudioImporter())
         registry.register(VFXBuildImporter())

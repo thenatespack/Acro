@@ -5,9 +5,9 @@ import Foundation
 // The Music Builder: the editor tab for a `.music` file. The main area has the arrangement
 // timeline (click a block to pick its section, double-click to play from it) above the piano
 // roll of the chosen track in the chosen section (click to add or remove notes). The sidebar
-// has the song (key, scale, tempo, beats per bar, swing), Generate with a mood and genre, the
-// sections (bars and progression; suggestions for the next chord), the arrangement order, and
-// the tracks (instrument, pattern kind and style, volume, mute; Randomize, Mutate, Fill melody).
+// has the song (key, scale, tempo, beats per bar, swing), Generate with a mood and genre (and
+// optionally the built-in sampled instruments), the sections (bars and progression;
+// suggestions for the next chord), the arrangement order, and the tracks (instrument, pattern kind and style, volume, mute; Randomize, Mutate, Fill melody).
 // Every change is written to the file as one undo step (`EditorSession.applyMusicBuild`).
 
 /// The Music Builder tab for one `.music` file.
@@ -29,6 +29,8 @@ public final class MusicBuilderWorkspace {
     /// What Generate makes.
     public var mood: MusicMood = .happy
     public var genre: MusicGenre = .pop
+    /// Whether Generate plays the tracks that suit them with built-in sampled instruments.
+    public var sampled = false
     /// Export MIDI… / Export WAV… (MusicBuilderWorkspace+Export.swift).
     public let exporter = MusicExportPanel()
 
@@ -212,6 +214,9 @@ public final class MusicBuilderWorkspace {
         guard let build else { return }
         var song = MusicGenerator.song(MusicGenerateOptions(mood: mood, genre: genre, seed: build.seed &+ 1))
         song.sampleRate = build.sampleRate
+        if sampled {
+            do { try session.applyBuiltInInstruments(to: &song, genre: genre) } catch { session.log.error("Generate: \(error)") }
+        }
         selectedSection = song.sections.first { $0.name == "chorus" }?.name ?? song.sections.first?.name
         selectedTrack = song.tracks.first { $0.pattern.kind == "melody" }?.name ?? song.tracks.first?.name
         apply(song, label: "Generate Music")
@@ -369,6 +374,9 @@ public final class MusicBuilderWorkspace {
         }
         sidebar.addChild(row("Mood", moodPicker))
         sidebar.addChild(row("Genre", genrePicker))
+        let useSamples = Checkbox("Built-in instruments", isOn: sampled, name: "musicGenerateSampled") { [unowned self] on in sampled = on }
+        useSamples.tooltip = "Play the tracks that suit them with the built-in sampled instruments (piano, strings, harp, flute, drum kit…); their samples are copied into Assets/Instruments/"
+        sidebar.addChild(useSamples)
         let generate = Button("Generate Song", role: .primary, name: "musicGenerate") { [unowned self] in generate() }
         generate.command = MusicGenerateCommand.id.rawValue
         generate.tooltip = "Replace the song with a new one in this mood and genre (seed \(build.seed &+ 1)); Ctrl+Z brings it back"

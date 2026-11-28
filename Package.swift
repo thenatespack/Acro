@@ -298,7 +298,9 @@ let package = Package(
         .target(name: "EditorBuilders2D", dependencies: ["EditorCore", "Engine", "EngineMCP"], linkerSettings: windowsLinkerSettings),
         .target(name: "EditorBuildersAnimation", dependencies: ["EditorCore", "Engine"], linkerSettings: windowsLinkerSettings),
         .target(name: "EditorBuildersLogic", dependencies: ["EditorCore", "Engine"], linkerSettings: windowsLinkerSettings),
-        .target(name: "EditorBuildersAudio", dependencies: ["EditorCore", "Engine"], linkerSettings: windowsLinkerSettings),
+        // Instruments: the built-in CC0 sampled instruments (VCSL, VSCO 2 CE), see Instruments/LICENSE.md.
+        .target(name: "EditorBuildersAudio", dependencies: ["EditorCore", "Engine"], resources: [.copy("Instruments")],
+                linkerSettings: windowsLinkerSettings),
         .target(name: "EditorBuilders", dependencies: editorBuilderModules.map { .target(name: $0) } + ["EditorCore"],
                 linkerSettings: windowsLinkerSettings),
         .executableTarget(name: "Editor", dependencies: ["EditorCore", "EditorBuilders", "Engine"], linkerSettings: windowsLinkerSettings + exportsSymbols),
