@@ -1,6 +1,7 @@
 {
  "name": "Church Organ",
  "source": "VSCO 2 CE",
+ "category": "Keys",
  "kind": "keys",
  "instrument": "organ",
  "sources": [

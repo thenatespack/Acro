@@ -78,7 +78,8 @@ private func sfzTestsWAV(hz: Double = 440, frames: Int = 4410, loop: (Int, Int)?
             <region> sample=*sine key=44
             """
         let files: [String: Data] = ["s/a.wav": sfzTestsWAV(), "s/looped.wav": sfzTestsWAV(loop: (1000, 2999), root: 72),
-                                     "s/rr.wav": sfzTestsWAV(), "s/r1.wav": sfzTestsWAV(), "s/song.flac": Data("fLaC....".utf8)]
+                                     "s/rr.wav": sfzTestsWAV(), "s/rr2.wav": sfzTestsWAV(), "s/r1.wav": sfzTestsWAV(), "s/r2.wav": sfzTestsWAV(),
+                                     "s/song.flac": Data("fLaC....".utf8)]
         let made = SFZInstrument(text: text).sampler(folder: "Music/Piano", sampleData: { files[$0] })
         let zones = try #require(made.sampler.zones)
         #expect(zones.count == 6, "\(zones.map(\.sample))")
@@ -98,13 +99,15 @@ private func sfzTestsWAV(hz: Double = 440, frames: Int = 4410, loop: (Int, Int)?
         #expect(cut.sample.hasSuffix(".wav") && cut.sample != a.sample && cut.loop == nil)
         let cutFile = try #require(made.files.first { $0.path == cut.sample })
         #expect(try SoundBuffer(data: cutFile.data).frameCount == 2204 + 1 - 441, "offset / end cut the file")
-        #expect(zones[4].sample.hasSuffix("rr.wav") && zones[5].sample.hasSuffix("r1.wav"), "only the first round robin / random layer plays")
-        #expect(made.files.count == 5, "\(made.files.map(\.path))")
+        #expect(zones[4].sample.hasSuffix("rr.wav") && zones[5].sample.hasSuffix("r1.wav"), "the first round robin / random layer is the zone")
+        #expect(zones[4].roundRobin == [MusicSampleZone(sample: "Music/Piano/rr2.wav")], "the others are its takes, with only what differs")
+        #expect(zones[5].roundRobin?.map(\.sample) == ["Music/Piano/r2.wav"], "random layers play in turn")
+        #expect(made.files.count == 7, "\(made.files.map(\.path))")
         #expect(made.unsupported.contains("fil_type") && made.unsupported.contains("cutoff") && made.unsupported.contains("sample=*sine"))
         let warnings = made.warnings.joined(separator: "\n")
         #expect(warnings.contains("release-trigger"))
-        #expect(warnings.contains("round robins"))
-        #expect(warnings.contains("lorand"))
+        #expect(!warnings.contains("only the first"))
+        #expect(warnings.contains("lorand") && warnings.contains("in turn"))
         #expect(warnings.contains("missing.wav") && warnings.contains("not found"))
         #expect(warnings.contains("FLAC"))
     }
@@ -126,7 +129,10 @@ private func sfzTestsWAV(hz: Double = 440, frames: Int = 4410, loop: (Int, Int)?
         let made = SFZInstrument(text: text).sampler(folder: "Kit", drums: true, sampleData: { files[$0] })
         let drums = try #require(made.sampler.drums)
         #expect(made.sampler.zones == nil)
-        #expect(drums["kick"]?.sample == "Kit/kick hard.wav", "the layer that plays at velocity 100")
+        #expect(drums["kick"]?.sample == "Kit/kick hard.wav" && drums["kick"]?.velocityLow == 100, "the layer that plays at velocity 100")
+        #expect(drums["kick"]?.layers?.map(\.sample) == ["Kit/kick soft.wav"] && drums["kick"]?.layers?.first?.velocityHigh == 99,
+                "the other velocity range is a layer")
+        #expect(drums["pedalHat"]?.sample == "Kit/hat.wav", "44 is the pedal hat")
         #expect(drums["snare"]?.sample == "Kit/snare.wav" && drums["closedHat"]?.sample == "Kit/hat.wav")
         #expect(drums["openHat"]?.sample == "Kit/open.wav" && drums["crash"]?.sample == "Kit/crash.wav")
         #expect(drums["kick"]?.tune == nil, "pitch_keytrack=0: played as recorded")
@@ -134,6 +140,24 @@ private func sfzTestsWAV(hz: Double = 440, frames: Int = 4410, loop: (Int, Int)?
         #expect(drums["highTom"]?.tune == 300)
         #expect(drums["kick"]?.release == 0.3)
         #expect(!made.files.contains { $0.path.contains("cowbell") }, "only the files a drum uses are copied")
+    }
+
+    @Test func drumRoundRobinsBecomeTakesInOrder() throws {
+        let text = """
+            <group> seq_length=3
+            <region> sample=s3.wav key=38 seq_position=3 volume=-2
+            <region> sample=s1.wav key=38 seq_position=1
+            <region> sample=s2.wav key=38 seq_position=2
+            """
+        var files: [String: Data] = [:]
+        for name in ["s1", "s2", "s3"] { files[name + ".wav"] = sfzTestsWAV() }
+        let made = SFZInstrument(text: text).sampler(folder: "Kit", drums: true, sampleData: { files[$0] })
+        let snare = try #require(made.sampler.drums?["snare"])
+        #expect(snare.sample == "Kit/s1.wav", "seq_position 1 is the zone")
+        #expect(snare.roundRobin?.map(\.sample) == ["Kit/s2.wav", "Kit/s3.wav"], "then the others by seq_position")
+        #expect(snare.roundRobin?.last?.gain == -2 && snare.roundRobin?.first?.gain == nil, "a take keeps only what differs")
+        #expect(made.files.count == 3)
+        #expect(made.warnings.isEmpty, "\(made.warnings)")
     }
 
     @MainActor @Test func importCopiesSamplesIntoTheProject() throws {

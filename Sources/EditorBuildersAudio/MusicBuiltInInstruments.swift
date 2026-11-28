@@ -2,11 +2,13 @@ import EditorCore
 import Engine
 import Foundation
 
-// The built-in sampled instruments: a small CC0 starter pack (grand piano, organ, strings,
-// pizzicato, solo violin, horn, flute, clarinet, harp, glockenspiel, marimba, timpani, upright
-// bass, drum kit) from the Versilian Community Sample Library and VSCO 2 Community Edition,
-// shipped in this module's resources (Instruments/<Id>/instrument.json and Ogg Vorbis files;
-// credits in Instruments/LICENSE.md). Using one copies its samples into the project
+// The built-in sampled instruments: a CC0 / public-domain pack of keys, strings, brass, winds,
+// guitars and basses, a choir, pitched percussion, world instruments and drum kits, from the
+// Versilian Community Sample Library, VSCO 2 Community Edition, Karoryfer Samples, Virtuosity
+// Drums, FreePats and jSteelDrum, shipped in this module's resources (Instruments/<Id>/
+// instrument.json and Ogg Vorbis files; sources and credits in Instruments/LICENSE.md). Each has
+// a category (Keys, Strings, Brass, Woodwinds, Guitars & Bass, Choir, Percussion, Drums,
+// World/FX) and a General MIDI program. Using one copies its samples into the project
 // (Assets/Instruments/<Name>/), so a project stays self-contained and packs as usual.
 
 /// One built-in instrument.
@@ -15,9 +17,11 @@ public struct MusicBuiltInInstrument: Codable, Equatable, Sendable {
     public var id: String
     /// "Grand Piano".
     public var name: String
-    /// The library: "VCSL" or "VSCO 2 CE".
+    /// The library ("VCSL", "VSCO 2 CE", "Karoryfer Swagbass"…).
     public var source: String
-    /// keys, strings, brass, woodwind, plucked, mallets, percussion, bass or drums.
+    /// Where it is listed: one of `MusicBuiltInInstruments.categories`.
+    public var category: String
+    /// How it sounds: keys, strings, brass, woodwind, plucked, mallets, percussion, bass, choir or drums.
     public var kind: String
     /// The synth preset (or drum kit) a track using it is set to; it plays if a sample is missing.
     public var instrument: String
@@ -32,7 +36,7 @@ public struct MusicBuiltInInstrument: Codable, Equatable, Sendable {
     /// Where `use` copies the samples: "Instruments/Grand Piano".
     public var assetFolder: String { "Instruments/" + name }
 
-    private enum CodingKeys: String, CodingKey { case name, source, kind, instrument, sources, samples }
+    private enum CodingKeys: String, CodingKey { case name, source, category, kind, instrument, sources, samples }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -40,6 +44,7 @@ public struct MusicBuiltInInstrument: Codable, Equatable, Sendable {
         name = try c.decode(String.self, forKey: .name)
         source = try c.decode(String.self, forKey: .source)
         kind = try c.decode(String.self, forKey: .kind)
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? (kind == "drums" ? "Drums" : "World/FX")
         instrument = try c.decode(String.self, forKey: .instrument)
         sources = try c.decodeIfPresent([String].self, forKey: .sources) ?? []
         samples = try c.decode(MusicSampler.self, forKey: .samples)
@@ -49,8 +54,8 @@ public struct MusicBuiltInInstrument: Codable, Equatable, Sendable {
     public var projectSampler: MusicSampler {
         var s = samples
         let folder = assetFolder
-        s.zones = s.zones?.map { z in var z = z; z.sample = folder + "/" + z.sample; return z }
-        s.drums = s.drums?.mapValues { z in var z = z; z.sample = folder + "/" + z.sample; return z }
+        s.zones = s.zones?.map { $0.mappingSamples { folder + "/" + $0 } }
+        s.drums = s.drums?.mapValues { $0.mappingSamples { folder + "/" + $0 } }
         s.soundFont = nil
         s.preset = title
         return s
@@ -68,7 +73,10 @@ public enum MusicBuiltInInstruments {
     nonisolated(unsafe) private static var cache: [MusicBuiltInInstrument]?
     private static let lock = NSLock()
 
-    /// Every built-in instrument, in a fixed order (keys, strings, winds, plucked, mallets, percussion, bass, drums).
+    /// The categories the instruments are listed under, in order.
+    public static let categories = ["Keys", "Strings", "Brass", "Woodwinds", "Guitars & Bass", "Choir", "Percussion", "Drums", "World/FX"]
+
+    /// Every built-in instrument, in a fixed order: by category (`categories`), then by name.
     public static var all: [MusicBuiltInInstrument] {
         lock.withLock {
             if let cache { return cache }
@@ -81,8 +89,7 @@ public enum MusicBuiltInInstruments {
                     list.append(inst)
                 }
             }
-            let order = ["keys", "strings", "brass", "woodwind", "plucked", "mallets", "percussion", "bass", "drums"]
-            list.sort { (order.firstIndex(of: $0.kind) ?? 99, $0.name) < (order.firstIndex(of: $1.kind) ?? 99, $1.name) }
+            list.sort { (categories.firstIndex(of: $0.category) ?? 99, $0.name) < (categories.firstIndex(of: $1.category) ?? 99, $1.name) }
             cache = list
             return list
         }
@@ -101,35 +108,82 @@ public enum MusicBuiltInInstruments {
         return instrument.samples.samplePaths.map { dir.appendingPathComponent($0) }
     }
 
-    /// The built-in that suits a generated track of `genre` (nil: keep the synth). Drum tracks
-    /// with the acoustic kit get the drum kit; electronic and chip voices stay synthesized.
-    public static func pick(for track: MusicTrack, genre: MusicGenre) -> MusicBuiltInInstrument? {
-        let id: String?
+    /// The built-in that suits a generated track of `genre` and `mood` (nil: keep the synth).
+    /// Rock and pop get the rock kit, electric bass and guitars; lofi piano, electric bass and a
+    /// soft rock kit; dungeon and mysterious songs a choir, low strings and bells; battle and epic
+    /// ones the brass section, choir and epic percussion (timpani); calm ones acoustic guitar,
+    /// flute, harp and vibraphone. Electronic and chip voices stay synthesized.
+    public static func pick(for track: MusicTrack, genre: MusicGenre, mood: MusicMood? = nil) -> MusicBuiltInInstrument? {
+        pickID(for: track, genre: genre, mood: mood).flatMap { id in all.first { $0.id == id } }
+    }
+
+    static func pickID(for track: MusicTrack, genre: MusicGenre, mood: MusicMood?) -> String? {
+        let role = track.pattern.kind
+        let epic = mood == .epic, calm = mood == .calm, mysterious = mood == .mysterious
         if track.isDrums {
-            id = track.instrument == "drums" ? "DrumKit" : nil
-        } else {
-            let role = track.pattern.kind
-            switch (genre, track.instrument) {
-            case (.chiptune, _): id = nil
-            case (.electronic, "pluck"): id = "Marimba"
-            case (.electronic, _): id = nil
-            case (.orchestral, "strings") where role == "melody": id = "SoloViolin"
-            case (.battle, "lead"): id = "FrenchHorn"
-            case (.battle, "pluck"), (.rock, "pluck"): id = "PizzicatoStrings"
-            case (.orchestral, "bass"), (.ambient, "bass"), (.dungeon, "bass"): id = "Strings"
-            case (.orchestral, "subBass"), (.ambient, "subBass"), (.dungeon, "subBass"): id = "Strings"
-            case (_, "bass"), (_, "subBass"): id = "UprightBass"
-            case (.dungeon, "softLead"): id = "Clarinet"
-            case (_, "softLead"): id = "Flute"
-            case (_, "strings"), (_, "pad"): id = "Strings"
-            case (_, "keys"): id = "GrandPiano"
-            case (_, "organ"): id = "ChurchOrgan"
-            case (_, "bell"): id = "Glockenspiel"
-            case (_, "pluck"): id = "Harp"
-            default: id = nil
+            guard track.instrument == "drums" else { return nil }  // 808 and chip kits stay synthesized
+            switch genre {
+            case .rock, .pop, .lofi: return calm && genre != .rock ? "HandPercussion" : "RockKit"
+            case .battle: return "EpicPercussion"
+            case .orchestral: return epic ? "EpicPercussion" : "DrumKit"
+            case .ambient: return calm ? "HandPercussion" : "DrumKit"
+            default: return "DrumKit"
             }
         }
-        return id.flatMap { id in all.first { $0.id == id } }
+        let inst = track.instrument
+        switch genre {
+        case .chiptune: return nil
+        case .electronic: return inst == "pluck" ? "Marimba" : nil
+        default: break
+        }
+        // The mood first.
+        if calm {
+            switch inst {
+            case "pluck" where role == "arpeggio": return "Harp"
+            case "pluck", "keys": return "AcousticGuitar"
+            case "softLead", "lead": return "Flute"
+            case "bell": return "Vibraphone"
+            default: break
+            }
+        }
+        if mysterious || genre == .dungeon {
+            switch inst {
+            case "pad", "organ": return "ChoirAahs"
+            case "bass", "subBass": return "Cello"
+            case "bell": return "Glockenspiel"
+            case "pluck": return "Harp"
+            case "softLead": return "Clarinet"
+            default: break
+            }
+        }
+        if epic && (genre == .orchestral || genre == .battle) {
+            switch (inst, role) {
+            case (_, "chords"): return "ChoirAahs"
+            case (_, "melody"): return "BrassSection"
+            default: break
+            }
+        }
+        // Then the genre.
+        switch (genre, inst) {
+        case (.rock, "bass"), (.rock, "subBass"), (.pop, "bass"), (.pop, "subBass"), (.lofi, "bass"), (.lofi, "subBass"): return "ElectricBass"
+        case (.rock, "organ"), (.rock, "pluck"): return "OverdriveGuitar"
+        case (.rock, "lead"), (.pop, "pluck"), (.pop, "lead"): return "CleanGuitar"
+        case (.pop, "bell"), (.lofi, "bell"): return "Vibraphone"
+        case (.lofi, "keys"): return "GrandPiano"
+        case (.orchestral, "strings") where role == "melody": return "SoloViolin"
+        case (.battle, "strings"): return "BrassSection"
+        case (.battle, "lead"): return "FrenchHorn"
+        case (.battle, "pluck"): return "PizzicatoStrings"
+        case (.orchestral, "bass"), (.ambient, "bass"), (.orchestral, "subBass"), (.ambient, "subBass"): return "Strings"
+        case (_, "bass"), (_, "subBass"): return "UprightBass"
+        case (_, "softLead"): return "Flute"
+        case (_, "strings"), (_, "pad"): return "Strings"
+        case (_, "keys"): return "GrandPiano"
+        case (_, "organ"): return "ChurchOrgan"
+        case (_, "bell"): return "Glockenspiel"
+        case (_, "pluck"): return "Harp"
+        default: return nil
+        }
     }
 }
 
@@ -189,8 +243,16 @@ extension EditorSession {
     func applyBuiltInInstruments(to build: inout MusicBuild, genre: MusicGenre) throws -> [String] {
         var used: [String] = []
         for i in build.tracks.indices {
-            guard let instrument = MusicBuiltInInstruments.pick(for: build.tracks[i], genre: genre) else { continue }
+            let mood = build.mood.flatMap(MusicMood.init(rawValue:))
+            guard let instrument = MusicBuiltInInstruments.pick(for: build.tracks[i], genre: genre, mood: mood) else { continue }
             build.tracks[i].samples = try installBuiltInInstrument(instrument).sampler
+            if genre == .lofi && instrument.isDrums {
+                // Lofi drums: softer and duller.
+                var tweaks = build.tracks[i].synth ?? MusicSynthTweaks()
+                tweaks.cutoff = tweaks.cutoff ?? 3200
+                build.tracks[i].synth = tweaks
+                build.tracks[i].volume = (build.tracks[i].volume ?? 0.8) * 0.8
+            }
             used.append("\(build.tracks[i].name): \(instrument.title)")
         }
         return used

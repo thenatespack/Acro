@@ -340,6 +340,9 @@ public final class Dropdown: Widget {
     public private(set) var selectedIndex: Int
     /// Called when the user picks an option.
     public var onChange: ((Int) -> Void)?
+    /// Options shown but not pickable (group headings), and options with a separator line above.
+    public var disabledIndices: Set<Int> = []
+    public var separatorsBefore: Set<Int> = []
     public private(set) var menu: PopupMenu?
     private var cache = CachedTextLayout()
 
@@ -367,6 +370,8 @@ public final class Dropdown: Widget {
     public func open() {
         guard let context, menu == nil, !options.isEmpty else { return }
         let menu = PopupMenu(items: options, anchor: self)
+        menu.disabledIndices = disabledIndices
+        menu.separatorsBefore = separatorsBefore
         menu.highlightedIndex = selectedIndex
         menu.checkedIndex = selectedIndex
         menu.command = effectiveCommand

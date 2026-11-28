@@ -107,14 +107,27 @@ extension MusicBuilderWorkspace {
 
     // MARK: Built-in instruments
 
-    /// The Built-in row: the starter pack's instruments that fit this track (drum kits on drum tracks).
+    /// The Built-in row: the built-in instruments that fit this track (drum kits on drum tracks),
+    /// grouped under their categories (headings that can't be picked).
     private func builtInControl(for track: MusicTrack) -> Widget {
         let list = MusicBuiltInInstruments.all.filter { $0.isDrums == track.isDrums }
-        let current = track.samples?.preset.flatMap { preset in list.firstIndex { $0.title == preset } }
-        let picker = Dropdown(options: ["(choose)"] + list.map(\.title), selectedIndex: current.map { $0 + 1 } ?? 0,
-                              name: "musicBuiltInInstrument") { [unowned self] index in
-            guard index > 0, let song = asset else { return }
-            let instrument = list[index - 1]
+        var options = ["(choose)"]
+        var rows: [MusicBuiltInInstrument?] = [nil]
+        var headings = Set<Int>()
+        for category in MusicBuiltInInstruments.categories {
+            let members = list.filter { $0.category == category }
+            guard !members.isEmpty else { continue }
+            headings.insert(options.count)
+            options.append(category)
+            rows.append(nil)
+            for inst in members {
+                options.append("   " + inst.title)
+                rows.append(inst)
+            }
+        }
+        let current = track.samples?.preset.flatMap { preset in rows.firstIndex { $0?.title == preset } }
+        let picker = Dropdown(options: options, selectedIndex: current ?? 0, name: "musicBuiltInInstrument") { [unowned self] index in
+            guard rows.indices.contains(index), let instrument = rows[index], let song = asset else { return }
             do {
                 let (files, _) = try session.useBuiltInInstrument(instrument, into: song, track: track.name)
                 session.log.info("\(track.name) plays \(instrument.title)" + (files.isEmpty ? "" : ": \(files.count) samples copied to Assets/\(instrument.assetFolder)"))
@@ -123,9 +136,11 @@ extension MusicBuilderWorkspace {
             }
         }
         picker.command = MusicUseInstrumentCommand.id.rawValue
+        picker.disabledIndices = headings
+        picker.separatorsBefore = headings.filter { $0 > 1 }
         picker.isEnabled = !list.isEmpty
         return labeled("Built-in", picker, tooltip: list.isEmpty ? "The built-in instruments aren't installed with this editor"
-                       : "Free (CC0) sampled instruments from VCSL and VSCO 2: picking one copies its samples into Assets/Instruments/ and plays them on this track (Ctrl+Z restores the track)")
+                       : "Free (CC0 / public domain) sampled instruments, by category: picking one copies its samples into Assets/Instruments/ and plays them on this track (Ctrl+Z restores the track)")
     }
 
     // MARK: SoundFont and SFZ

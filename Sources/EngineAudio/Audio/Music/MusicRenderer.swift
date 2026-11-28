@@ -56,6 +56,9 @@ public final class MusicRenderer {
     private var synthVoices: [MusicSynthVoice] = []
     private var drumVoices: [MusicDrumVoice] = []
     private var sampleVoices: [MusicSampleVoice] = []
+    /// Round robins: how many notes each sample zone has played (by `roundRobinKey`), so the next
+    /// note plays its next take. Starts empty on every render, so output is deterministic.
+    private var roundRobinCounts: [Int: Int] = [:]
     private var eventSeed: UInt64
     // Buses for one block.
     private let blockSize = 256
@@ -154,6 +157,7 @@ public final class MusicRenderer {
             synthVoices.removeAll()
             drumVoices.removeAll()
             sampleVoices.removeAll()
+            roundRobinCounts.removeAll()
             reverb.clear()
             echo.clear()
             limiter.clear()
@@ -212,6 +216,19 @@ public final class MusicRenderer {
         return frames
     }
 
+    /// Where a zone's round-robin count is kept: per track, and per drum or key zone.
+    private static func roundRobinKey(track: Int, drum: Int?, zone: Int) -> Int {
+        track << 24 | (drum.map { ($0 + 1) << 12 } ?? 0) | zone
+    }
+
+    /// The take of `zone` the next note plays (itself, then each round robin in turn).
+    private func nextTake(of zone: MusicLoadedZone, key: Int) -> MusicLoadedZone {
+        guard !zone.takes.isEmpty else { return zone }
+        let n = roundRobinCounts[key, default: 0]
+        roundRobinCounts[key] = n + 1
+        return zone.take(n)
+    }
+
     private func renderBlock(into out: UnsafeMutablePointer<Float>, frames: Int) {
         let sr = Float(sampleRate)
         dry.withUnsafeMutableBufferPointer { d in
@@ -234,12 +251,14 @@ public final class MusicRenderer {
                         eventSeed = eventSeed &+ 0x9E3779B97F4A7C15
                         if let kit = mix.kit {
                             let drum = e.drum ?? MusicDrum.fromMIDI(e.midi)
-                            // A closed hat chokes an open one.
-                            if drum == .closedHat {
+                            // A closed (or pedal) hat chokes an open one.
+                            if drum == .closedHat || drum == .pedalHat {
                                 for v in drumVoices.indices where drumVoices[v].drum == .openHat { drumVoices[v].choke() }
                                 for v in sampleVoices.indices where sampleVoices[v].drum == .openHat { sampleVoices[v].choke() }
                             }
-                            if let zone = mix.sampler?.drums[MusicDrum.allCases.firstIndex(of: drum) ?? 0] {
+                            let drumIndex = MusicDrum.allCases.firstIndex(of: drum) ?? 0
+                            if let sampler = mix.sampler, let layer = sampler.drumZone(drumIndex, velocity: e.velocity) {
+                                let zone = nextTake(of: sampler.drums[drumIndex][layer], key: Self.roundRobinKey(track: e.track, drum: drumIndex, zone: layer))
                                 var voice = MusicSampleVoice(zone: zone, synth: mix.samplerSynth, midi: 60, velocity: e.velocity, holdSeconds: 0,
                                                              sampleRate: sr, gainL: mix.gainL * (1 - max(drum.pan, 0)),
                                                              gainR: mix.gainR * (1 + min(drum.pan, 0)), sendReverb: mix.reverb, sendDelay: mix.delay,
@@ -255,7 +274,8 @@ public final class MusicRenderer {
                         } else if let sampler = mix.sampler {
                             let midi = e.midi + 12 * mix.samplerSynth.octave
                             for z in sampler.zones(for: midi, velocity: e.velocity) {
-                                var voice = MusicSampleVoice(zone: sampler.zones[z], synth: mix.samplerSynth, midi: midi, velocity: e.velocity,
+                                let zone = nextTake(of: sampler.zones[z], key: Self.roundRobinKey(track: e.track, drum: nil, zone: z))
+                                var voice = MusicSampleVoice(zone: zone, synth: mix.samplerSynth, midi: midi, velocity: e.velocity,
                                                              holdSeconds: e.holdSeconds, sampleRate: sr, gainL: mix.gainL, gainR: mix.gainR,
                                                              sendReverb: mix.reverb, sendDelay: mix.delay)
                                 voice.render(into: dryP, reverb: revP, delay: delP, offset: offset, frames: frames - offset)

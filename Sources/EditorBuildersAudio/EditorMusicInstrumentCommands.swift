@@ -92,7 +92,7 @@ public enum MusicImportSfzCommand: EditorCommand {
 
     public static let id: CommandID = "music.importSfz"
     public static let title = "Import SFZ"
-    public static let doc = "Imports an SFZ instrument (`sfz` / `sfzPath`: an .sfz under Assets/ or an absolute path on disk) as a track's sampled instrument in a song (`asset` or `path`, `track`; the track is added if missing) in one undoable step. The samples it plays are copied into `folder` (default the song's folder + the SFZ's name; cut ones are written as WAV), so the project stays self-contained. Read: <control> (default_path, note_offset, octave_offset), <global> / <master> / <group> / <region> inheritance, #define $VARS, #include; opcodes sample, lokey / hikey / key (numbers or names like c4, f#3), lovel / hivel, pitch_keycenter, pitch_keytrack, tune, transpose, volume, pan, loop_mode / loop_start / loop_end (and loopmode / loopstart / loopend; a WAV's own loop is used otherwise), offset / end, ampeg_attack / hold / decay / sustain / release. Release-trigger regions, round robins and random layers past the first are skipped (warnings); other opcodes are listed in `unsupported`. Samples: WAV, Ogg Vorbis or MP3 (FLAC isn't decoded: a warning). `drums` (default when the track is a drum track) maps regions to drums by General MIDI drum note (36 kick, 38 snare, 42 closed hat, 46 open hat, 49 crash, 51 ride…). Undo restores the song; the copied files stay. " + EditorMusicSampleCommands.samplesDoc
+    public static let doc = "Imports an SFZ instrument (`sfz` / `sfzPath`: an .sfz under Assets/ or an absolute path on disk) as a track's sampled instrument in a song (`asset` or `path`, `track`; the track is added if missing) in one undoable step. The samples it plays are copied into `folder` (default the song's folder + the SFZ's name; cut ones are written as WAV), so the project stays self-contained. Read: <control> (default_path, note_offset, octave_offset), <global> / <master> / <group> / <region> inheritance, #define $VARS, #include; opcodes sample, lokey / hikey / key (numbers or names like c4, f#3), lovel / hivel, pitch_keycenter, pitch_keytrack, tune, transpose, volume, pan, loop_mode / loop_start / loop_end (and loopmode / loopstart / loopend; a WAV's own loop is used otherwise), offset / end, ampeg_attack / hold / decay / sustain / release. Round robins (seq_length / seq_position) become a zone's `roundRobin` takes, played in turn; random layers (lorand / hirand) do too (played in turn, not at random: a warning). On a drum track each velocity range of a drum becomes one of its `layers`. Release-trigger regions are skipped (a warning); other opcodes are listed in `unsupported`. Samples: WAV, Ogg Vorbis or MP3 (FLAC isn't decoded: a warning). `drums` (default when the track is a drum track) maps regions to drums by General MIDI drum note (36 kick, 38 snare, 42 closed hat, 44 pedal hat, 46 open hat, 49 crash, 51 ride…). Undo restores the song; the copied files stay. " + EditorMusicSampleCommands.samplesDoc
     public static let isUndoable = true
     public static func isAvailable(in session: EditorSession) -> Bool { hasProject(session) }
     public static func unavailableReason(in session: EditorSession) -> String? { noProjectReason }
@@ -123,8 +123,10 @@ public enum MusicInstrumentsCommand: EditorCommand {
         public var id: String
         public var name: String
         public var title: String
-        /// The library (VCSL or VSCO 2 CE, both CC0).
+        /// The library (VCSL, VSCO 2 CE, Karoryfer…; all CC0 or public domain).
         public var source: String
+        /// Keys, Strings, Brass, Woodwinds, Guitars & Bass, Choir, Percussion, Drums or World/FX.
+        public var category: String
         public var kind: String
         /// Drum kits go on drum tracks; the others on pitched tracks.
         public var drums: Bool
@@ -141,11 +143,12 @@ public enum MusicInstrumentsCommand: EditorCommand {
 
     public static let id: CommandID = "music.instruments"
     public static let title = "Built-in Instruments"
-    public static let doc = "Lists the built-in sampled instruments: a small CC0 starter pack from the Versilian Community Sample Library and VSCO 2 Community Edition (grand piano, church organ, strings, pizzicato strings, solo violin, French horn, flute, clarinet, harp, glockenspiel, marimba, timpani, upright bass and an acoustic drum kit). Put one on a track with music.useInstrument (it copies the samples into Assets/Instruments/<name>/), or generate a song that uses them with music.new / music.generate `sampled: true`."
+    public static let doc = "Lists the built-in sampled instruments (CC0 / public domain; sources in the editor's Instruments/LICENSE.md), by category: Keys (grand piano, electric piano, harpsichord, church organ), Strings (strings, pizzicato strings, solo violin, cello, contrabass, upright bass, harp), Brass (trumpet, trombone, French horn, tuba, brass section), Woodwinds (flute, clarinet, oboe, bassoon, tenor sax, recorder, harmonica), Guitars & Bass (acoustic, nylon, clean electric and overdrive guitars, electric bass), Choir (choir aahs), Percussion (glockenspiel, marimba, vibraphone, xylophone, tubular bells, timpani, a hand percussion kit), Drums (rock kit with round robins, epic percussion with timpani, orchestral drum kit) and World/FX (kalimba, steel drum, ukulele, accordion). Put one on a track with music.useInstrument (it copies the samples into Assets/Instruments/<name>/), or generate a song that uses them with music.new / music.generate `sampled: true`."
     public static func run(_ arguments: Arguments, in session: EditorSession) throws -> Result {
         Result(instruments: MusicBuiltInInstruments.all.map { inst in
             let roots = (inst.samples.zones ?? []).map(\.rootMIDI)
-            return Instrument(id: inst.id, name: inst.name, title: inst.title, source: inst.source, kind: inst.kind, drums: inst.isDrums,
+            return Instrument(id: inst.id, name: inst.name, title: inst.title, source: inst.source, category: inst.category, kind: inst.kind,
+                              drums: inst.isDrums,
                               program: inst.isDrums ? nil : inst.samples.program,
                               range: roots.isEmpty ? nil : MusicPitch.name(roots.min()!) + "–" + MusicPitch.name(roots.max()!),
                               samples: inst.samples.samplePaths.count)

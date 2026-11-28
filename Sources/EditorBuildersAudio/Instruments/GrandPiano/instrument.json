@@ -1,6 +1,7 @@
 {
  "name": "Grand Piano",
  "source": "VCSL",
+ "category": "Keys",
  "kind": "keys",
  "instrument": "keys",
  "sources": [

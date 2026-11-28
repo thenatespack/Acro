@@ -1,6 +1,7 @@
 {
  "name": "Pizzicato Strings",
  "source": "VSCO 2 CE",
+ "category": "Strings",
  "kind": "strings",
  "instrument": "pluck",
  "sources": [

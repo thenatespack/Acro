@@ -54,11 +54,20 @@ public struct MusicSampleZone: Codable, Equatable, Sendable {
     public var decay: Float?
     public var sustain: Float?
     public var release: Float?
+    /// Other recordings of this zone, played in turn (round robins): the zone's first note plays
+    /// its own `sample`, the next one the first of these, and so on, then back to the start. A
+    /// take's settings left unset are the zone's; its key and velocity range are always the zone's.
+    /// Cycling is per zone and starts over with each render, so a song always sounds the same.
+    public var roundRobin: [MusicSampleZone]?
+    /// Drum samples only: more zones for the same drum, each with its own velocity range (and
+    /// round robins). A hit plays the zone or layer whose `velocityLow`...`velocityHigh` holds
+    /// its velocity (else the closest).
+    public var layers: [MusicSampleZone]?
 
     public init(sample: String, root: String? = nil, low: String? = nil, high: String? = nil, velocityLow: Int? = nil, velocityHigh: Int? = nil,
                 loop: Bool? = nil, loopStart: Int? = nil, loopEnd: Int? = nil, loopUntilRelease: Bool? = nil, tune: Float? = nil,
                 gain: Float? = nil, pan: Float? = nil, attack: Float? = nil, hold: Float? = nil, decay: Float? = nil, sustain: Float? = nil,
-                release: Float? = nil) {
+                release: Float? = nil, roundRobin: [MusicSampleZone]? = nil, layers: [MusicSampleZone]? = nil) {
         self.sample = sample
         self.root = root
         self.low = low
@@ -77,11 +86,13 @@ public struct MusicSampleZone: Codable, Equatable, Sendable {
         self.decay = decay
         self.sustain = sustain
         self.release = release
+        self.roundRobin = roundRobin
+        self.layers = layers
     }
 
     private enum CodingKeys: String, CodingKey {
         case sample, root, low, high, velocityLow, velocityHigh, loop, loopStart, loopEnd, loopUntilRelease, tune, gain, pan,
-             attack, hold, decay, sustain, release
+             attack, hold, decay, sustain, release, roundRobin, layers
     }
 
     /// A zone is an object, or just the sample's path.
@@ -100,7 +111,9 @@ public struct MusicSampleZone: Codable, Equatable, Sendable {
                       tune: try c.decodeIfPresent(Float.self, forKey: .tune), gain: try c.decodeIfPresent(Float.self, forKey: .gain),
                       pan: try c.decodeIfPresent(Float.self, forKey: .pan), attack: try c.decodeIfPresent(Float.self, forKey: .attack),
                       hold: try c.decodeIfPresent(Float.self, forKey: .hold), decay: try c.decodeIfPresent(Float.self, forKey: .decay),
-                      sustain: try c.decodeIfPresent(Float.self, forKey: .sustain), release: try c.decodeIfPresent(Float.self, forKey: .release))
+                      sustain: try c.decodeIfPresent(Float.self, forKey: .sustain), release: try c.decodeIfPresent(Float.self, forKey: .release),
+                      roundRobin: try c.decodeIfPresent([MusicSampleZone].self, forKey: .roundRobin),
+                      layers: try c.decodeIfPresent([MusicSampleZone].self, forKey: .layers))
             return
         }
         self.init(sample: try decoder.singleValueContainer().decode(String.self))
@@ -116,6 +129,45 @@ public struct MusicSampleZone: Codable, Equatable, Sendable {
 
     /// Whether the zone loops.
     public var loops: Bool { loop ?? (loopStart != nil || loopEnd != nil) }
+
+    /// The zone's round-robin takes as whole zones: each take's unset settings filled in from
+    /// this zone, with this zone's key and velocity range. The zone itself is not included.
+    public var takes: [MusicSampleZone] {
+        (roundRobin ?? []).map { t in
+            var z = self
+            z.sample = t.sample
+            z.root = t.root ?? root
+            z.loop = t.loop ?? loop
+            z.loopStart = t.loopStart ?? (t.loop == nil && t.loopEnd == nil ? loopStart : nil)
+            z.loopEnd = t.loopEnd ?? (t.loop == nil && t.loopStart == nil ? loopEnd : nil)
+            z.loopUntilRelease = t.loopUntilRelease ?? loopUntilRelease
+            z.tune = t.tune ?? tune
+            z.gain = t.gain ?? gain
+            z.pan = t.pan ?? pan
+            z.attack = t.attack ?? attack
+            z.hold = t.hold ?? hold
+            z.decay = t.decay ?? decay
+            z.sustain = t.sustain ?? sustain
+            z.release = t.release ?? release
+            z.roundRobin = nil
+            z.layers = nil
+            return z
+        }
+    }
+
+    /// Every sample file the zone names (its own, its round robins', its layers'), in order.
+    public var allSamples: [String] {
+        [sample] + (roundRobin ?? []).flatMap(\.allSamples) + (layers ?? []).flatMap(\.allSamples)
+    }
+
+    /// The zone with `transform` applied to every sample path it names (round robins and layers too).
+    public func mappingSamples(_ transform: (String) -> String) -> MusicSampleZone {
+        var z = self
+        z.sample = transform(sample)
+        z.roundRobin = roundRobin?.map { $0.mappingSamples(transform) }
+        z.layers = layers?.map { $0.mappingSamples(transform) }
+        return z
+    }
 }
 
 extension MusicSampleZone: ExpressibleByStringLiteral {
@@ -128,8 +180,9 @@ public struct MusicSampler: Codable, Equatable, Sendable {
     /// Samples and the notes they play. Where zones overlap they all play (layers); a note no
     /// zone covers plays the zone with the nearest root.
     public var zones: [MusicSampleZone]?
-    /// Drum tracks: samples by drum name (kick, snare, clap, closedHat, openHat, lowTom, midTom,
-    /// highTom, crash, ride, rim). Drums without one use the track's synth kit.
+    /// Drum tracks: samples by drum name (kick, snare, clap, closedHat, openHat, pedalHat, lowTom,
+    /// midTom, highTom, crash, ride, rim); a drum's zone can have velocity `layers` and round
+    /// robins. Drums without one use the track's synth kit.
     public var drums: [String: MusicSampleZone]?
     /// Where an imported SoundFont preset came from (informational).
     public var soundFont: String?
@@ -152,7 +205,7 @@ public struct MusicSampler: Codable, Equatable, Sendable {
     /// Every sample path the instrument names.
     public var samplePaths: [String] {
         var seen = Set<String>()
-        return ((zones ?? []).map(\.sample) + (drums ?? [:]).keys.sorted().compactMap { drums?[$0]?.sample })
+        return ((zones ?? []).flatMap(\.allSamples) + (drums ?? [:]).keys.sorted().flatMap { drums?[$0]?.allSamples ?? [] })
             .filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
@@ -188,6 +241,9 @@ extension MusicBuild {
             let place = "track \"\(track.name)\" samples"
             for (i, zone) in (sampler.zones ?? []).enumerated() {
                 problems += Self.zoneProblems(zone, where: "\(place) zone \(i)")
+                if zone.layers?.isEmpty == false {
+                    problems.append("\(place) zone \(i): layers are for drum samples (add more zones with velocity ranges instead)")
+                }
             }
             for (name, zone) in (sampler.drums ?? [:]).sorted(by: { $0.key < $1.key }) {
                 if MusicDrum.named(name) == nil {
@@ -215,6 +271,16 @@ extension MusicBuild {
         if (zone.velocityLow ?? 0) > (zone.velocityHigh ?? 127) { problems.append("\(place): velocityLow is above velocityHigh") }
         if let start = zone.loopStart, let end = zone.loopEnd, end <= start { problems.append("\(place): loopEnd must be after loopStart") }
         if let start = zone.loopStart, start < 0 { problems.append("\(place): loopStart is negative") }
+        for (i, take) in (zone.roundRobin ?? []).enumerated() {
+            if take.roundRobin?.isEmpty == false || take.layers?.isEmpty == false {
+                problems.append("\(place) round robin \(i): a take can't have its own round robins or layers")
+            }
+            problems += zoneProblems(take, where: "\(place) round robin \(i)")
+        }
+        for (i, layer) in (zone.layers ?? []).enumerated() {
+            if layer.layers?.isEmpty == false { problems.append("\(place) layer \(i): a layer can't have its own layers") }
+            problems += zoneProblems(layer, where: "\(place) layer \(i)")
+        }
         return problems
     }
 }
@@ -391,6 +457,14 @@ struct MusicLoadedZone {
     let gain: Float
     let panL: Float, panR: Float
     let attack: Float, hold: Float, decay: Float, sustain: Float, release: Float
+    /// The zone's round-robin takes (loaded), played in turn after the zone itself.
+    var takes: [MusicLoadedZone] = []
+
+    /// How many recordings the zone cycles through (itself and its takes).
+    var takeCount: Int { takes.count + 1 }
+
+    /// Take `n` of the cycle (0 is the zone itself).
+    func take(_ n: Int) -> MusicLoadedZone { n % takeCount == 0 ? self : takes[n % takeCount - 1] }
 
     init(zone: MusicSampleZone, data: MusicSampleData, tweaks: MusicSynthTweaks?) {
         self.data = data
@@ -429,8 +503,22 @@ struct MusicLoadedZone {
 /// A track's sampled instrument with its samples loaded.
 struct MusicSamplerPlayback {
     var zones: [MusicLoadedZone] = []
-    /// By `MusicDrum` index (`allCases` order).
-    var drums: [MusicLoadedZone?] = Array(repeating: nil, count: MusicDrum.allCases.count)
+    /// By `MusicDrum` index (`allCases` order): the drum's zone, then its velocity layers (empty: the synth drum plays).
+    var drums: [[MusicLoadedZone]] = Array(repeating: [], count: MusicDrum.allCases.count)
+
+    /// Which of `drum`'s zones (`drums[drum]` index) plays at `velocity` (0...1): the one whose
+    /// range holds it, else the closest range. Nil when the drum has no samples.
+    func drumZone(_ drum: Int, velocity: Float) -> Int? {
+        let layers = drums[drum]
+        guard !layers.isEmpty else { return nil }
+        let vel = min(max(Int((velocity * 127).rounded()), 0), 127)
+        var best = 0, bestMiss = Int.max
+        for (i, z) in layers.enumerated() {
+            let miss = vel < z.velocityLow ? z.velocityLow - vel : (vel > z.velocityHigh ? vel - z.velocityHigh : 0)
+            if miss < bestMiss { bestMiss = miss; best = i }
+        }
+        return best
+    }
 
     /// The zones that play `midi` at `velocity` (0...1): every zone that covers it, else the nearest root.
     func zones(for midi: Int, velocity: Float) -> [Int] {
@@ -450,6 +538,21 @@ struct MusicSamplerPlayback {
         return best >= 0 ? [best] : []
     }
 
+    /// Loads `zone` and its round-robin takes (`drum`: as a one-shot drum sample). Takes that fail
+    /// are left out with a warning; nil when the zone's own sample fails.
+    static func loadZone(_ zone: MusicSampleZone, drum: Bool, tweaks: MusicSynthTweaks?, source: (any MusicSampleSource)?,
+                         warnings: inout [String], track: String) -> MusicLoadedZone? {
+        func one(_ z: MusicSampleZone) -> MusicLoadedZone? {
+            switch MusicSampleLibrary.sample(z.sample, source: source) {
+            case .success(let data): return drum ? MusicLoadedZone(drum: z, data: data) : MusicLoadedZone(zone: z, data: data, tweaks: tweaks)
+            case .failure(let error): warnings.append("track \"\(track)\": \(error.description)"); return nil
+            }
+        }
+        guard var loaded = one(zone) else { return nil }
+        loaded.takes = zone.takes.compactMap(one)
+        return loaded
+    }
+
     /// Loads `track`'s samples; warnings name the samples that failed (those parts fall back to the synth).
     static func load(_ track: MusicTrack, source: (any MusicSampleSource)?) -> (MusicSamplerPlayback?, [String]) {
         guard let sampler = track.samples, !sampler.isEmpty else { return (nil, []) }
@@ -458,17 +561,18 @@ struct MusicSamplerPlayback {
         if track.isDrums {
             for (name, zone) in (sampler.drums ?? [:]).sorted(by: { $0.key < $1.key }) {
                 guard let drum = MusicDrum.named(name), let index = MusicDrum.allCases.firstIndex(of: drum) else { continue }
-                switch MusicSampleLibrary.sample(zone.sample, source: source) {
-                case .success(let data): playback.drums[index] = MusicLoadedZone(drum: zone, data: data)
-                case .failure(let error): warnings.append("track \"\(track.name)\": \(error.description); the synth \(name) plays")
+                var layers: [MusicLoadedZone] = []
+                for z in [zone] + (zone.layers ?? []) {
+                    if let loaded = loadZone(z, drum: true, tweaks: nil, source: source, warnings: &warnings, track: track.name) { layers.append(loaded) }
                 }
+                if layers.isEmpty { warnings.append("track \"\(track.name)\": the synth \(name) plays") }
+                playback.drums[index] = layers
             }
-            return (playback.drums.contains { $0 != nil } ? playback : nil, warnings)
+            return (playback.drums.contains { !$0.isEmpty } ? playback : nil, warnings)
         }
         for zone in sampler.zones ?? [] {
-            switch MusicSampleLibrary.sample(zone.sample, source: source) {
-            case .success(let data): playback.zones.append(MusicLoadedZone(zone: zone, data: data, tweaks: track.synth))
-            case .failure(let error): warnings.append("track \"\(track.name)\": \(error.description)")
+            if let loaded = loadZone(zone, drum: false, tweaks: track.synth, source: source, warnings: &warnings, track: track.name) {
+                playback.zones.append(loaded)
             }
         }
         if playback.zones.isEmpty {
