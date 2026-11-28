@@ -213,6 +213,7 @@ public struct AssetImporterRegistry: Sendable {
         registry.register(AudioImporter())
         registry.register(VFXBuildImporter())
         registry.register(SoundBuildImporter())
+        registry.register(MusicBuildImporter())
         registry.register(PostFXImporter())
         registry.register(LUTImporter())
         registry.register(DataTableImporter())

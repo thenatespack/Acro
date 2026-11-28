@@ -131,6 +131,9 @@ public final class EditorSession {
     /// The sound build open in the Sound Builder tab (`sfx.open`), and how the app shows it.
     public var openSoundBuild: AssetID?
     public var onOpenSoundBuild: ((AssetID) -> Void)?
+    /// The song open in the Music Builder tab (`music.open`), and how the app shows it.
+    public var openMusicBuild: AssetID?
+    public var onOpenMusicBuild: ((AssetID) -> Void)?
     /// The post-fx profile open in the Post-FX tab (`postfx.open`), and how the app shows it.
     public var openPostFX: AssetID?
     /// Post-processing in the Scene view (`view.scenePostFX`): off, on or a before/after split.

@@ -1,4 +1,5 @@
 import EditorBuildersAnimation
+import EditorBuildersAudio
 import EditorBuilders2D
 import EditorBuildersLogic
 import EditorBuildersMesh
@@ -17,6 +18,6 @@ public enum EditorBuilders: EditorBuilderProvider {
         guard !registered else { return }
         registered = true
         EditorBuilderRegistry.register(EditorBuildersMesh.modules + EditorBuildersWorld.modules + EditorBuilders2D.modules
-                                       + EditorBuildersAnimation.modules + EditorBuildersLogic.modules)
+                                       + EditorBuildersAnimation.modules + EditorBuildersLogic.modules + EditorBuildersAudio.modules)
     }
 }

@@ -4,6 +4,9 @@ Notable changes to Acro are listed here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+- Music Builder (`.music`): songs written theory first. A key (root + scale or mode: major, the three minors, the church modes, pentatonics, blues), tempo, time signature and swing; sections with Roman-numeral progressions (`I V vi IV`, `ii7 V7 Imaj7`, `bVII`, `V/V`, inversions, `IV:2` lengths) and bar counts; an arrangement; tracks whose pattern generators play from the chords (bass, block / strum / stab chords, arpeggios, melodies, drum grooves with fills) plus explicit notes per section. A built-in pure-Swift synth (13 presets with tweakable oscillators, unison, FM, ADSR, filter envelope, vibrato) and synthesized drum kits, track volume / pan / sends, master reverb, echo and limiter. `MusicBuild`, `MusicTheory` types (`MusicKey`, `MusicChord.parse`), `MusicRenderer`, `MusicDecoder`; `AudioFile.decoder` renders `.music` as it streams, so it plays anywhere an audio file does (`AssetDatabase.play` loops it on the music bus). `MusicGenerator.song` writes a whole song from a mood, genre and seed (melody with chord tones on strong beats, stepwise motion, repeated phrases, cadences), and `fillMelody`, `suggestChords`, `randomized`, `mutated`. `MusicBuildImporter`, `AssetDatabase.createMusicBuild` / `musicBuild(of:)` / `writeMusicBuild`. Music Builder tab (new module EditorBuildersAudio) with an arrangement timeline, a piano roll and the song forms; tools `music.new`, `music.get`, `music.set`, `music.edit`, `music.generate`, `music.suggestChords`, `music.play`, `music.open`; New Music in the asset browser. `EditorSession.previewMusic`. Two example songs in docs/examples/music.
+
 ## [0.36.0] - 2026-11-27
 
 ### Added

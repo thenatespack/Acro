@@ -51,6 +51,8 @@ enum SoundPreview {
         case build(SoundBuild)
         /// An audio file in the project, streamed from its source.
         case file(URL)
+        /// A song (`.music` contents, maybe one section of one), rendered as it streams.
+        case music(MusicBuild)
     }
 
     @MainActor private static var voice: Voice?
@@ -125,7 +127,9 @@ enum SoundPreview {
     /// The sound asset `id` is: an audio file or a `.sfx`. nil for anything else.
     @MainActor static func source(of id: AssetID, in assets: AssetDatabase) -> Source? {
         if let build = assets.soundBuild(of: id) { return .build(build) }
-        guard assets.record(id)?.importer == AudioImporter().name, let url = assets.sourceURL(of: id) else { return nil }
+        // Songs (.music) stream from their file like audio files: the decoder renders them as they play.
+        guard [AudioImporter().name, MusicBuildImporter().name].contains(assets.record(id)?.importer),
+              let url = assets.sourceURL(of: id) else { return nil }
         return .file(url)
     }
 
@@ -173,6 +177,10 @@ enum SoundPreview {
             // A loop goes round the whole sound: play the rest once, then loop it from the start.
             voice = audio.play(start == 0 || !loop ? buffer : sound, volume: volume, pitch: pitch, loop: loop)
             started = (Date(), start == 0 || !loop ? offset : 0, sound.duration, loop, pitch)
+        case .music(let build):
+            let decoder = MusicDecoder(build: build)
+            voice = audio.playStream(decoder, on: audio.music, volume: volume, pitch: pitch, loop: loop, name: "music preview")
+            started = (Date(), 0, build.duration, loop, pitch)
         case .file(let url):
             if offset <= 0 {
                 do {
@@ -267,6 +275,17 @@ extension EditorSession {
     public func stopSoundPreview() {
         SoundPreview.stop()
     }
+
+    /// Plays a song (a `.music` file's contents, or part of one) as the preview, replacing any
+    /// preview playing; it renders as it streams, so long songs start at once. `asset` is the
+    /// file it came from (`soundPreviewAsset`). False when the editor has no audio device.
+    @discardableResult
+    public func previewMusic(_ build: MusicBuild, asset: AssetID? = nil, loop: Bool = false) -> Bool {
+        SoundPreview.play(.music(build), asset: asset, loop: loop, in: self)
+    }
+
+    /// Whether the preview is playing (anything).
+    public var isSoundPreviewPlaying: Bool { SoundPreview.playhead != nil }
 }
 
 extension EditorSession {

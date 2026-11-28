@@ -104,6 +104,8 @@ public enum EditorLayout {
     public static let vfxBuilder = "vfxBuilder"
     /// The Sound Builder tab (opened with a sound build, tabbed with the Scene view; not in the default layout).
     public static let soundBuilder = "soundBuilder"
+    /// The Music Builder tab (opened with a `.music` file, tabbed with the Scene view; not in the default layout).
+    public static let musicBuilder = "musicBuilder"
     /// The Post-FX tab (opened with a .postfx file, tabbed with the Scene view; not in the default layout).
     public static let postFXBuilder = "postFXBuilder"
     /// The Data Table tab (opened with a `.table` file, tabbed with the Scene view; not in the default layout).
@@ -138,7 +140,7 @@ public enum EditorLayout {
     public static let panelIDs = [viewport, game, hierarchy, inspector, console, stats, assets, activity, scripts, files, meshBuilder, vfxBuilder,
                                   soundBuilder, postFXBuilder, dataTable, terrainBuilder, spriteBuilder, tilemapBuilder, gridMapBuilder, pathBuilder,
                                   behaviorTree, uiBuilder, dialogueBuilder, timeline, animationGraph, characterBuilder, materialBuilder, visualScript,
-                                  groomBuilder]
+                                  groomBuilder, musicBuilder]
 
     /// Hierarchy above Files on the left, inspector right, the Scene view (tabbed with the Game
     /// view and Scripts, so scripts open where the Scene view is) in the middle above an Assets / Console / Activity /

@@ -193,7 +193,8 @@ public enum ProjectScaffold {
 
             Content is authored as JSON files under `Assets/`, each with `<name>.new / .get / .set /
             .edit / .open` tools and an editor tab: `.meshbuild` (models from shapes, `meshBuild.*`),
-            `.vfx` (particle effects), `.sfx` (synth sound effects), `.postfx` (camera looks),
+            `.vfx` (particle effects), `.sfx` (synth sound effects), `.music` (songs from chords and
+            patterns, `music.*`), `.postfx` (camera looks),
             `.table` (typed data tables, read from game code by row id) and `.terrain` (heightmap
             terrain). Every key in these files is optional.
 

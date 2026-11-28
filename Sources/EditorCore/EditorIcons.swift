@@ -367,7 +367,7 @@ public enum EditorIcons {
         case "postfx": return .material
         case "prefab": return .prefab
         case "scene": return .scene
-        case "wav", "ogg", "mp3", "flac", "sfx": return .audio
+        case "wav", "ogg", "mp3", "flac", "sfx", "music": return .audio
         case "metal", "vert", "frag", "comp", "glsl", "hlsl", "spv": return .shader
         case "ttf", "otf": return .font
         case "txt", "md": return .text
@@ -441,6 +441,7 @@ public enum EditorIcons {
         EditorLayout.materialBuilder: "palette",
         EditorLayout.visualScript: "network",
         EditorLayout.groomBuilder: "brush",
+        EditorLayout.musicBuilder: "music",
     ]
 
     /// Console lines by level.

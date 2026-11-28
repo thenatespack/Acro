@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 307 tools.
+named by its id (see README › Use the editor › AI control). 315 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -41,6 +41,7 @@ optional arguments.
 | `material` | [`material.get`](#materialget), [`material.set`](#materialset) |
 | `materialGraph` | [`materialGraph.assign`](#materialgraphassign), [`materialGraph.edit`](#materialgraphedit), [`materialGraph.get`](#materialgraphget), [`materialGraph.new`](#materialgraphnew), [`materialGraph.nodes`](#materialgraphnodes), [`materialGraph.open`](#materialgraphopen), [`materialGraph.set`](#materialgraphset) |
 | `meshBuild` | [`meshBuild.edit`](#meshbuildedit), [`meshBuild.examples`](#meshbuildexamples), [`meshBuild.get`](#meshbuildget), [`meshBuild.new`](#meshbuildnew), [`meshBuild.open`](#meshbuildopen), [`meshBuild.preview`](#meshbuildpreview), [`meshBuild.set`](#meshbuildset) |
+| `music` | [`music.edit`](#musicedit), [`music.generate`](#musicgenerate), [`music.get`](#musicget), [`music.new`](#musicnew), [`music.open`](#musicopen), [`music.play`](#musicplay), [`music.set`](#musicset), [`music.suggestChords`](#musicsuggestchords) |
 | `navigation` | [`navigation.bake`](#navigationbake), [`navigation.overlay`](#navigationoverlay), [`navigation.query`](#navigationquery) |
 | `net` | [`net.overlay`](#netoverlay), [`net.setConditions`](#netsetconditions), [`net.start`](#netstart), [`net.stats`](#netstats), [`net.stop`](#netstop), [`net.view`](#netview) |
 | `panel` | [`panel.close`](#panelclose), [`panel.dock`](#paneldock), [`panel.focus`](#panelfocus), [`panel.list`](#panellist), [`panel.open`](#panelopen), [`panel.popOut`](#panelpopout) |
@@ -2908,6 +2909,215 @@ Result:
 - `prefab`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
 - `triangles?`: integer
 - `warnings`: [string]
+
+## music
+
+### `music.edit`
+
+**Edit Music** · _undoable_
+
+Changes a .music file in one undoable step, in this order: song settings (key, scale, tempo, timeSignature, swing, seed), `sections` (by name: change bars / progression / chordBeats / key / scale, `rename`, `remove`; a new name adds one at `index`), `arrangement`, `tracks` (by name: instrument, synth tweaks (merged), pattern, volume, pan, reverb, delay, octave, snapToScale, mute, `rename`, `remove`; a new name adds one), `parts` (one track in one section: pattern there ({"kind": "inherit"} restores the track's), mute, replace, and explicit notes: `clear`, `remove` indices, `removeAt` [{start, pitch?}], `add` [{pitch or degree, start, length, velocity}]), then `randomize` {track, seed} (new instrument and style for its role), `mutate` {track, amount, seed, notes} (nudge its sound, rate and style; with notes: true also move some melody notes a scale step), `fillMelody` {track, section?, density, style, seed} (write a melody that fits the chords as explicit notes), and last `changes` (top-level fields). Edits that name a missing section or track are skipped with a warning. Returns the song, its sections with chords spelled out, and warnings. Progression syntax: see music.new. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `arrangement?`: [string]
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `changes?`: any — Any JSON value.
+- `fillMelody?`: {amount?: number, density?: number, notes?: boolean, section?: string, seed?: integer, style?: string, track: string}
+- `key?`: string
+- `mutate?`: {amount?: number, density?: number, notes?: boolean, section?: string, seed?: integer, style?: string, track: string}
+- `parts?`: [{add?: [object], clear?: boolean, mute?: boolean, pattern?: object, remove?: [integer], removeAt?: [object], replace?: boolean, section: string, track: string}]
+- `path?`: string
+- `randomize?`: {amount?: number, density?: number, notes?: boolean, section?: string, seed?: integer, style?: string, track: string}
+- `scale?`: "major" \| "naturalMinor" \| "harmonicMinor" \| "melodicMinor" \| "dorian" \| "phrygian" \| "lydian" \| "mixolydian" \| "locrian" \| "pentatonicMajor" \| "pentatonicMinor" \| "blues"
+- `sections?`: [{bars?: integer, chordBeats?: number, index?: integer, key?: string, name: string, progression?: string, remove?: boolean, rename?: string, scale?: string (12 cases)}]
+- `seed?`: integer
+- `swing?`: number
+- `tempo?`: number
+- `timeSignature?`: [integer]
+- `tracks?`: [{delay?: number, instrument?: string, mute?: boolean, name: string, octave?: integer, pan?: number, pattern?: object, remove?: boolean, rename?: string, reverb?: number, snapToScale?: boolean, synth?: object, volume?: number}]
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `bars`: integer
+- `build`: {arrangement?: [string], genre?: string, key?: string, master?: {delayBeats?: number, delayFeedback?: number, delayMix?: number, reverbMix?: number, reverbSize?: number, volume?: number}, mood?: string, sampleRate?: integer, scale?: string (12 cases), sections?: [object], seed?: integer, swing?: number, tempo?: number, timeSignature?: [integer], tracks?: [object]}
+- `clip`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `duration`: number
+- `path`: string
+- `played?`: boolean
+- `sections`: [{bars: integer, beats: number, chords: [object], key: string, name: string, notes: object, startsAt: [number]}]
+- `warnings`: [string]
+
+### `music.generate`
+
+**Generate Music** · _undoable_
+
+Replaces a .music file with a newly generated song (one undoable step): mood (happy, sad, tense, epic, calm, mysterious; default the file's), genre (chiptune, rock, pop, electronic, ambient, orchestral, lofi, dungeon, battle; default the file's), seed (default the file's + 1) and optional key / scale / tempo. The result is ordinary editable JSON: key, tempo, sections with progressions, arrangement, instruments, a melody written as notes (chord tones on strong beats, stepwise motion, repeated phrases, cadences), bass and drums. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `genre?`: "chiptune" \| "rock" \| "pop" \| "electronic" \| "ambient" \| "orchestral" \| "lofi" \| "dungeon" \| "battle"
+- `key?`: string
+- `mood?`: "happy" \| "sad" \| "tense" \| "epic" \| "calm" \| "mysterious"
+- `path?`: string
+- `scale?`: "major" \| "naturalMinor" \| "harmonicMinor" \| "melodicMinor" \| "dorian" \| "phrygian" \| "lydian" \| "mixolydian" \| "locrian" \| "pentatonicMajor" \| "pentatonicMinor" \| "blues"
+- `seed?`: integer
+- `tempo?`: number
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `bars`: integer
+- `build`: {arrangement?: [string], genre?: string, key?: string, master?: {delayBeats?: number, delayFeedback?: number, delayMix?: number, reverbMix?: number, reverbSize?: number, volume?: number}, mood?: string, sampleRate?: integer, scale?: string (12 cases), sections?: [object], seed?: integer, swing?: number, tempo?: number, timeSignature?: [integer], tracks?: [object]}
+- `clip`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `duration`: number
+- `path`: string
+- `played?`: boolean
+- `sections`: [{bars: integer, beats: number, chords: [object], key: string, name: string, notes: object, startsAt: [number]}]
+- `warnings`: [string]
+
+### `music.get`
+
+**Get Music** · _read-only_, _idempotent_
+
+Reads a .music file: the whole song, each section's chords spelled out ("V7/ii" -> "A C# E G"), notes per track per section, where each section plays, the duration and warnings (bad Roman numerals, notes out of range, unknown instruments or styles).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `bars`: integer
+- `build`: {arrangement?: [string], genre?: string, key?: string, master?: {delayBeats?: number, delayFeedback?: number, delayMix?: number, reverbMix?: number, reverbSize?: number, volume?: number}, mood?: string, sampleRate?: integer, scale?: string (12 cases), sections?: [object], seed?: integer, swing?: number, tempo?: number, timeSignature?: [integer], tracks?: [object]}
+- `clip`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `duration`: number
+- `path`: string
+- `played?`: boolean
+- `sections`: [{bars: integer, beats: number, chords: [object], key: string, name: string, notes: object, startsAt: [number]}]
+- `warnings`: [string]
+
+### `music.new`
+
+**New Music**
+
+Writes a .music file in `folder` (default: the Assets root): a whole generated song (key, tempo, sections with chord progressions, arrangement, bass, chords, arpeggio, a melody written as notes, drums) from `mood`, `genre` and `seed` (defaults happy, pop, 1; the same seed gives the same song), with optional key / scale / tempo overrides; or `build`. It imports as an audio file, so AssetDatabase.play loops it on the music bus and an AudioEmitter's `clip` can point at it. Returns the song, its sections with their chords spelled out, duration and warnings. Change it with music.edit, hear it with music.play. A .music file is a song (every key optional): key (root note name: C, F#, Bb), scale (major, naturalMinor, harmonicMinor, melodicMinor, dorian, phrygian, lydian, mixolydian, locrian, pentatonicMajor, pentatonicMinor, blues), tempo (BPM), timeSignature [beats per bar, beat unit], swing 0-1, seed, sections (each: name (intro, verse, preChorus, chorus, bridge, outro or any), bars, progression in Roman numerals, chordBeats (beats per chord without a length, default one bar), optional key/scale change, tracks {trackName: {pattern, notes, replace, mute}}), arrangement (section names in play order; empty plays each once), tracks (each: name, instrument, synth (tweaks: wave, wave2, mix2, semitones2, detune, unison, spread, pulseWidth, fm, fmRatio, fmDecay, attack, decay, sustain, release, cutoff, resonance, filterEnv, filterAttack, filterDecay, filterSustain, keyTrack, vibrato, vibratoRate, vibratoDelay, volume, reverb, octave), pattern {kind, style, rate (beats per note), octave, velocity, fill, density, seed}, volume 0-1, pan -1..1, reverb 0-1, delay 0-1, octave, snapToScale, mute), master {volume, reverbSize, reverbMix, delayBeats, delayFeedback, delayMix}. Progressions: case sets the triad (I major, i minor), ° or dim, + or aug, ø half-diminished; 7 (dominant on a major numeral), maj7, 9, sus2, sus4, add9; inversions 6, 64, 65, 43, 42 or /3 /5 /7; borrowed chords with b or # count from the major scale (bVII, bVI, bIII, iv); secondary chords V/V, V7/ii, vii°/V; a length in beats after a colon (IV:2); % repeats. Pattern kinds and styles: bass (root, rootFifth, walking, octave, pulse, sustained), chords (block, strum, stabs, offbeat, pad), arpeggio (up, down, upDown, random), melody (lyrical, busy, sparse), drums (rock, fourOnFloor, halfTime, shuffle, breakbeat, march, waltz, sparse, chip; with fills at section ends), none. Notes (a section track's explicit notes): pitch ("C4", "F#3"; on drum tracks a drum: kick, snare, clap, closedHat, openHat, lowTom, midTom, highTom, crash, ride, rim) or degree (1 = the key's root) with octave, start (beats from the section's start), length (beats), velocity 0-1. Instruments: lead, softLead, pad, bass, subBass, pluck, bell, keys, strings, organ, chipSquare, chipPulse, chipTriangle; drum kits drums, drums808, chipDrums. The file plays anywhere an audio file does (looped on the music bus by AssetDatabase.play, or an AudioEmitter's clip); it is rendered by a built-in synth as it streams.
+
+Arguments:
+
+- `build?`: {arrangement?: [string], genre?: string, key?: string, master?: {delayBeats?: number, delayFeedback?: number, delayMix?: number, reverbMix?: number, reverbSize?: number, volume?: number}, mood?: string, sampleRate?: integer, scale?: string (12 cases), sections?: [object], seed?: integer, swing?: number, tempo?: number, timeSignature?: [integer], tracks?: [object]}
+- `folder?`: string
+- `genre?`: "chiptune" \| "rock" \| "pop" \| "electronic" \| "ambient" \| "orchestral" \| "lofi" \| "dungeon" \| "battle"
+- `key?`: string
+- `mood?`: "happy" \| "sad" \| "tense" \| "epic" \| "calm" \| "mysterious"
+- `name?`: string
+- `scale?`: "major" \| "naturalMinor" \| "harmonicMinor" \| "melodicMinor" \| "dorian" \| "phrygian" \| "lydian" \| "mixolydian" \| "locrian" \| "pentatonicMajor" \| "pentatonicMinor" \| "blues"
+- `seed?`: integer
+- `tempo?`: number
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `bars`: integer
+- `build`: {arrangement?: [string], genre?: string, key?: string, master?: {delayBeats?: number, delayFeedback?: number, delayMix?: number, reverbMix?: number, reverbSize?: number, volume?: number}, mood?: string, sampleRate?: integer, scale?: string (12 cases), sections?: [object], seed?: integer, swing?: number, tempo?: number, timeSignature?: [integer], tracks?: [object]}
+- `clip`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `duration`: number
+- `path`: string
+- `played?`: boolean
+- `sections`: [{bars: integer, beats: number, chords: [object], key: string, name: string, notes: object, startsAt: [number]}]
+- `warnings`: [string]
+
+### `music.open`
+
+**Open in Music Builder** · _idempotent_
+
+Opens a .music file in the editor's Music Builder tab (arrangement timeline, piano roll, song and section forms, Play / Generate / Randomize / Mutate) and brings the tab to the front. view.screenshot {source: "panel", panel: "musicBuilder"} shows it.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+
+Result:
+
+- `path`: string
+
+### `music.play`
+
+**Play Music** · _read-only_
+
+Plays a .music file through the editor's audio output on the music bus (a new preview replaces the one playing): the whole song, one `section`, or `from` an arrangement entry on, once or with `loop`. It renders as it streams, so it starts at once. stop: true stops it. `played` is false when the editor has no audio device.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `from?`: integer
+- `loop?`: boolean
+- `path?`: string
+- `section?`: string
+- `stop?`: boolean
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `bars`: integer
+- `build`: {arrangement?: [string], genre?: string, key?: string, master?: {delayBeats?: number, delayFeedback?: number, delayMix?: number, reverbMix?: number, reverbSize?: number, volume?: number}, mood?: string, sampleRate?: integer, scale?: string (12 cases), sections?: [object], seed?: integer, swing?: number, tempo?: number, timeSignature?: [integer], tracks?: [object]}
+- `clip`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `duration`: number
+- `path`: string
+- `played?`: boolean
+- `sections`: [{bars: integer, beats: number, chords: [object], key: string, name: string, notes: object, startsAt: [number]}]
+- `warnings`: [string]
+
+### `music.set`
+
+**Set Music** · _undoable_, _idempotent_
+
+Replaces a .music file's whole contents and reimports it. Undoable. For targeted changes music.edit is shorter. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `build`: {arrangement?: [string], genre?: string, key?: string, master?: {delayBeats?: number, delayFeedback?: number, delayMix?: number, reverbMix?: number, reverbSize?: number, volume?: number}, mood?: string, sampleRate?: integer, scale?: string (12 cases), sections?: [object], seed?: integer, swing?: number, tempo?: number, timeSignature?: [integer], tracks?: [object]}
+- `path?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `bars`: integer
+- `build`: {arrangement?: [string], genre?: string, key?: string, master?: {delayBeats?: number, delayFeedback?: number, delayMix?: number, reverbMix?: number, reverbSize?: number, volume?: number}, mood?: string, sampleRate?: integer, scale?: string (12 cases), sections?: [object], seed?: integer, swing?: number, tempo?: number, timeSignature?: [integer], tracks?: [object]}
+- `clip`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `duration`: number
+- `path`: string
+- `played?`: boolean
+- `sections`: [{bars: integer, beats: number, chords: [object], key: string, name: string, notes: object, startsAt: [number]}]
+- `warnings`: [string]
+
+### `music.suggestChords`
+
+**Suggest Chords** · _read-only_, _idempotent_
+
+Suggests chords to follow a progression, best first, each with its notes and why ("V to vi: the deceptive cadence"): the progression of `section` in a .music file (asset or path), or `after` in `key` / `scale` (default C major). Append one to a section with music.edit {sections: [{name, progression}]}.
+
+Arguments:
+
+- `after?`: string
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `count?`: integer
+- `key?`: string
+- `path?`: string
+- `scale?`: "major" \| "naturalMinor" \| "harmonicMinor" \| "melodicMinor" \| "dorian" \| "phrygian" \| "lydian" \| "mixolydian" \| "locrian" \| "pentatonicMajor" \| "pentatonicMinor" \| "blues"
+- `section?`: string
+
+Result:
+
+- `after`: string
+- `key`: string
+- `suggestions`: [{chord: string, notes: string, reason: string}]
 
 ## navigation
 
