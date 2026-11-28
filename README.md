@@ -288,4 +288,4 @@ swift test
 
 Acro is licensed under the [Mozilla Public License 2.0](LICENSE). You can use it in games and other projects under any license, including closed-source and commercial ones. If you distribute changes to Acro's own source files, those files must stay under the MPL and their source must be made available.
 
-Bundled third-party code, fonts, icons, and models keep their own licenses, listed next to them (for example `Sources/CTextureCodec/LICENSES.md` and `Sources/EngineCore/Fonts/Inter-LICENSE.txt`).
+Bundled third-party code, fonts, icons, models and sounds keep their own licenses, listed next to them (for example `Sources/CTextureCodec/LICENSES.md` and `Sources/EngineCore/Fonts/Inter-LICENSE.txt`). The Music Builder's built-in instruments are CC0 samples from Versilian Studios' VCSL and VSCO 2 Community Edition (`Sources/EditorBuildersAudio/Instruments/LICENSE.md`).

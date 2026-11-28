@@ -209,10 +209,12 @@ public enum MusicNewCommand: EditorCommand {
         public var key: String?
         public var scale: MusicScale?
         public var tempo: Float?
+        /// Play the tracks that suit them with built-in sampled instruments (music.instruments).
+        public var sampled: Bool?
         /// Or the whole contents (overrides generation).
         public var build: MusicBuild?
         public init(folder: String? = nil, name: String? = nil, mood: MusicMood? = nil, genre: MusicGenre? = nil, seed: Int? = nil,
-                    key: String? = nil, scale: MusicScale? = nil, tempo: Float? = nil, build: MusicBuild? = nil) {
+                    key: String? = nil, scale: MusicScale? = nil, tempo: Float? = nil, sampled: Bool? = nil, build: MusicBuild? = nil) {
             self.folder = folder
             self.name = name
             self.mood = mood
@@ -221,18 +223,22 @@ public enum MusicNewCommand: EditorCommand {
             self.key = key
             self.scale = scale
             self.tempo = tempo
+            self.sampled = sampled
             self.build = build
         }
     }
 
     public static let id: CommandID = "music.new"
     public static let title = "New Music"
-    public static let doc = "Writes a .music file in `folder` (default: the Assets root): a whole generated song (key, tempo, sections with chord progressions, arrangement, bass, chords, arpeggio, a melody written as notes, drums) from `mood`, `genre` and `seed` (defaults happy, pop, 1; the same seed gives the same song), with optional key / scale / tempo overrides; or `build`. It imports as an audio file, so AssetDatabase.play loops it on the music bus and an AudioEmitter's `clip` can point at it. Returns the song, its sections with their chords spelled out, duration and warnings. Change it with music.edit, hear it with music.play. " + EditorMusicBuildCommands.formatDoc
+    public static let doc = "Writes a .music file in `folder` (default: the Assets root): a whole generated song (key, tempo, sections with chord progressions, arrangement, bass, chords, arpeggio, a melody written as notes, drums) from `mood`, `genre` and `seed` (defaults happy, pop, 1; the same seed gives the same song), with optional key / scale / tempo overrides; or `build`. With `sampled: true` the tracks that suit them play built-in sampled instruments (strings, piano, harp, horn, flute, drum kit…; see music.instruments), whose samples are copied into Assets/Instruments/. It imports as an audio file, so AssetDatabase.play loops it on the music bus and an AudioEmitter's `clip` can point at it. Returns the song, its sections with their chords spelled out, duration and warnings. Change it with music.edit, hear it with music.play. " + EditorMusicBuildCommands.formatDoc
     public static func isAvailable(in session: EditorSession) -> Bool { hasProject(session) }
     public static func unavailableReason(in session: EditorSession) -> String? { noProjectReason }
     public static func run(_ arguments: Arguments, in session: EditorSession) throws -> MusicBuildResult {
-        let build = arguments.build ?? MusicGenerator.song(MusicGenerateOptions(mood: arguments.mood, genre: arguments.genre, seed: arguments.seed,
+        var build = arguments.build ?? MusicGenerator.song(MusicGenerateOptions(mood: arguments.mood, genre: arguments.genre, seed: arguments.seed,
                                                                                  key: arguments.key, scale: arguments.scale, tempo: arguments.tempo))
+        if arguments.sampled == true, arguments.build == nil {
+            try session.applyBuiltInInstruments(to: &build, genre: arguments.genre ?? .pop)
+        }
         let id = try session.commands.require(session.createMusicBuildAsset(in: arguments.folder ?? "", name: arguments.name ?? "New Music",
                                                                             build: build), title)
         return MusicBuildResult(id, build, warnings: [], in: session)
@@ -627,8 +633,10 @@ public enum MusicGenerateCommand: EditorCommand {
         public var key: String?
         public var scale: MusicScale?
         public var tempo: Float?
+        /// Play the tracks that suit them with built-in sampled instruments (music.instruments).
+        public var sampled: Bool?
         public init(asset: AssetReference? = nil, path: String? = nil, mood: MusicMood? = nil, genre: MusicGenre? = nil, seed: Int? = nil,
-                    key: String? = nil, scale: MusicScale? = nil, tempo: Float? = nil) {
+                    key: String? = nil, scale: MusicScale? = nil, tempo: Float? = nil, sampled: Bool? = nil) {
             self.asset = asset
             self.path = path
             self.mood = mood
@@ -637,21 +645,23 @@ public enum MusicGenerateCommand: EditorCommand {
             self.key = key
             self.scale = scale
             self.tempo = tempo
+            self.sampled = sampled
         }
     }
 
     public static let id: CommandID = "music.generate"
     public static let title = "Generate Music"
-    public static let doc = "Replaces a .music file with a newly generated song (one undoable step): mood (happy, sad, tense, epic, calm, mysterious; default the file's), genre (chiptune, rock, pop, electronic, ambient, orchestral, lofi, dungeon, battle; default the file's), seed (default the file's + 1) and optional key / scale / tempo. The result is ordinary editable JSON: key, tempo, sections with progressions, arrangement, instruments, a melody written as notes (chord tones on strong beats, stepwise motion, repeated phrases, cadences), bass and drums."
+    public static let doc = "Replaces a .music file with a newly generated song (one undoable step): mood (happy, sad, tense, epic, calm, mysterious; default the file's), genre (chiptune, rock, pop, electronic, ambient, orchestral, lofi, dungeon, battle; default the file's), seed (default the file's + 1) and optional key / scale / tempo; `sampled: true` plays the tracks that suit them with built-in sampled instruments (see music.instruments; their samples are copied into Assets/Instruments/). The result is ordinary editable JSON: key, tempo, sections with progressions, arrangement, instruments, a melody written as notes (chord tones on strong beats, stepwise motion, repeated phrases, cadences), bass and drums."
     public static let isUndoable = true
     public static func isAvailable(in session: EditorSession) -> Bool { hasProject(session) }
     public static func unavailableReason(in session: EditorSession) -> String? { noProjectReason }
     public static func run(_ arguments: Arguments, in session: EditorSession) throws -> MusicBuildResult {
         let (id, old) = try session.resolveMusicBuild(arguments, title)
-        let build = MusicGenerator.song(MusicGenerateOptions(mood: arguments.mood ?? old.mood.flatMap(MusicMood.init(rawValue:)),
-                                                             genre: arguments.genre ?? old.genre.flatMap(MusicGenre.init(rawValue:)),
-                                                             seed: arguments.seed ?? old.seed &+ 1, key: arguments.key, scale: arguments.scale,
-                                                             tempo: arguments.tempo))
+        let genre = arguments.genre ?? old.genre.flatMap(MusicGenre.init(rawValue:))
+        var build = MusicGenerator.song(MusicGenerateOptions(mood: arguments.mood ?? old.mood.flatMap(MusicMood.init(rawValue:)),
+                                                             genre: genre, seed: arguments.seed ?? old.seed &+ 1, key: arguments.key,
+                                                             scale: arguments.scale, tempo: arguments.tempo))
+        if arguments.sampled == true { try session.applyBuiltInInstruments(to: &build, genre: genre ?? .pop) }
         let warnings = try session.commands.require(session.applyMusicBuild(build, to: id, label: title), title)
         return MusicBuildResult(id, build, warnings: warnings, in: session)
     }

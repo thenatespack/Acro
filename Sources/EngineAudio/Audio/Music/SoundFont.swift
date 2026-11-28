@@ -544,7 +544,7 @@ extension SoundFont {
     private static func rounded(_ v: Float) -> Float { (v * 10000).rounded() / 10000 }
 
     /// A sample name as a file name: letters, digits, spaces, '-' and '_' (others become '_').
-    static func fileName(_ name: String) -> String {
+    public static func fileName(_ name: String) -> String {
         let cleaned = String(name.map { $0.isLetter || $0.isNumber || $0 == " " || $0 == "-" || $0 == "_" ? $0 : "_" })
             .trimmingCharacters(in: .whitespaces)
         return cleaned.isEmpty ? "sample" : cleaned

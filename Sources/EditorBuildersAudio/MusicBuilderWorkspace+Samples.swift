@@ -3,9 +3,10 @@ import Engine
 import Foundation
 
 // The Music Builder's sample controls, under the selected track in the sidebar: Sound (Synth
-// preset or Samples); for samples, one row per zone (the audio file, its root note, loop on or
-// off, remove), Add Sample, and a SoundFont import (pick an .sf2 in the project, a preset,
-// Import); on a drum track, a sample per drum (or the synth drum). Every change is one undo step.
+// preset or Samples); Built-in (a built-in CC0 instrument, MusicBuiltInInstruments.swift); for
+// samples, one row per zone (the audio file, its root note, loop on or off, remove), Add Sample,
+// and an import row (pick an .sf2 and a preset, or an .sfz, in the project; Import); on a drum
+// track, a sample per drum (or the synth drum). Every change is one undo step.
 
 @MainActor
 private enum SampleUIState {
@@ -27,6 +28,7 @@ extension MusicBuilderWorkspace {
                        track: track.name, label: index == 1 ? "Use Samples" : "Use Synth Preset")
         }
         rows.append(labeled("Sound", mode, tooltip: "Play the synth preset, or recorded samples (the preset still plays when a sample is missing)"))
+        rows.append(builtInControl(for: track))
         guard let sampler = track.samples else { return rows }
         let audio = audioAssetPaths()
         if track.isDrums {
@@ -103,18 +105,59 @@ extension MusicBuilderWorkspace {
         return rows
     }
 
-    // MARK: SoundFont
+    // MARK: Built-in instruments
+
+    /// The Built-in row: the starter pack's instruments that fit this track (drum kits on drum tracks).
+    private func builtInControl(for track: MusicTrack) -> Widget {
+        let list = MusicBuiltInInstruments.all.filter { $0.isDrums == track.isDrums }
+        let current = track.samples?.preset.flatMap { preset in list.firstIndex { $0.title == preset } }
+        let picker = Dropdown(options: ["(choose)"] + list.map(\.title), selectedIndex: current.map { $0 + 1 } ?? 0,
+                              name: "musicBuiltInInstrument") { [unowned self] index in
+            guard index > 0, let song = asset else { return }
+            let instrument = list[index - 1]
+            do {
+                let (files, _) = try session.useBuiltInInstrument(instrument, into: song, track: track.name)
+                session.log.info("\(track.name) plays \(instrument.title)" + (files.isEmpty ? "" : ": \(files.count) samples copied to Assets/\(instrument.assetFolder)"))
+            } catch {
+                session.log.error("Use \(instrument.name): \(error)")
+            }
+        }
+        picker.command = MusicUseInstrumentCommand.id.rawValue
+        picker.isEnabled = !list.isEmpty
+        return labeled("Built-in", picker, tooltip: list.isEmpty ? "The built-in instruments aren't installed with this editor"
+                       : "Free (CC0) sampled instruments from VCSL and VSCO 2: picking one copies its samples into Assets/Instruments/ and plays them on this track (Ctrl+Z restores the track)")
+    }
+
+    // MARK: SoundFont and SFZ
 
     private func soundFontControls(for track: MusicTrack) -> [Widget] {
         guard let assets = session.assets else { return [] }
-        let fonts = assets.allRecords.filter { $0.importer == SoundFontImporter().name }
-        guard !fonts.isEmpty else { return [note("Put a SoundFont (.sf2) in the project to import its instruments.")] }
+        let fonts = assets.allRecords.filter { $0.importer == SoundFontImporter().name || $0.importer == SFZImporter().name }
+        guard !fonts.isEmpty else { return [note("Put a SoundFont (.sf2) or an SFZ instrument (.sfz with its samples) in the project to import it.")] }
         let key = ObjectIdentifier(self)
         let chosen = SampleUIState.soundFont[key].flatMap { id in fonts.first { $0.id == id } } ?? fonts[0]
         let fontPicker = Dropdown(options: fonts.map(\.path), selectedIndex: fonts.firstIndex { $0.id == chosen.id } ?? 0,
                                   name: "musicSoundFont") { [unowned self] index in
             SampleUIState.soundFont[ObjectIdentifier(self)] = fonts[index].id
             select(track: track.name)   // lays the sidebar out again with this file's presets
+        }
+        if chosen.importer == SFZImporter().name {
+            let importButton = Button("Import", name: "musicImportSfz") { [unowned self] in
+                guard let song = asset else { return }
+                do {
+                    let (made, _) = try session.importSFZ(at: assets.project.url(forAssetPath: chosen.path), into: song, track: track.name)
+                    session.log.info("Imported \(chosen.path): \(made.files.count) samples"
+                                     + (made.unsupported.isEmpty ? "" : "; not played: \(made.unsupported.joined(separator: ", "))"))
+                    for warning in made.warnings.prefix(6) { session.log.warning("Import SFZ: \(warning)") }
+                } catch {
+                    session.log.error("Import SFZ: \(error)")
+                }
+            }
+            importButton.command = MusicImportSfzCommand.id.rawValue
+            importButton.tooltip = "Copy the instrument's samples next to the song and play them on this track"
+                + (track.isDrums ? " (regions are matched to drums by General MIDI note)" : "") + " (Ctrl+Z restores the track)"
+            return [labeled("SoundFont", fontPicker, tooltip: "A SoundFont 2 (.sf2) or SFZ (.sfz) file in the project"),
+                    HStack(spacing: 4, [note("The whole SFZ instrument"), Spacer(), importButton])]
         }
         let presets = presetList(of: chosen.id)
         let labels = presets.map { "\($0.bank):\($0.program) \($0.name)" }

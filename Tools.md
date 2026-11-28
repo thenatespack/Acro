@@ -354,11 +354,42 @@ one), key-scaled envelopes, scale tuning, chorus / reverb sends, the envelope's 
 samples (read as 16-bit), ROM samples; no direct `.sf2` playback (a preset is extracted to WAVs,
 and undo doesn't delete them); no velocity-to-filter or velocity curve (velocity scales volume
 linearly); no anti-aliasing when a sample is pitched far up (Hermite only; fine within an octave
-or two); WAV `smpl` loop points aren't read (set `loopStart` / `loopEnd`); zone ranges and
+or two); a zone naming a WAV doesn't read its `smpl` loop (set `loopStart` / `loopEnd`; the SFZ import does read it); zone ranges and
 velocity ranges are shown in the sidebar but edited only as JSON (MCP or the file); samples
 decode on the thread that starts the song (once per file, then cached; a big sample set can
 stall `AssetDatabase.play` the first time); a song played from a `SoundBuffer` without a
 project or pack finds samples only through `MusicSampleLibrary` sources.
+SFZ import and built-in instruments: `.sfz` files import (`SFZImporter`, `SFZInstrument`, pure
+Swift): `<control>` (default_path, note_offset, octave_offset), `<global>` / `<master>` /
+`<group>` / `<region>` inheritance, `#define` / `$VAR`, `#include`, comments; opcodes sample,
+lokey / hikey / key (numbers or names like c4, f#3), lovel / hivel, pitch_keycenter (or
+`sample`), pitch_keytrack (0 on one-key regions and drums), tune, transpose, volume, pan,
+loop_mode / loop_start / loop_end and the loopmode / loopstart / loopend aliases (a WAV's own
+`smpl` loop otherwise), offset / end (the copy is cut), ampeg_attack / hold / decay / sustain /
+release. The samples a song plays are copied into the project (`AssetDatabase.importSFZ`) so
+packing and hot reload work unchanged; drum tracks map regions to drums by General MIDI note.
+Tool `music.importSfz`; the track sidebar's import row takes `.sfz` as well as `.sf2`. A starter
+pack of 14 CC0 instruments ships with the editor (EditorBuildersAudio/Instruments, 7 MB of Ogg
+Vorbis, from VCSL and VSCO 2 CE; credits in its LICENSE.md): grand piano, church organ, strings
+(2 layers, stereo), pizzicato strings, solo violin, French horn, flute, clarinet, harp,
+glockenspiel, marimba, timpani, upright bass and an acoustic drum kit. The sidebar's **Built-in**
+row, `music.instruments` and `music.useInstrument` copy one into `Assets/Instruments/<name>/` and
+play it on a track (with its General MIDI program for MIDI export); `music.new` / `music.generate`
+`sampled: true` (and Generate's Built-in instruments box) pick built-ins for the tracks that suit
+them. Gaps: SFZ round robins and random layers play only the first, release triggers are
+skipped, `loop_mode=one_shot` plays as no_loop (the note length still cuts it), keyswitches,
+CC / channel / random conditions, curves, velocity tracking and velocity curves, filters, LFOs,
+the pitch / filter envelopes, `off_by` / `group` choke groups, `ampeg_delay` and effects aren't
+played (listed in `unsupported`); FLAC samples aren't decoded (a warning; convert to WAV or
+Ogg); `pitch_keytrack` other than 0 or 100 is ignored; offset / end copies are written as 16-bit
+WAV; an `.sfz` dropped through Assets › Import… copies only the text file (bring its samples
+folder too, or import it from disk with `music.importSfz`). The built-ins have one or two
+velocity layers and no round robins, about a minor third between samples, mono except the
+strings, trimmed tails (piano 3 to 6 s), and loops cut by the curation script (crossfaded; some
+vibrato pulse is audible on long held strings); timpani pitches follow the library's own SFZ
+mapping and read up to half a semitone off a pitch meter; there is no rock kit (the kick is the
+orchestral bass drum), no guitar, no choir, no synth-style instruments; electronic and chiptune
+songs keep their synths when generated with `sampled`.
 
 ### Post-FX Builder (`.postfx`)
 
