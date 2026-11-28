@@ -200,10 +200,12 @@ public struct MusicTrack: Codable, Equatable, Sendable {
     /// Moves explicit notes onto the key's scale.
     public var snapToScale: Bool?
     public var mute: Bool?
+    /// Recorded sounds to play instead of the synth (MusicSamples.swift); `instrument` is the fallback.
+    public var samples: MusicSampler?
 
     public init(name: String, instrument: String = "lead", synth: MusicSynthTweaks? = nil, pattern: MusicPattern = MusicPattern(),
                 volume: Float? = nil, pan: Float? = nil, reverb: Float? = nil, delay: Float? = nil, octave: Int? = nil,
-                snapToScale: Bool? = nil, mute: Bool? = nil) {
+                snapToScale: Bool? = nil, mute: Bool? = nil, samples: MusicSampler? = nil) {
         self.name = name
         self.instrument = instrument
         self.synth = synth
@@ -215,9 +217,10 @@ public struct MusicTrack: Codable, Equatable, Sendable {
         self.octave = octave
         self.snapToScale = snapToScale
         self.mute = mute
+        self.samples = samples
     }
 
-    private enum CodingKeys: String, CodingKey { case name, instrument, synth, pattern, volume, pan, reverb, delay, octave, snapToScale, mute }
+    private enum CodingKeys: String, CodingKey { case name, instrument, synth, pattern, volume, pan, reverb, delay, octave, snapToScale, mute, samples }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -228,7 +231,7 @@ public struct MusicTrack: Codable, Equatable, Sendable {
                   volume: try c.decodeIfPresent(Float.self, forKey: .volume), pan: try c.decodeIfPresent(Float.self, forKey: .pan),
                   reverb: try c.decodeIfPresent(Float.self, forKey: .reverb), delay: try c.decodeIfPresent(Float.self, forKey: .delay),
                   octave: try c.decodeIfPresent(Int.self, forKey: .octave), snapToScale: try c.decodeIfPresent(Bool.self, forKey: .snapToScale),
-                  mute: try c.decodeIfPresent(Bool.self, forKey: .mute))
+                  mute: try c.decodeIfPresent(Bool.self, forKey: .mute), samples: try c.decodeIfPresent(MusicSampler.self, forKey: .samples))
     }
 
     /// Whether the instrument is a drum kit.
@@ -469,6 +472,7 @@ public struct MusicBuild: Codable, Equatable, Sendable {
             if let v = track.volume, v < 0 || v > 1 { problems.append("track \"\(track.name)\": volume \(v) is outside 0...1") }
             if let p = track.pan, p < -1 || p > 1 { problems.append("track \"\(track.name)\": pan \(p) is outside -1...1") }
         }
+        problems += samplerProblems()
         return problems
     }
 

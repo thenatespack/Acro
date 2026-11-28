@@ -30,6 +30,8 @@ public final class MusicRenderer {
     public let frameCount: Int
     /// How many notes the song plays.
     public var eventCount: Int { events.count }
+    /// Samples that couldn't be loaded (their tracks play the synth instead).
+    public private(set) var sampleWarnings: [String] = []
 
     private let events: [MusicEvent]
     private struct TrackMix {
@@ -39,6 +41,9 @@ public final class MusicRenderer {
         var gainR: Float
         var reverb: Float
         var delay: Float
+        /// The track's sampled instrument (MusicSamples.swift), when its samples loaded.
+        var sampler: MusicSamplerPlayback?
+        var samplerSynth: MusicSynth
     }
     private let mixes: [TrackMix]
     private var cursor = 0
@@ -50,6 +55,7 @@ public final class MusicRenderer {
     private var blockFill = 0
     private var synthVoices: [MusicSynthVoice] = []
     private var drumVoices: [MusicDrumVoice] = []
+    private var sampleVoices: [MusicSampleVoice] = []
     private var eventSeed: UInt64
     // Buses for one block.
     private let blockSize = 256
@@ -65,7 +71,8 @@ public final class MusicRenderer {
     /// Most synth voices at once (the oldest released ones are cut first).
     public static let maxVoices = 64
 
-    public init(build: MusicBuild) {
+    /// `samples` is asked for sample files first, then `MusicSampleLibrary`'s registered sources.
+    public init(build: MusicBuild, samples: (any MusicSampleSource)? = nil) {
         self.build = build
         sampleRate = build.clampedSampleRate
         let sr = Double(sampleRate)
@@ -74,16 +81,23 @@ public final class MusicRenderer {
         frameCount = Int(duration * sr)
         eventSeed = UInt64(bitPattern: Int64(build.seed)) &* 0x2545F4914F6CDD1D
         // Mix settings per track.
+        var sampleWarnings: [String] = []
         mixes = build.tracks.map { track in
             let synth = (track.synth ?? MusicSynthTweaks()).applied(to: MusicSynth.preset(named: track.instrument) ?? MusicInstruments.lead.synth)
             let pan = min(max(track.pan ?? 0, -1), 1)
             let volume = min(max(track.volume ?? 0.8, 0), 1.5)
             let angle = (pan + 1) * Float.pi / 4
             let kit = MusicDrumKit(rawValue: track.instrument)
+            let (sampler, warnings) = MusicSamplerPlayback.load(track, source: samples)
+            sampleWarnings += warnings
+            let samplerSynth = (track.synth ?? MusicSynthTweaks()).applied(to: MusicSampler.baseSynth)
+            let reverbDefault = kit != nil ? 0.1 : (sampler != nil ? samplerSynth.reverb : synth.reverb)
             return TrackMix(synth: synth, kit: kit, gainL: cos(angle) * volume * 1.414, gainR: sin(angle) * volume * 1.414,
-                            reverb: min(max(track.reverb ?? (kit != nil ? 0.1 : synth.reverb), 0), 1),
-                            delay: min(max(track.delay ?? 0, 0), 1))
+                            reverb: min(max(track.reverb ?? reverbDefault, 0), 1),
+                            delay: min(max(track.delay ?? 0, 0), 1), sampler: sampler, samplerSynth: samplerSynth)
         }
+        self.sampleWarnings = sampleWarnings
+        for warning in sampleWarnings { EngineLog.warning("Music: \(warning)", category: .audio) }
         // Lay out every note.
         var events: [MusicEvent] = []
         var occurrences: [String: Int] = [:]
@@ -139,6 +153,7 @@ public final class MusicRenderer {
         if !keepTails {
             synthVoices.removeAll()
             drumVoices.removeAll()
+            sampleVoices.removeAll()
             reverb.clear()
             echo.clear()
             limiter.clear()
@@ -208,6 +223,7 @@ public final class MusicRenderer {
                     // Voices already sounding.
                     for v in synthVoices.indices { synthVoices[v].render(into: dryP, reverb: revP, delay: delP, offset: 0, frames: frames) }
                     for v in drumVoices.indices { drumVoices[v].render(into: dryP, reverb: revP, offset: 0, frames: frames) }
+                    for v in sampleVoices.indices { sampleVoices[v].render(into: dryP, reverb: revP, delay: delP, offset: 0, frames: frames) }
                     // Notes starting in this block, from their first sample.
                     let end = renderPosition + frames
                     while cursor < events.count && events[cursor].sample < end {
@@ -219,11 +235,32 @@ public final class MusicRenderer {
                         if let kit = mix.kit {
                             let drum = e.drum ?? MusicDrum.fromMIDI(e.midi)
                             // A closed hat chokes an open one.
-                            if drum == .closedHat { for v in drumVoices.indices where drumVoices[v].drum == .openHat { drumVoices[v].choke() } }
+                            if drum == .closedHat {
+                                for v in drumVoices.indices where drumVoices[v].drum == .openHat { drumVoices[v].choke() }
+                                for v in sampleVoices.indices where sampleVoices[v].drum == .openHat { sampleVoices[v].choke() }
+                            }
+                            if let zone = mix.sampler?.drums[MusicDrum.allCases.firstIndex(of: drum) ?? 0] {
+                                var voice = MusicSampleVoice(zone: zone, synth: mix.samplerSynth, midi: 60, velocity: e.velocity, holdSeconds: 0,
+                                                             sampleRate: sr, gainL: mix.gainL * (1 - max(drum.pan, 0)),
+                                                             gainR: mix.gainR * (1 + min(drum.pan, 0)), sendReverb: mix.reverb, sendDelay: mix.delay,
+                                                             drum: drum)
+                                voice.render(into: dryP, reverb: revP, delay: delP, offset: offset, frames: frames - offset)
+                                sampleVoices.append(voice)
+                                continue
+                            }
                             var voice = MusicDrumVoice(drum: drum, kit: kit, velocity: e.velocity, sampleRate: sr, gainL: mix.gainL,
                                                        gainR: mix.gainR, sendReverb: mix.reverb, seed: eventSeed)
                             voice.render(into: dryP, reverb: revP, offset: offset, frames: frames - offset)
                             drumVoices.append(voice)
+                        } else if let sampler = mix.sampler {
+                            let midi = e.midi + 12 * mix.samplerSynth.octave
+                            for z in sampler.zones(for: midi, velocity: e.velocity) {
+                                var voice = MusicSampleVoice(zone: sampler.zones[z], synth: mix.samplerSynth, midi: midi, velocity: e.velocity,
+                                                             holdSeconds: e.holdSeconds, sampleRate: sr, gainL: mix.gainL, gainR: mix.gainR,
+                                                             sendReverb: mix.reverb, sendDelay: mix.delay)
+                                voice.render(into: dryP, reverb: revP, delay: delP, offset: offset, frames: frames - offset)
+                                sampleVoices.append(voice)
+                            }
                         } else {
                             var voice = MusicSynthVoice(synth: mix.synth, midi: e.midi, velocity: e.velocity, holdSeconds: e.holdSeconds,
                                                         sampleRate: sr, gainL: mix.gainL, gainR: mix.gainR, sendReverb: mix.reverb,
@@ -234,6 +271,16 @@ public final class MusicRenderer {
                     }
                     synthVoices.removeAll { $0.finished }
                     drumVoices.removeAll { $0.finished }
+                    sampleVoices.removeAll { $0.finished }
+                    if sampleVoices.count > Self.maxVoices {
+                        // As for synth voices: the oldest released first, then the oldest.
+                        var excess = sampleVoices.count - Self.maxVoices
+                        var i = 0
+                        while excess > 0 && i < sampleVoices.count {
+                            if sampleVoices[i].isReleased { sampleVoices.remove(at: i); excess -= 1 } else { i += 1 }
+                        }
+                        if excess > 0 { sampleVoices.removeFirst(excess) }
+                    }
                     if synthVoices.count > Self.maxVoices {
                         // Cut the oldest released voices first, then the oldest.
                         var excess = synthVoices.count - Self.maxVoices
@@ -403,17 +450,17 @@ public final class MusicDecoder: AudioDecoder {
     public var frameCount: Int? { renderer.frameCount }
     public let renderer: MusicRenderer
 
-    public init(build: MusicBuild) {
-        renderer = MusicRenderer(build: build)
+    public init(build: MusicBuild, samples: (any MusicSampleSource)? = nil) {
+        renderer = MusicRenderer(build: build, samples: samples)
         sampleRate = Double(renderer.sampleRate)
     }
 
-    public convenience init(data: Data) throws {
+    public convenience init(data: Data, samples: (any MusicSampleSource)? = nil) throws {
         let build: MusicBuild
         do { build = try MusicBuild.decode(data) } catch {
             throw AudioError("Not a music build (.music) file: \(error)")
         }
-        self.init(build: build)
+        self.init(build: build, samples: samples)
     }
 
     public func read(into buffer: UnsafeMutablePointer<Float>, frames: Int) throws -> Int {

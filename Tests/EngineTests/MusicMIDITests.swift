@@ -201,6 +201,15 @@ private func smf(format: Int, division: Int, _ tracks: [[UInt8]]) -> Data {
         #expect(chorus.notes.count < parsed.notes.count)
     }
 
+    @Test func sampledTrackExportsItsSoundFontProgram() throws {
+        var build = Self.song()
+        build.tracks[1].samples = MusicSampler(zones: ["Samples/strings.wav"], program: 48)
+        let parsed = try MusicMIDITestsParser(build.midiData())
+        #expect(parsed.programs[2] == [48])
+        build.tracks[1].samples?.program = nil
+        #expect(try MusicMIDITestsParser(build.midiData()).programs[2] == [88])
+    }
+
     @Test func exportSwingAndSixEight() throws {
         var build = MusicBuild(tempo: 90, timeSignature: [6, 8], swing: 0.6,
                                sections: [MusicSection(name: "a", bars: 1, progression: "I", tracks: [
