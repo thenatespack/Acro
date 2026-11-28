@@ -59,6 +59,9 @@ public struct AudioAnalysis: Sendable, Equatable, Codable {
             let sound = build.soundBuffer()
             decoder = BufferReader(sound)
             format = "Synthesized (.sfx)"
+        case .music(let build):
+            decoder = MusicDecoder(build: build)
+            format = "Synthesized song (.music)"
         case .file(let url):
             decoder = try AudioFile.decoder(contentsOf: url)
             let header = (try? FileHandle(forReadingFrom: url)).flatMap { handle in
@@ -69,7 +72,7 @@ public struct AudioAnalysis: Sendable, Equatable, Codable {
             case .wav?: "WAV"
             case .vorbis?: "Ogg Vorbis"
             case .mp3?: "MP3"
-            case nil: url.pathExtension.uppercased()
+            case nil: url.pathExtension.lowercased() == "music" ? "Synthesized song (.music)" : url.pathExtension.uppercased()
             }
             fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? nil
         }

@@ -285,6 +285,38 @@ DSP, deterministic per seed, and loadable anywhere an audio file is (`AudioEmitt
 Sound Builder tab has a waveform view, Play / Auto-play and the parameters form. Tools:
 `sfx.new`, `sfx.get`, `sfx.set`, `sfx.edit`, `sfx.play`, `sfx.open`. See docs/Builders.md › Sound Builder.
 
+### Music Builder (`.music`)
+
+Songs written theory first: key (root + scale or mode), tempo, time signature, swing; sections with
+Roman-numeral progressions (sevenths, sus, add9, inversions, borrowed and secondary chords, chord
+lengths) and bar counts; an arrangement order; tracks with pattern generators driven by the chords
+(bass, chords, arpeggio, melody, drum grooves with fills) and explicit notes per section (the piano
+roll, optional snap to scale). Built-in pure-Swift synth presets (lead, soft lead, pad, bass, sub
+bass, pluck, bell, keys, strings, organ, chip square / pulse / triangle) with tweakable oscillators,
+unison, FM, ADSR, filter and filter envelope, vibrato; a synthesized drum kit (three kits); per-track
+volume, pan, reverb and echo sends; master reverb, echo and a look-ahead limiter. Rendered block by
+block as it streams, so `.music` loads anywhere an audio file does (`AssetDatabase.play` loops it on
+the music bus) without stalling; deterministic on every platform. Generate from mood + genre + seed;
+per-track Randomize / Mutate, Fill Melody, suggest next chord. Music Builder tab (module
+EditorBuildersAudio): arrangement timeline, piano roll, song / section / arrangement / track forms,
+Play / Play Section / Stop / Loop. Tools: `music.new`, `music.get`, `music.set`, `music.edit`,
+`music.generate`, `music.suggestChords`, `music.play`, `music.open`. See docs/Builders.md › Music
+Builder. Render time (release, M-series Mac): 60-150x real time, 1-2 s for a 2-3 minute song;
+streaming renders about 256 frames at a time on the game thread.
+Not done: adaptive music (switching sections by game state, intensity layers, stingers,
+transitions on the bar), beat / bar / section callbacks for gameplay, sampled instruments and
+SoundFonts, MIDI import and export, WAV export from the editor (`MusicBuild.wavData()` exists in
+code only), per-section tempo or meter changes (key changes work), tempo ramps, automation (filter
+sweeps, volume fades), effects per track beyond the two sends (no EQ, compressor, distortion,
+chorus), velocity or note-length editing in the piano roll (click adds or removes only; no drag to
+move or resize, no zoom, no box select, no copy between sections), audio waveform in the tab, the
+playhead is not shown while a section-only preview plays another section, drum grooves for odd
+meters are basic (bars of 5 or 7 beats extend the 4/4 groove), melodies follow fixed rules (no
+motif library, call-and-response or counter-melodies), suggested chords use a fixed table of
+common moves, chord symbols in the generated JSON may spell borrowed notes with sharps in sharp
+keys, and the loop seam is only clean when the song is rewound by the stream (a fully decoded
+`SoundBuffer` loop cuts ringing notes at the end).
+
 ### Post-FX Builder (`.postfx`)
 
 Saved camera looks: tonemapper, exposure and auto exposure, bloom, color grading (contrast,

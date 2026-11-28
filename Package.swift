@@ -175,7 +175,8 @@ let engineModules = ["EngineCore", "EngineScene", "EngineGraphics", "EngineBacke
                      "EngineAssets", "EngineMeshBuild", "EngineNet", "EngineUI", "EngineRendering", "Engine"]
 
 // The builder tabs' modules (see the EditorBuilders target).
-let editorBuilderModules = ["EditorBuildersMesh", "EditorBuildersWorld", "EditorBuilders2D", "EditorBuildersAnimation", "EditorBuildersLogic"]
+let editorBuilderModules = ["EditorBuildersMesh", "EditorBuildersWorld", "EditorBuilders2D", "EditorBuildersAnimation", "EditorBuildersLogic",
+                            "EditorBuildersAudio"]
 
 // WebAssembly: JavaScriptKit bridges Swift to the browser (WebGPU, canvas, input, Web Audio,
 // fetch). Only a dependency of ENGINE_WASM=1 builds, so native builds fetch nothing.
@@ -297,6 +298,7 @@ let package = Package(
         .target(name: "EditorBuilders2D", dependencies: ["EditorCore", "Engine", "EngineMCP"], linkerSettings: windowsLinkerSettings),
         .target(name: "EditorBuildersAnimation", dependencies: ["EditorCore", "Engine"], linkerSettings: windowsLinkerSettings),
         .target(name: "EditorBuildersLogic", dependencies: ["EditorCore", "Engine"], linkerSettings: windowsLinkerSettings),
+        .target(name: "EditorBuildersAudio", dependencies: ["EditorCore", "Engine"], linkerSettings: windowsLinkerSettings),
         .target(name: "EditorBuilders", dependencies: editorBuilderModules.map { .target(name: $0) } + ["EditorCore"],
                 linkerSettings: windowsLinkerSettings),
         .executableTarget(name: "Editor", dependencies: ["EditorCore", "EditorBuilders", "Engine"], linkerSettings: windowsLinkerSettings + exportsSymbols),

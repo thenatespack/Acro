@@ -66,7 +66,7 @@ public final class SoundBuffer: @unchecked Sendable {
         self.init(samples: samples, channelCount: decoder.channelCount, sampleRate: decoder.sampleRate, name: name)
     }
 
-    /// Loads and fully decodes a WAV, Ogg Vorbis or MP3 file (detected from its contents).
+    /// Loads and fully decodes a WAV, Ogg Vorbis or MP3 file (detected from its contents), or renders a `.sfx` or `.music`.
     public convenience init(contentsOf url: URL) throws {
         try self.init(decoder: AudioFile.decoder(contentsOf: url), name: url.deletingPathExtension().lastPathComponent)
     }
@@ -134,6 +134,7 @@ public enum AudioFile {
     /// into memory and decode from it incrementally.
     public static func decoder(contentsOf url: URL) throws -> AudioDecoder {
         if url.pathExtension.lowercased() == "sfx" { return try SFXDecoder(data: Data(contentsOf: url)) }
+        if url.pathExtension.lowercased() == "music" { return try MusicDecoder(data: Data(contentsOf: url)) }
         let handle = try FileHandle(forReadingFrom: url)
         let header = try handle.read(upToCount: 12) ?? Data()
         try? handle.close()
@@ -149,8 +150,15 @@ public enum AudioFile {
 
     /// A decoder for a file already in memory.
     public static func decoder(data: Data) throws -> AudioDecoder {
-        // A `.sfx` (synth parameters) is JSON: it starts with "{".
-        if data.first(where: { $0 != 0x20 && $0 != 0x0A && $0 != 0x0D && $0 != 0x09 }) == UInt8(ascii: "{") { return try SFXDecoder(data: data) }
+        // A `.sfx` (synth parameters) or `.music` (a song) is JSON: it starts with "{". A song has
+        // keys a sound effect doesn't (sections, tracks, tempo…).
+        if data.first(where: { $0 != 0x20 && $0 != 0x0A && $0 != 0x0D && $0 != 0x09 }) == UInt8(ascii: "{") {
+            if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               !MusicBuild.identifyingKeys.isDisjoint(with: object.keys) {
+                return try MusicDecoder(data: data)
+            }
+            return try SFXDecoder(data: data)
+        }
         guard let format = format(of: data) else { throw AudioError("Not a WAV, Ogg Vorbis or MP3 file") }
         switch format {
         case .wav: return try WAVDecoder(data: data)
