@@ -368,28 +368,51 @@ loop_mode / loop_start / loop_end and the loopmode / loopstart / loopend aliases
 `smpl` loop otherwise), offset / end (the copy is cut), ampeg_attack / hold / decay / sustain /
 release. The samples a song plays are copied into the project (`AssetDatabase.importSFZ`) so
 packing and hot reload work unchanged; drum tracks map regions to drums by General MIDI note.
-Tool `music.importSfz`; the track sidebar's import row takes `.sfz` as well as `.sf2`. A starter
-pack of 14 CC0 instruments ships with the editor (EditorBuildersAudio/Instruments, 7 MB of Ogg
-Vorbis, from VCSL and VSCO 2 CE; credits in its LICENSE.md): grand piano, church organ, strings
-(2 layers, stereo), pizzicato strings, solo violin, French horn, flute, clarinet, harp,
-glockenspiel, marimba, timpani, upright bass and an acoustic drum kit. The sidebar's **Built-in**
-row, `music.instruments` and `music.useInstrument` copy one into `Assets/Instruments/<name>/` and
-play it on a track (with its General MIDI program for MIDI export); `music.new` / `music.generate`
-`sampled: true` (and Generate's Built-in instruments box) pick built-ins for the tracks that suit
-them. Gaps: SFZ round robins and random layers play only the first, release triggers are
-skipped, `loop_mode=one_shot` plays as no_loop (the note length still cuts it), keyswitches,
+Tool `music.importSfz`; the track sidebar's import row takes `.sfz` as well as `.sf2`. SFZ round
+robins (`seq_length` / `seq_position`) become a zone's `roundRobin` takes and random layers
+(`lorand` / `hirand`) do too (played in turn, not at random); on a drum track each velocity range
+of a drum becomes one of its `layers`. Round robins (`MusicSampleZone.roundRobin`): each note a
+zone plays uses its next take, cycling per zone and starting over with every render, so renders
+stay deterministic; drum zones take velocity `layers`. A `pedalHat` drum (General MIDI 44; it
+chokes the open hat) joins the kit. 38 CC0 / public-domain instruments ship with the editor
+(EditorBuildersAudio/Instruments, about 16 MB of Ogg Vorbis; every library, commit and file in its
+LICENSE.md), listed by category: Keys (grand piano, electric piano, harpsichord, church organ),
+Strings (strings, pizzicato strings, solo violin, cello, contrabass, upright bass, harp), Brass
+(trumpet, trombone, French horn, tuba, brass section), Woodwinds (flute, clarinet, oboe, bassoon,
+tenor sax, recorder, harmonica), Guitars & Bass (acoustic, nylon, clean electric and overdrive
+guitars, electric bass), Choir (choir aahs), Percussion (glockenspiel, marimba, vibraphone,
+xylophone, tubular bells, timpani, hand percussion kit), Drums (rock kit, epic percussion,
+orchestral drum kit) and World/FX (kalimba, steel drum, ukulele, accordion). Sources: VCSL, VSCO 2
+CE, Virtuosity Drums, Karoryfer (Shinyguitar, Swagbass, bigcat cello, Hadzi-Fia vowel), FreePats
+and jSteelDrum (Unlicense). The sidebar's **Built-in** row (grouped by category), `music.instruments`
+and `music.useInstrument` copy one into `Assets/Instruments/<name>/` and play it on a track (with
+its General MIDI program for MIDI export); `music.new` / `music.generate` `sampled: true` (and
+Generate's Built-in instruments box) pick built-ins by genre and mood (rock / pop: rock kit,
+electric bass, guitars; lofi: piano, electric bass, a filtered rock kit; dungeon / mysterious:
+choir, cello, glockenspiel, harp; battle / epic: brass section, choir, epic percussion; calm:
+acoustic guitar, flute, harp, vibraphone, hand percussion). Gaps: release triggers are
+skipped, random layers play in turn rather than at random, SFZ round-robin regions only group
+when their key and velocity ranges match exactly, `loop_mode=one_shot` plays as no_loop (the note length still cuts it), keyswitches,
 CC / channel / random conditions, curves, velocity tracking and velocity curves, filters, LFOs,
 the pitch / filter envelopes, `off_by` / `group` choke groups, `ampeg_delay` and effects aren't
 played (listed in `unsupported`); FLAC samples aren't decoded (a warning; convert to WAV or
 Ogg); `pitch_keytrack` other than 0 or 100 is ignored; offset / end copies are written as 16-bit
 WAV; an `.sfz` dropped through Assets › Import… copies only the text file (bring its samples
 folder too, or import it from disk with `music.importSfz`). The built-ins have one or two
-velocity layers and no round robins, about a minor third between samples, mono except the
-strings, trimmed tails (piano 3 to 6 s), and loops cut by the curation script (crossfaded; some
-vibrato pulse is audible on long held strings); timpani pitches follow the library's own SFZ
-mapping and read up to half a semitone off a pitch meter; there is no rock kit (the kick is the
-orchestral bass drum), no guitar, no choir, no synth-style instruments; electronic and chiptune
-songs keep their synths when generated with `sampled`.
+velocity layers; only the drum kits have round robins (rock kit: 2-3 takes per drum, soft and loud
+layers on kick, snare and closed hat; the other kits 1-3 takes); about a minor third between
+samples, mono except the strings, choir and brass section, trimmed tails (piano 3 to 6 s), and
+loops cut by the curation script (crossfaded; some vibrato pulse is audible on long held strings
+and the choir); timpani pitches follow the library's own SFZ mapping and read up to half a
+semitone off a pitch meter. The choir is one bass singer layered five times (CC0 has no recorded
+choir; no "ooh", no women's voices, so it gets thin above about D4), the brass section is horn,
+trombone and trumpet mixed (trumpet alone at the top), the rock kit is a jazz-club kit mixed
+close and EQ'd for punch, guitars are single plucked notes (no strums, chords, slides or
+palm mutes), the overdrive guitar is muddy on full chords, and the electric piano is an FM
+(TX81Z) piano rather than a Rhodes. Not found under CC0 / public domain: a celesta, a music box,
+orchestral hits, a recorded choir, a Rhodes or Wurlitzer, and a steel-string flat-top acoustic
+guitar (the acoustic guitar is Shinyguitar's archtop); no synth-style instruments; electronic and
+chiptune songs keep their synths when generated with `sampled`.
 
 ### Post-FX Builder (`.postfx`)
 

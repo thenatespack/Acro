@@ -46,12 +46,13 @@ private func instrumentToolsCall(_ session: EditorSession, _ command: CommandID,
 
     @Test func theBuiltInsAreCompleteAndConsistent() throws {
         let all = MusicBuiltInInstruments.all
-        #expect(all.count >= 10 && all.count <= 14, "\(all.map(\.id))")
+        #expect(all.count >= 30 && all.count <= 45, "\(all.map(\.id))")
         let dir = try #require(MusicBuiltInInstruments.directory)
         var total = 0
         for inst in all {
-            #expect(inst.source == "VCSL" || inst.source == "VSCO 2 CE")
-            #expect(!inst.sources.isEmpty && inst.sources.allSatisfy { $0.hasPrefix("https://github.com/sgossner/") })
+            #expect(!inst.source.isEmpty && MusicBuiltInInstruments.categories.contains(inst.category))
+            let pinned = ["https://github.com/sgossner/", "https://github.com/sfzinstruments/", "https://github.com/freepats/"]
+            #expect(!inst.sources.isEmpty && inst.sources.allSatisfy { url in pinned.contains { url.hasPrefix($0) } }, "\(inst.sources)")
             for url in MusicBuiltInInstruments.files(of: inst) {
                 let data = try Data(contentsOf: url)
                 #expect(AudioFile.format(of: data) == .vorbis, "\(url.lastPathComponent)")
@@ -73,7 +74,7 @@ private func instrumentToolsCall(_ session: EditorSession, _ command: CommandID,
                 }
             }
         }
-        #expect(total < 15_000_000, "the pack is \(total) bytes")
+        #expect(total < 22_000_000, "the pack is \(total) bytes")
         #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("LICENSE.md").path))
         #expect(MusicBuiltInInstruments.named("grand piano")?.id == "GrandPiano")
         #expect(MusicBuiltInInstruments.named("Strings (VSCO 2 CE)")?.id == "Strings")
@@ -132,9 +133,16 @@ private func instrumentToolsCall(_ session: EditorSession, _ command: CommandID,
         let build = try #require(assets.musicBuild(of: id))
         let sampled = build.tracks.filter { $0.usesSamples }
         #expect(sampled.count == build.tracks.count, "\(build.tracks.map { "\($0.name): \($0.instrument) \($0.samples?.preset ?? "-")" })")
-        #expect(build.track(named: "Chords")?.samples?.preset == "Strings (VSCO 2 CE)")
-        #expect(build.track(named: "Drums")?.samples?.preset == "Drum Kit (VCSL)")
+        #expect(build.track(named: "Chords")?.samples?.preset == "Choir Aahs (Karoryfer Hadzi-Fia vowel)", "epic: a choir")
+        #expect(build.track(named: "Drums")?.samples?.preset == "Epic Percussion (VCSL + VSCO 2 CE)", "epic: timpani")
         for path in build.samplePaths { #expect(assets.id(forPath: path) != nil, "\(path) was copied") }
+        // Rock: the rock kit, electric bass and guitars.
+        try instrumentToolsCall(session, "music.new", ["name": "MusicInstrumentToolsRock", "genre": "rock", "mood": "happy", "seed": 2, "sampled": true])
+        let rockID = try #require(assets.id(forPath: "MusicInstrumentToolsRock.music"))
+        let rock = try #require(assets.musicBuild(of: rockID))
+        #expect(rock.track(named: "Drums")?.samples?.preset == "Rock Kit (Virtuosity Drums)")
+        #expect(rock.track(named: "Bass")?.samples?.preset == "Electric Bass (Karoryfer Swagbass)")
+        #expect(rock.track(named: "Chords")?.samples?.preset?.contains("Guitar") == true)
         // A chiptune song keeps its synths; music.generate can switch to sampled.
         try instrumentToolsCall(session, "music.new", ["name": "MusicInstrumentToolsChip", "genre": "chiptune", "sampled": true])
         let chip = try #require(assets.id(forPath: "MusicInstrumentToolsChip.music"))
@@ -142,7 +150,9 @@ private func instrumentToolsCall(_ session: EditorSession, _ command: CommandID,
         try instrumentToolsCall(session, "music.generate", ["path": "MusicInstrumentToolsChip.music", "genre": "lofi", "sampled": true])
         let lofi = try #require(assets.musicBuild(of: chip))
         #expect(lofi.track(named: "Chords")?.samples?.preset == "Grand Piano (VCSL)")
-        #expect(lofi.track(named: "Bass")?.samples?.preset == "Upright Bass (VSCO 2 CE)")
+        #expect(lofi.track(named: "Bass")?.samples?.preset == "Electric Bass (Karoryfer Swagbass)")
+        #expect(lofi.track(named: "Drums")?.samples?.preset == "Rock Kit (Virtuosity Drums)" && lofi.track(named: "Drums")?.synth?.cutoff != nil,
+                "lofi: a soft, darker rock kit")
     }
 
     @Test func importSfzOntoATrack() throws {
@@ -198,8 +208,13 @@ private func instrumentToolsCall(_ session: EditorSession, _ command: CommandID,
         #expect(workspace.open(id))
         workspace.select(track: "MusicInstrumentToolsKeys")
         let picker = try #require(workspace.view.descendant(named: "musicBuiltInInstrument") as? Dropdown)
-        let harp = try #require(picker.options.firstIndex(of: "Harp (VSCO 2 CE)"))
-        #expect(!picker.options.contains("Drum Kit (VCSL)"), "a pitched track lists pitched instruments")
+        let harp = try #require(picker.options.firstIndex(of: "   Harp (VSCO 2 CE)"))
+        #expect(!picker.options.contains { $0.contains("Drum Kit") }, "a pitched track lists pitched instruments")
+        // Grouped by category: headings that can't be picked, with a line above all but the first.
+        let strings = try #require(picker.options.firstIndex(of: "Strings"))
+        let keys = try #require(picker.options.firstIndex(of: "Keys"))
+        #expect(keys == 1 && strings > keys && harp > strings && picker.disabledIndices.contains(strings))
+        #expect(picker.separatorsBefore.contains(strings) && !picker.separatorsBefore.contains(keys))
         picker.onChange?(harp)
         workspace.update()
         #expect(assets.musicBuild(of: id)?.track(named: "MusicInstrumentToolsKeys")?.samples?.preset == "Harp (VSCO 2 CE)")

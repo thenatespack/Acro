@@ -1,6 +1,7 @@
 {
  "name": "Drum Kit",
  "source": "VCSL",
+ "category": "Drums",
  "kind": "drums",
  "instrument": "drums",
  "sources": [
@@ -58,6 +59,10 @@
    },
    "rim": {
     "sample": "rim.ogg",
+    "gain": 4
+   },
+   "pedalHat": {
+    "sample": "pedalHat.ogg",
     "gain": 4
    }
   },

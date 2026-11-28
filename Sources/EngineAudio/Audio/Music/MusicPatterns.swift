@@ -42,6 +42,7 @@ extension MusicDrum {
         case .clap: 39
         case .lowTom: 41
         case .closedHat: 42
+        case .pedalHat: 44
         case .midTom: 45
         case .openHat: 46
         case .highTom: 48

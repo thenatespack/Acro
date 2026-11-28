@@ -168,6 +168,65 @@ func musicSampleTestsSong(note: String = "E5", samples: MusicSampler?, instrumen
         #expect(fallback.renderAll() == synth)
     }
 
+    @Test func roundRobinTakesInheritAndListTheirFiles() throws {
+        let json = #"{"drums": {"snare": {"sample": "s1.wav", "gain": -3, "roundRobin": ["s2.wav", {"sample": "s3.wav", "gain": 0}],"#
+            + #" "layers": [{"sample": "soft.wav", "velocityHigh": 60, "roundRobin": ["soft2.wav"]}]}}}"#
+        let sampler = try JSONDecoder().decode(MusicSampler.self, from: Data(json.utf8))
+        let snare = try #require(sampler.drums?["snare"])
+        #expect(snare.takes.map(\.sample) == ["s2.wav", "s3.wav"])
+        #expect(snare.takes[0].gain == -3 && snare.takes[1].gain == 0, "a take's unset settings are the zone's")
+        #expect(sampler.samplePaths == ["s1.wav", "s2.wav", "s3.wav", "soft.wav", "soft2.wav"])
+        let moved = snare.mappingSamples { "Kit/" + $0 }
+        #expect(moved.allSamples == ["Kit/s1.wav", "Kit/s2.wav", "Kit/s3.wav", "Kit/soft.wav", "Kit/soft2.wav"])
+        // Round trip.
+        let again = try JSONDecoder().decode(MusicSampler.self, from: JSONEncoder().encode(sampler))
+        #expect(again == sampler)
+        // Checks reach into takes and layers.
+        var song = musicSampleTestsSong(samples: nil, instrument: "drums")
+        song.tracks[0].samples = MusicSampler(drums: ["snare": MusicSampleZone(sample: "a.wav", roundRobin: [MusicSampleZone(sample: "")],
+                                                                               layers: [MusicSampleZone(sample: "b.wav", velocityLow: 90, velocityHigh: 10)])])
+        let problems = song.samplerProblems().joined(separator: "\n")
+        #expect(problems.contains("round robin 0: no sample file") && problems.contains("layer 0: velocityLow is above velocityHigh"))
+    }
+
+    @Test func roundRobinsPlayInTurnAndLayersFollowVelocity() throws {
+        let rate = 22050
+        func tone(_ hz: Double) -> Data { WAVWriter.encode(musicSampleTestsSine(hz: hz, seconds: 0.3, rate: rate), channelCount: 1, sampleRate: rate) }
+        let source = MusicSampleTestsSource(files: ["a.wav": tone(300), "b.wav": tone(600), "c.wav": tone(900), "soft.wav": tone(200)])
+        // Four snare hits half a second apart: three loud ones (a, b, a: the takes in turn), then a soft one (the layer).
+        let notes = [0.0, 1, 2, 3].map { MusicNote(pitch: "snare", start: Float($0), length: 0.5, velocity: $0 < 3 ? 0.9 : 0.3) }
+        let track = MusicTrack(name: "MusicSampleTestsDrums", instrument: "drums", pattern: MusicPattern(kind: "none"), reverb: 0, delay: 0,
+                               samples: MusicSampler(drums: ["snare": MusicSampleZone(sample: "a.wav", velocityLow: 64, roundRobin: ["b.wav"],
+                                                                                      layers: [MusicSampleZone(sample: "soft.wav", velocityHigh: 63)])]))
+        let section = MusicSection(name: "a", bars: 1, progression: "I", tracks: ["MusicSampleTestsDrums": MusicSectionTrack(notes: notes, replace: true)])
+        let song = MusicBuild(tempo: 120, sections: [section], tracks: [track], master: MusicMaster(reverbMix: 0, delayMix: 0), sampleRate: rate)
+        let renderer = MusicRenderer(build: song, samples: source)
+        #expect(renderer.sampleWarnings.isEmpty, "\(renderer.sampleWarnings)")
+        let out = renderer.renderAll()
+        let hz = [0.0, 0.5, 1.0, 1.5].map { musicSampleTestsFrequency(out, rate: rate, from: $0 + 0.02, to: $0 + 0.25) }
+        #expect(abs(hz[0] - 300) < 15 && abs(hz[1] - 600) < 25 && abs(hz[2] - 300) < 15, "\(hz)")
+        #expect(abs(hz[3] - 200) < 10, "a soft hit plays the soft layer: \(hz)")
+        #expect(MusicRenderer(build: song, samples: source).renderAll() == out, "the same song renders the same")
+
+        // Key zones take turns too.
+        let keys = MusicSampler(zones: [MusicSampleZone(sample: "a.wav", root: "C4", roundRobin: ["b.wav", "c.wav"])])
+        var melody = musicSampleTestsSong(note: "C4", samples: keys, sampleRate: rate)
+        melody.sections[0].tracks?["MusicSampleTestsKeys"] = MusicSectionTrack(
+            notes: (0..<4).map { MusicNote(pitch: "C4", start: Float($0), length: 0.4) }, replace: true)
+        let played = MusicRenderer(build: melody, samples: source).renderAll()
+        let heard = [0.0, 0.5, 1.0, 1.5].map { musicSampleTestsFrequency(played, rate: rate, from: $0 + 0.02, to: $0 + 0.18) }
+        #expect(abs(heard[0] - 300) < 15 && abs(heard[1] - 600) < 25 && abs(heard[2] - 900) < 35 && abs(heard[3] - 300) < 15, "\(heard)")
+    }
+
+    @Test func pedalHatIsADrumAndChokesTheOpenHat() {
+        #expect(MusicDrum.named("pedalHat") == .pedalHat && MusicDrum.named("ph") == .pedalHat)
+        #expect(MusicDrum.fromMIDI(44) == .pedalHat && MusicDrum.pedalHat.midi == 44)
+        // The synth kit plays it.
+        var song = musicSampleTestsSong(note: "pedalHat", samples: nil, instrument: "drums", sampleRate: 22050)
+        song.tracks[0].pattern = MusicPattern(kind: "none")
+        #expect(MusicRenderer(build: song).renderAll().map(abs).max() ?? 0 > 0.01)
+    }
+
     @Test func samplesAreCachedByContent() throws {
         let a = WAVWriter.encode(musicSampleTestsSine(hz: 440, seconds: 0.05, rate: 8000), channelCount: 1, sampleRate: 8000)
         let b = WAVWriter.encode(musicSampleTestsSine(hz: 880, seconds: 0.05, rate: 8000), channelCount: 1, sampleRate: 8000)

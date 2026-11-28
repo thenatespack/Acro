@@ -34,8 +34,8 @@ public enum EditorMusicBuildCommands {
         repeats. Pattern kinds and styles: bass (root, rootFifth, walking, octave, pulse, sustained), chords (block, strum, stabs, \
         offbeat, pad), arpeggio (up, down, upDown, random), melody (lyrical, busy, sparse), drums (rock, fourOnFloor, halfTime, \
         shuffle, breakbeat, march, waltz, sparse, chip; with fills at section ends), none. Notes (a section track's \
-        explicit notes): pitch ("C4", "F#3"; on drum tracks a drum: kick, snare, clap, closedHat, openHat, lowTom, midTom, \
-        highTom, crash, ride, rim) or degree (1 = the key's root) with octave, start (beats from the section's start), length \
+        explicit notes): pitch ("C4", "F#3"; on drum tracks a drum: kick, snare, clap, closedHat, openHat, pedalHat, lowTom, \
+        midTom, highTom, crash, ride, rim) or degree (1 = the key's root) with octave, start (beats from the section's start), length \
         (beats), velocity 0-1. Instruments: lead, softLead, pad, bass, subBass, pluck, bell, keys, strings, organ, chipSquare, \
         chipPulse, chipTriangle; drum kits drums, drums808, chipDrums. The file plays anywhere an audio file does (looped on \
         the music bus by AssetDatabase.play, or an AudioEmitter's clip); it is rendered by a built-in synth as it streams.
@@ -230,7 +230,7 @@ public enum MusicNewCommand: EditorCommand {
 
     public static let id: CommandID = "music.new"
     public static let title = "New Music"
-    public static let doc = "Writes a .music file in `folder` (default: the Assets root): a whole generated song (key, tempo, sections with chord progressions, arrangement, bass, chords, arpeggio, a melody written as notes, drums) from `mood`, `genre` and `seed` (defaults happy, pop, 1; the same seed gives the same song), with optional key / scale / tempo overrides; or `build`. With `sampled: true` the tracks that suit them play built-in sampled instruments (strings, piano, harp, horn, flute, drum kit…; see music.instruments), whose samples are copied into Assets/Instruments/. It imports as an audio file, so AssetDatabase.play loops it on the music bus and an AudioEmitter's `clip` can point at it. Returns the song, its sections with their chords spelled out, duration and warnings. Change it with music.edit, hear it with music.play. " + EditorMusicBuildCommands.formatDoc
+    public static let doc = "Writes a .music file in `folder` (default: the Assets root): a whole generated song (key, tempo, sections with chord progressions, arrangement, bass, chords, arpeggio, a melody written as notes, drums) from `mood`, `genre` and `seed` (defaults happy, pop, 1; the same seed gives the same song), with optional key / scale / tempo overrides; or `build`. With `sampled: true` the tracks that suit them play built-in sampled instruments chosen for the genre and mood (rock / pop: rock kit, electric bass, guitars; lofi: piano, electric bass, a soft rock kit; dungeon / mysterious: choir, cello, bells, harp; battle / epic: brass section, choir, epic percussion with timpani; calm: acoustic guitar, flute, harp, vibraphone; orchestral: strings, piano, horn…; see music.instruments), whose samples are copied into Assets/Instruments/. It imports as an audio file, so AssetDatabase.play loops it on the music bus and an AudioEmitter's `clip` can point at it. Returns the song, its sections with their chords spelled out, duration and warnings. Change it with music.edit, hear it with music.play. " + EditorMusicBuildCommands.formatDoc
     public static func isAvailable(in session: EditorSession) -> Bool { hasProject(session) }
     public static func unavailableReason(in session: EditorSession) -> String? { noProjectReason }
     public static func run(_ arguments: Arguments, in session: EditorSession) throws -> MusicBuildResult {
@@ -651,7 +651,7 @@ public enum MusicGenerateCommand: EditorCommand {
 
     public static let id: CommandID = "music.generate"
     public static let title = "Generate Music"
-    public static let doc = "Replaces a .music file with a newly generated song (one undoable step): mood (happy, sad, tense, epic, calm, mysterious; default the file's), genre (chiptune, rock, pop, electronic, ambient, orchestral, lofi, dungeon, battle; default the file's), seed (default the file's + 1) and optional key / scale / tempo; `sampled: true` plays the tracks that suit them with built-in sampled instruments (see music.instruments; their samples are copied into Assets/Instruments/). The result is ordinary editable JSON: key, tempo, sections with progressions, arrangement, instruments, a melody written as notes (chord tones on strong beats, stepwise motion, repeated phrases, cadences), bass and drums."
+    public static let doc = "Replaces a .music file with a newly generated song (one undoable step): mood (happy, sad, tense, epic, calm, mysterious; default the file's), genre (chiptune, rock, pop, electronic, ambient, orchestral, lofi, dungeon, battle; default the file's), seed (default the file's + 1) and optional key / scale / tempo; `sampled: true` plays the tracks that suit them with built-in sampled instruments chosen for the genre and mood (see music.new and music.instruments; their samples are copied into Assets/Instruments/). The result is ordinary editable JSON: key, tempo, sections with progressions, arrangement, instruments, a melody written as notes (chord tones on strong beats, stepwise motion, repeated phrases, cadences), bass and drums."
     public static let isUndoable = true
     public static func isAvailable(in session: EditorSession) -> Bool { hasProject(session) }
     public static func unavailableReason(in session: EditorSession) -> String? { noProjectReason }

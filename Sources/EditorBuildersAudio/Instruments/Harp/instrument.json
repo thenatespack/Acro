@@ -1,6 +1,7 @@
 {
  "name": "Harp",
  "source": "VSCO 2 CE",
+ "category": "Strings",
  "kind": "plucked",
  "instrument": "pluck",
  "sources": [

@@ -15,8 +15,12 @@ public enum EditorMusicSampleCommands {
         missing): {zones: [{sample (a WAV, Ogg, MP3 or .sfx path under Assets/), root (note the recording plays, default \
         C4), low / high (note range, default all), velocityLow / velocityHigh (0-127), loop (default on when loopStart or \
         loopEnd is set), loopStart / loopEnd (frames), loopUntilRelease, tune (cents), gain (dB), pan, attack, hold, decay, \
-        sustain, release}]} (a zone can be just its path; one sample with a root plays across the whole keyboard); on a drum \
-        track {drums: {kick: "Sounds/kick.wav", snare: {sample, gain, tune}, …}} (drums without one use the synth kit). The \
+        sustain, release, roundRobin}]} (a zone can be just its path; one sample with a root plays across the whole keyboard; \
+        roundRobin: more takes of the zone, as paths or zones, played in turn so repeated notes don't sound identical: \
+        unset settings come from the zone); on a drum track {drums: {kick: "Sounds/kick.wav", snare: {sample, gain, tune, \
+        roundRobin, layers}, …}} (drums: kick, snare, clap, closedHat, openHat, pedalHat, lowTom, midTom, highTom, crash, ride, \
+        rim; layers: more zones for the drum with their own velocityLow / velocityHigh, a hit plays the one its velocity falls \
+        in; drums without a sample use the synth kit). The \
         track's `synth` tweaks (attack, decay, sustain, release, cutoff, resonance, filter envelope, vibrato, volume, octave) \
         play on top.
         """

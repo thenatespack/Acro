@@ -12,7 +12,7 @@ import Foundation
 
 /// One drum of the kit.
 public enum MusicDrum: String, Codable, CaseIterable, Sendable {
-    case kick, snare, clap, closedHat, openHat, lowTom, midTom, highTom, crash, ride, rim
+    case kick, snare, clap, closedHat, openHat, lowTom, midTom, highTom, crash, ride, rim, pedalHat
 
     /// Reads a drum name, with a few aliases ("hat", "hihat", "bd", "sd", "tom").
     public static func named(_ text: String) -> MusicDrum? {
@@ -22,6 +22,7 @@ public enum MusicDrum: String, Codable, CaseIterable, Sendable {
         case "sd": return .snare
         case "hat", "hihat", "hh", "closedhat", "ch": return .closedHat
         case "openhat", "oh": return .openHat
+        case "pedalhat", "ph", "foothat", "hihatpedal", "pedal": return .pedalHat
         case "tom", "midtom": return .midTom
         case "lowtom", "floortom": return .lowTom
         case "hightom": return .highTom
@@ -39,7 +40,8 @@ public enum MusicDrum: String, Codable, CaseIterable, Sendable {
         case 38, 40: .snare
         case 39: .clap
         case 41, 43: .lowTom
-        case 42, 44: .closedHat
+        case 42: .closedHat
+        case 44: .pedalHat
         case 45, 47: .midTom
         case 46: .openHat
         case 48, 50: .highTom
@@ -52,7 +54,7 @@ public enum MusicDrum: String, Codable, CaseIterable, Sendable {
     /// Where the drum sits in the stereo field (-1...1).
     var pan: Float {
         switch self {
-        case .closedHat, .openHat: 0.3
+        case .closedHat, .openHat, .pedalHat: 0.3
         case .highTom: 0.25
         case .lowTom: -0.25
         case .crash: -0.3
@@ -202,6 +204,7 @@ struct MusicDrumVoice {
         case .snare: seconds = 0.3
         case .clap: seconds = 0.35
         case .closedHat: seconds = 0.09
+        case .pedalHat: seconds = 0.07
         case .openHat: seconds = 0.45
         case .lowTom, .midTom, .highTom: seconds = 0.5
         case .crash: seconds = 1.8
@@ -239,7 +242,7 @@ struct MusicDrumVoice {
             // Sample-and-hold noise at a lower rate: the 8-bit hiss.
             if holdCount <= 0 {
                 held = rng.float(in: -1...1)
-                holdCount = drum == .closedHat || drum == .openHat || drum == .crash ? 1 : 3
+                holdCount = drum == .closedHat || drum == .openHat || drum == .pedalHat || drum == .crash ? 1 : 3
             }
             holdCount -= 1
             return held
@@ -302,6 +305,11 @@ struct MusicDrumVoice {
             let x = kit == .chipDrums ? white() : (metal(320) * 0.6 + white() * 0.5)
             hp += 0.6 * (x - hp)
             return (x - hp) * exp(-t * 55) * 0.55
+        case .pedalHat:
+            // The foot closing the hats: a short, softer chick.
+            let x = kit == .chipDrums ? white() : (metal(300) * 0.7 + white() * 0.3)
+            hp += 0.55 * (x - hp)
+            return (x - hp) * exp(-t * 70) * 0.4
         case .openHat:
             let x = kit == .chipDrums ? white() : (metal(320) * 0.6 + white() * 0.5)
             hp += 0.6 * (x - hp)

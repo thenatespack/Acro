@@ -17,10 +17,11 @@ import EngineCore
 // one-key region or a drum), tune, transpose, volume, pan, loop_mode / loop_start / loop_end
 // (and loopmode / loopstart / loopend), offset / end (the file is cut), ampeg_attack / hold /
 // decay / sustain / release. A WAV's own loop (its `smpl` chunk) is used when the region doesn't
-// give one, and `pitch_keycenter=sample` reads the WAV's root note. Skipped with a warning:
-// release-trigger regions (trigger=release), round robins past the first (seq_length /
-// seq_position) and random layers past the first (lorand / hirand). Everything else is listed
-// in `unsupported`.
+// give one, and `pitch_keycenter=sample` reads the WAV's root note. Round robins (seq_length /
+// seq_position) over the same keys and velocities become one zone with `roundRobin` takes;
+// random layers (lorand / hirand) do too, played in turn instead of at random (with a warning).
+// On a drum track each velocity range of a drum becomes a layer. Skipped with a warning:
+// release-trigger regions (trigger=release). Everything else is listed in `unsupported`.
 
 /// A parsed SFZ instrument.
 public struct SFZInstrument: Sendable {
@@ -295,9 +296,46 @@ extension SFZInstrument {
 
     /// The General MIDI drum note each drum is taken from on a drum track, first choice first.
     public static let drumNotes: [(MusicDrum, [Int])] = [
-        (.kick, [36, 35]), (.snare, [38, 40]), (.clap, [39]), (.closedHat, [42, 44]), (.openHat, [46]), (.lowTom, [41, 43]),
+        (.kick, [36, 35]), (.snare, [38, 40]), (.clap, [39]), (.closedHat, [42, 44]), (.pedalHat, [44, 42]), (.openHat, [46]), (.lowTom, [41, 43]),
         (.midTom, [45, 47]), (.highTom, [48, 50]), (.crash, [49, 57, 52, 55]), (.ride, [51, 59, 53]), (.rim, [37]),
     ]
+
+    /// A region's place in a random-layer set (its `lorand`), nil when it isn't one.
+    static func randomOrder(_ region: Region) -> Double? {
+        let low = region.double("lorand") ?? 0, high = region.double("hirand") ?? 1
+        return low > 0.0001 || high < 0.9999 ? low : nil
+    }
+
+    /// Whether a region is one of several round robins or random layers.
+    static func isRoundRobin(_ region: Region) -> Bool { (region.int("seq_length") ?? 1) > 1 || randomOrder(region) != nil }
+
+    /// `regions` in the order they take turns: by seq_position, then lorand, then as written.
+    static func roundRobinOrder(_ regions: [Region]) -> [Region] {
+        regions.enumerated().sorted { a, b in
+            let ka = (a.element.int("seq_position") ?? 1, randomOrder(a.element) ?? 0, a.offset)
+            let kb = (b.element.int("seq_position") ?? 1, randomOrder(b.element) ?? 0, b.offset)
+            return ka < kb
+        }.map(\.element)
+    }
+
+    /// `zone` as a round-robin take of `main`: only the settings that differ are kept.
+    static func take(_ zone: MusicSampleZone, of main: MusicSampleZone) -> MusicSampleZone {
+        var t = MusicSampleZone(sample: zone.sample)
+        if zone.root != main.root { t.root = zone.root }
+        if zone.loop != main.loop { t.loop = zone.loop }
+        if zone.loopStart != main.loopStart { t.loopStart = zone.loopStart }
+        if zone.loopEnd != main.loopEnd { t.loopEnd = zone.loopEnd }
+        if zone.loopUntilRelease != main.loopUntilRelease { t.loopUntilRelease = zone.loopUntilRelease }
+        if zone.tune != main.tune { t.tune = zone.tune }
+        if zone.gain != main.gain { t.gain = zone.gain }
+        if zone.pan != main.pan { t.pan = zone.pan }
+        if zone.attack != main.attack { t.attack = zone.attack }
+        if zone.hold != main.hold { t.hold = zone.hold }
+        if zone.decay != main.decay { t.decay = zone.decay }
+        if zone.sustain != main.sustain { t.sustain = zone.sustain }
+        if zone.release != main.release { t.release = zone.release }
+        return t
+    }
 
     /// The instrument as a sampled instrument whose files go in `folder` (a path under `Assets/`).
     /// `sampleData` returns a sample's bytes by its path relative to the `.sfz` file. With
@@ -306,8 +344,7 @@ extension SFZInstrument {
     public func sampler(folder: String, drums: Bool = false, sfzPath: String? = nil, sampleData: (String) -> Data?) -> Conversion {
         var warnings = self.warnings
         var unsupported = Set<String>()
-        var skippedRelease = 0, skippedRoundRobin = 0, skippedRandom = 0, missing = Set<String>(), undecodable = Set<String>()
-        var roundRobinLength = 0
+        var skippedRelease = 0, randomLayers = 0, missing = Set<String>(), undecodable = Set<String>()
         // Which regions play.
         var playing: [Region] = []
         for region in regions {
@@ -315,11 +352,7 @@ extension SFZInstrument {
             let trigger = region["trigger"]?.lowercased() ?? "attack"
             if trigger == "release" { skippedRelease += 1; continue }
             if trigger != "attack" { unsupported.insert("trigger=\(trigger)") }
-            if let length = region.int("seq_length"), length > 1 {
-                roundRobinLength = max(roundRobinLength, length)
-                if (region.int("seq_position") ?? 1) != 1 { skippedRoundRobin += 1; continue }
-            }
-            if let low = region.double("lorand"), low > 0.0001 { skippedRandom += 1; continue }
+            if Self.randomOrder(region) != nil { randomLayers += 1 }
             if let end = region.int("end"), end < 0 { continue }   // end=-1 silences a region
             guard samplePath(of: region) != nil else {
                 if let s = region["sample"], s.hasPrefix("*") { unsupported.insert("sample=\(s)") }
@@ -328,8 +361,9 @@ extension SFZInstrument {
             playing.append(region)
         }
         if skippedRelease > 0 { warnings.append("\(skippedRelease) release-trigger region\(skippedRelease == 1 ? "" : "s") (trigger=release) skipped") }
-        if skippedRoundRobin > 0 { warnings.append("round robins: only the first of \(roundRobinLength) plays (\(skippedRoundRobin) regions skipped)") }
-        if skippedRandom > 0 { warnings.append("random layers (lorand / hirand): only the first plays (\(skippedRandom) regions skipped)") }
+        if randomLayers > 0 {
+            warnings.append("random layers (lorand / hirand): \(randomLayers) regions play in turn, like round robins, instead of at random")
+        }
 
         // Files: one per sample and cut (offset / end), with the loop and root read from the file.
         let folder = folder.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -447,19 +481,56 @@ extension SFZInstrument {
                         return note >= lo && note <= hi
                     }
                     guard !covering.isEmpty else { continue }
-                    let best = covering.first { (($0.int("lovel") ?? 0)...($0.int("hivel") ?? 127)).contains(100) }
-                        ?? covering.max { ($0.int("hivel") ?? 127) < ($1.int("hivel") ?? 127) }!
-                    if let m = file(for: best) { map[drum.rawValue] = zone(for: best, file: m, drumKey: note) }
+                    // One layer per velocity range, each with its round robins; the layer that
+                    // plays at velocity 100 is the drum's zone, the others its `layers`.
+                    var ranges: [(low: Int, high: Int)] = []
+                    for r in covering {
+                        let range = (low: r.int("lovel") ?? 0, high: r.int("hivel") ?? 127)
+                        if !ranges.contains(where: { $0 == range }) { ranges.append(range) }
+                    }
+                    var layers: [MusicSampleZone] = []
+                    for range in ranges {
+                        let group = covering.filter { ($0.int("lovel") ?? 0, $0.int("hivel") ?? 127) == range }
+                        let made = Self.roundRobinOrder(group).compactMap { r in file(for: r).map { zone(for: r, file: $0, drumKey: note) } }
+                        guard var z = made.first else { continue }
+                        if ranges.count > 1 {
+                            if range.low > 0 { z.velocityLow = min(range.low, 127) }
+                            if range.high < 127 { z.velocityHigh = max(range.high, 0) }
+                        }
+                        if made.count > 1 { z.roundRobin = made.dropFirst().map { Self.take($0, of: z) } }
+                        layers.append(z)
+                    }
+                    guard !layers.isEmpty else { break }
+                    let main = layers.firstIndex { ($0.velocityLow ?? 0)...($0.velocityHigh ?? 127) ~= 100 }
+                        ?? layers.indices.max { (layers[$0].velocityHigh ?? 127) < (layers[$1].velocityHigh ?? 127) }!
+                    var z = layers.remove(at: main)
+                    if !layers.isEmpty { z.layers = layers.sorted { ($0.velocityLow ?? 0) < ($1.velocityLow ?? 0) } }
+                    map[drum.rawValue] = z
                     break
                 }
             }
             if map.isEmpty && !playing.isEmpty { warnings.append("no region plays a General MIDI drum note (35 to 59)") }
             sampler.drums = map
         } else {
-            var zones: [MusicSampleZone] = []
+            // Round robins (seq_length / seq_position) and random layers (lorand / hirand) over the
+            // same keys and velocities become one zone whose `roundRobin` holds the others.
+            var made: [(region: Region, zone: MusicSampleZone)] = []
             for region in playing {
                 guard let m = file(for: region) else { continue }
-                zones.append(zone(for: region, file: m))
+                made.append((region, zone(for: region, file: m)))
+            }
+            func rangeKey(_ z: MusicSampleZone) -> [Int] { [z.lowMIDI, z.highMIDI, z.velocityLow ?? 0, z.velocityHigh ?? 127] }
+            var zones: [MusicSampleZone] = []
+            var done = Set<[Int]>()
+            for (region, z) in made {
+                guard Self.isRoundRobin(region) else { zones.append(z); continue }
+                let key = rangeKey(z)
+                guard done.insert(key).inserted else { continue }
+                let group = made.filter { Self.isRoundRobin($0.region) && rangeKey($0.zone) == key }
+                let ordered = Self.roundRobinOrder(group.map(\.region)).compactMap { r in group.first { $0.region == r }?.zone }
+                guard var first = ordered.first else { continue }
+                if ordered.count > 1 { first.roundRobin = ordered.dropFirst().map { Self.take($0, of: first) } }
+                zones.append(first)
             }
             sampler.zones = zones
         }
