@@ -29,6 +29,8 @@ public final class MusicBuilderWorkspace {
     /// What Generate makes.
     public var mood: MusicMood = .happy
     public var genre: MusicGenre = .pop
+    /// Export MIDI… / Export WAV… (MusicBuilderWorkspace+Export.swift).
+    public let exporter = MusicExportPanel()
 
     private let title = Label("Music Builder", role: .heading, name: "musicBuilderTitle")
     private let sidebar = VStack(spacing: 6, padding: EdgeInsets(top: 8, left: 10, bottom: 8, right: 10), name: "musicBuilderSidebar")
@@ -119,8 +121,12 @@ public final class MusicBuilderWorkspace {
 
     public var hasPendingEdit: Bool { pending != nil }
 
+    /// Shows an export's outcome in the status line.
+    func showExportStatus(_ text: String) { status.text = text }
+
     /// Applies the pending edit and follows changes to the file (undo, MCP). Call every frame.
     public func update() {
+        exporter.update()
         guard let asset, let assets = session.assets else { return }
         guard assets.record(asset) != nil else { return close() }
         if let pending {
@@ -239,7 +245,7 @@ public final class MusicBuilderWorkspace {
         loopToggle.tooltip = "Loop what plays"
         let closeButton = Button("Close", name: "musicBuilderClose") { [unowned self] in self.close() }
         closeButton.tooltip = "Stop editing this song"
-        bar.addChildren([playButton, playSectionButton, stopButton, loopToggle, closeButton])
+        bar.addChildren([playButton, playSectionButton, stopButton, loopToggle] + exportToolbarButtons() + [closeButton])
 
         timeline.onSelect = { [unowned self] name in select(section: name) }
         timeline.onPlayFrom = { [unowned self] index in _ = play(from: index) }
@@ -250,7 +256,7 @@ public final class MusicBuilderWorkspace {
         rollScroll.style.shrink = 1
         status.wraps = true
         let main = VStack(spacing: 6, padding: EdgeInsets(top: 8, left: 10, bottom: 8, right: 10), name: "musicBuilderMain",
-                          [timeline, rollScroll, status])
+                          [timeline, rollScroll, exporter.view, status])
         main.style.grow = 1
         main.style.shrink = 1
         let scroll = ScrollView(sidebar, name: "musicBuilderSidebarScroll")

@@ -59,6 +59,15 @@ package struct EditorBuilderAsset {
     package var open: @MainActor (EditorSession, AssetID) -> Void
     /// The command `open` runs, for buttons that open a file elsewhere (the Inspector's Material section).
     package var openCommand: CommandID?
+    /// Files from outside the project the builder converts into its own files when imported
+    /// (the Music Builder turns `.mid` into `.music`): the Assets panel's "Import…" routes them
+    /// to `convert` instead of copying them, and `importTitle` ("Import MIDI…") is a context
+    /// menu entry that picks only such files.
+    package var importExtensions: [String] = []
+    package var importTitle: String?
+    package var importCommand: CommandID?
+    /// Converts the file at a URL into a new file in a folder (under `Assets/`); nil on failure (logged).
+    package var convert: (@MainActor (EditorSession, URL, String) -> AssetID?)?
 
     package init(isFile: @escaping @MainActor (EditorSession, AssetID) -> Bool, newTitle: String, newCommand: CommandID,
                  create: @escaping @MainActor (EditorSession, String) -> AssetID?, open: @escaping @MainActor (EditorSession, AssetID) -> Void,

@@ -7,12 +7,22 @@ import Foundation
 package enum EditorBuildersAudio {
     package static var modules: [EditorBuilderModule] { [music] }
 
-    static let musicAsset = EditorBuilderAsset(isFile: { $0.isMusicBuildFile($1) }, newTitle: "New Music", newCommand: MusicNewCommand.id,
-                                               create: { $0.run(MusicNewCommand.self, .init(folder: $1))?.asset },
-                                               open: { $0.run(MusicOpenCommand.self, .init(asset: AssetReference($1))) })
+    static let musicAsset: EditorBuilderAsset = {
+        var asset = EditorBuilderAsset(isFile: { $0.isMusicBuildFile($1) }, newTitle: "New Music", newCommand: MusicNewCommand.id,
+                                       create: { $0.run(MusicNewCommand.self, .init(folder: $1))?.asset },
+                                       open: { $0.run(MusicOpenCommand.self, .init(asset: AssetReference($1))) })
+        // .mid files imported into Assets become .music songs (MusicBuilderWorkspace+Export.swift).
+        asset.importExtensions = ["mid", "midi", "smf", "kar", "rmi"]
+        asset.importTitle = "Import MIDI…"
+        asset.importCommand = MusicImportMIDICommand.id
+        asset.convert = { session, url, folder in
+            session.run(MusicImportMIDICommand.self, .init(file: url.path, folder: folder))?.asset
+        }
+        return asset
+    }()
 
     static var music: EditorBuilderModule {
-        EditorBuilderModule(panelID: EditorLayout.musicBuilder, title: "Music Builder", commands: EditorMusicBuildCommands.all, asset: musicAsset,
+        EditorBuilderModule(panelID: EditorLayout.musicBuilder, title: "Music Builder", commands: EditorMusicBuildCommands.all + EditorMusicExportCommands.all, asset: musicAsset,
                             inspector: { context in
             let session = context.session, id = context.asset
             guard session.isMusicBuildFile(id) else { return nil }

@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 315 tools.
+named by its id (see README › Use the editor › AI control). 319 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -41,7 +41,7 @@ optional arguments.
 | `material` | [`material.get`](#materialget), [`material.set`](#materialset) |
 | `materialGraph` | [`materialGraph.assign`](#materialgraphassign), [`materialGraph.edit`](#materialgraphedit), [`materialGraph.get`](#materialgraphget), [`materialGraph.new`](#materialgraphnew), [`materialGraph.nodes`](#materialgraphnodes), [`materialGraph.open`](#materialgraphopen), [`materialGraph.set`](#materialgraphset) |
 | `meshBuild` | [`meshBuild.edit`](#meshbuildedit), [`meshBuild.examples`](#meshbuildexamples), [`meshBuild.get`](#meshbuildget), [`meshBuild.new`](#meshbuildnew), [`meshBuild.open`](#meshbuildopen), [`meshBuild.preview`](#meshbuildpreview), [`meshBuild.set`](#meshbuildset) |
-| `music` | [`music.edit`](#musicedit), [`music.generate`](#musicgenerate), [`music.get`](#musicget), [`music.new`](#musicnew), [`music.open`](#musicopen), [`music.play`](#musicplay), [`music.set`](#musicset), [`music.suggestChords`](#musicsuggestchords) |
+| `music` | [`music.edit`](#musicedit), [`music.exportMidi`](#musicexportmidi), [`music.exportWav`](#musicexportwav), [`music.generate`](#musicgenerate), [`music.get`](#musicget), [`music.importMidi`](#musicimportmidi), [`music.new`](#musicnew), [`music.open`](#musicopen), [`music.play`](#musicplay), [`music.set`](#musicset), [`music.suggestChords`](#musicsuggestchords) |
 | `navigation` | [`navigation.bake`](#navigationbake), [`navigation.overlay`](#navigationoverlay), [`navigation.query`](#navigationquery) |
 | `net` | [`net.overlay`](#netoverlay), [`net.setConditions`](#netsetconditions), [`net.start`](#netstart), [`net.stats`](#netstats), [`net.stop`](#netstop), [`net.view`](#netview) |
 | `panel` | [`panel.close`](#panelclose), [`panel.dock`](#paneldock), [`panel.focus`](#panelfocus), [`panel.list`](#panellist), [`panel.open`](#panelopen), [`panel.popOut`](#panelpopout) |
@@ -57,7 +57,7 @@ optional arguments.
 | `script` | [`script.list`](#scriptlist), [`script.new`](#scriptnew), [`script.open`](#scriptopen), [`script.save`](#scriptsave) |
 | `selection` | [`selection.clear`](#selectionclear), [`selection.get`](#selectionget), [`selection.set`](#selectionset) |
 | `settings` | [`settings.get`](#settingsget), [`settings.setEditor`](#settingsseteditor), [`settings.setProject`](#settingssetproject) |
-| `sfx` | [`sfx.edit`](#sfxedit), [`sfx.get`](#sfxget), [`sfx.new`](#sfxnew), [`sfx.open`](#sfxopen), [`sfx.play`](#sfxplay), [`sfx.set`](#sfxset) |
+| `sfx` | [`sfx.edit`](#sfxedit), [`sfx.exportWav`](#sfxexportwav), [`sfx.get`](#sfxget), [`sfx.new`](#sfxnew), [`sfx.open`](#sfxopen), [`sfx.play`](#sfxplay), [`sfx.set`](#sfxset) |
 | `sprite` | [`sprite.draw`](#spritedraw), [`sprite.edit`](#spriteedit), [`sprite.get`](#spriteget), [`sprite.importSheet`](#spriteimportsheet), [`sprite.new`](#spritenew), [`sprite.open`](#spriteopen), [`sprite.set`](#spriteset) |
 | `stats` | [`stats.get`](#statsget) |
 | `table` | [`table.edit`](#tableedit), [`table.exportCsv`](#tableexportcsv), [`table.get`](#tableget), [`table.importCsv`](#tableimportcsv), [`table.new`](#tablenew), [`table.open`](#tableopen), [`table.query`](#tablequery), [`table.set`](#tableset) |
@@ -2949,6 +2949,57 @@ Result:
 - `sections`: [{bars: integer, beats: number, chords: [object], key: string, name: string, notes: object, startsAt: [number]}]
 - `warnings`: [string]
 
+### `music.exportMidi`
+
+**Export MIDI** · _idempotent_
+
+Writes a .music song as a Standard MIDI File (type 1, 480 ticks per quarter) for a DAW or notation program: a conductor track with tempo, time signature, key signature and a marker naming each section where it starts, then one track per music track with every note the song plays (pattern notes and explicit notes, the whole arrangement, swing applied unless swing: false), a General MIDI program chosen from the synth preset (lead 82 saw lead, softLead 74 flute, pad 89, bass 39, subBass 40, pluck 25 nylon guitar, bell 10 glockenspiel, keys 5 electric piano, strings 49, organ 17, chip leads 81 / 80), drum kits on channel 10 with General MIDI drum notes (drums808 as kit 26, the GS TR-808), velocities, and volume / pan / reverb as controllers 7 / 10 / 91. `section` writes one section once. Default file: next to the song with .mid. Synth sounds, effects and the mix beyond volume and pan don't carry over.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `file?`: string
+- `path?`: string
+- `section?`: string
+- `swing?`: boolean
+
+Result:
+
+- `bytes`: integer
+- `file`: string
+- `notes`: integer
+- `path?`: string
+- `tracks`: integer
+- `warnings`: [string]
+
+### `music.exportWav`
+
+**Export WAV** · _idempotent_
+
+Renders a .music song to a stereo WAV file: the whole song or one `section`, played `loops` times (repeats carry ringing notes and the reverb across the seam, like the looping music), then `tail` seconds for the last notes and the reverb to die away; 16-bit (pcm16, default) or 32-bit float (float32), at `sampleRate` (default the song's). Default file: next to the song with .wav (inside Assets/ it imports as an audio clip). The render runs before the call returns (a release build renders a 3-minute song in 1-2 s; debug builds are much slower); the Music Builder's Export WAV… renders in the background with progress instead.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `file?`: string
+- `format?`: "pcm16" \| "float32"
+- `loops?`: integer
+- `path?`: string
+- `sampleRate?`: integer
+- `section?`: string
+- `tail?`: number
+
+Result:
+
+- `bytes`: integer
+- `file`: string
+- `format`: "pcm16" \| "float32"
+- `frames`: integer
+- `path?`: string
+- `peak`: number
+- `sampleRate`: integer
+- `seconds`: number
+
 ### `music.generate`
 
 **Generate Music** · _undoable_
@@ -2988,6 +3039,37 @@ Arguments:
 
 - `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
 - `path?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `bars`: integer
+- `build`: {arrangement?: [string], genre?: string, key?: string, master?: {delayBeats?: number, delayFeedback?: number, delayMix?: number, reverbMix?: number, reverbSize?: number, volume?: number}, mood?: string, sampleRate?: integer, scale?: string (12 cases), sections?: [object], seed?: integer, swing?: number, tempo?: number, timeSignature?: [integer], tracks?: [object]}
+- `clip`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `duration`: number
+- `path`: string
+- `played?`: boolean
+- `sections`: [{bars: integer, beats: number, chords: [object], key: string, name: string, notes: object, startsAt: [number]}]
+- `warnings`: [string]
+
+### `music.importMidi`
+
+**Import MIDI**
+
+Converts a Standard MIDI File (type 0 or 1) into a new .music song in `folder` and returns it with warnings for what couldn't be carried over. The first tempo, time signature and key signature become the song's (no key signature: the key is found from the notes; later tempo or meter changes are reported, not followed). Every track (and every channel of a type 0 file) with notes becomes a track of explicit notes with pattern none: General MIDI program -> the closest synth preset, channel 10 -> a drum track with drum names (kick, snare, closedHat…), controllers 7 / 10 / 91 -> volume / pan / reverb, the sustain pedal lengthens notes. Notes snap to `quantize` (default 16ths); steady swing is found and stored as the song's swing. Sections are cut at the file's markers, else every `barsPerSection` bars, and a section whose notes repeat an earlier one is reused in the arrangement. Each section gets a Roman-numeral progression guessed from its notes (best effort, informational: the tracks play notes, not patterns). Files written by music.exportMidi read back with their sections, progressions, instruments and key. Pitch bends, aftertouch, system exclusive and other controllers are skipped.
+
+Arguments:
+
+- `barsPerSection?`: integer
+- `detectChords?`: boolean
+- `detectSwing?`: boolean
+- `file`: string
+- `folder?`: string
+- `mergeRepeats?`: boolean
+- `name?`: string
+- `open?`: boolean
+- `quantize?`: integer
+- `useMarkers?`: boolean
 
 Result:
 
@@ -4668,6 +4750,27 @@ Result:
 - `peaks`: [number]
 - `played?`: boolean
 - `warnings`: [string]
+
+### `sfx.exportWav`
+
+**Export Sound as WAV** · _idempotent_
+
+Renders a .sfx sound to a mono WAV file, 16-bit (pcm16, default) or 32-bit float (float32), at the sound's sample rate. `file` is an absolute path or relative to Assets/ (default next to the sound with .wav; inside Assets/ it imports as an audio clip).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `file?`: string
+- `format?`: "pcm16" \| "float32"
+- `path?`: string
+
+Result:
+
+- `bytes`: integer
+- `file`: string
+- `path?`: string
+- `sampleRate`: integer
+- `seconds`: number
 
 ### `sfx.get`
 

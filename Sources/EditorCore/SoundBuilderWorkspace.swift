@@ -207,7 +207,26 @@ public final class SoundBuilderWorkspace {
     private let sidebar = VStack(spacing: 6, padding: EdgeInsets(top: 8, left: 10, bottom: 8, right: 10), name: "soundBuilderSidebar")
     private let autoPlayToggle = Checkbox("Auto-play", kind: .toggleSwitch, name: "soundBuilderAutoPlay")
     private let playButton: Button
+    private let exportButton = Button("Export WAV…", name: "soundBuilderExportWav")
     private var shownRevision = -1
+
+    /// Writes the open sound as a WAV to `url`, or where the save dialog says (next to the sound
+    /// without one). Returns the written path, nil if nothing was written.
+    @discardableResult
+    public func exportWAV(to url: URL? = nil) -> String? {
+        guard let asset, let assets = session.assets else { return nil }
+        var target = url
+        if target == nil, FilePicker.isAvailable {
+            let path = assets.path(of: asset) ?? "Sound.sfx"
+            let suggested = assets.project.url(forAssetPath: (path as NSString).deletingPathExtension + ".wav")
+            guard let picked = FilePicker.chooseSaveFile(title: "Export WAV", prompt: "Export", name: suggested.lastPathComponent,
+                                                         directory: suggested.deletingLastPathComponent(), fileExtension: "wav") else { return nil }
+            target = picked
+        }
+        guard let result = session.run(SoundBuildExportWAVCommand.self, .init(asset: AssetReference(asset), file: target?.path)) else { return nil }
+        session.log.info("Exported \(result.path ?? result.file) (\(result.seconds) s)")
+        return result.file
+    }
 
     public init(session: EditorSession) {
         self.session = session
@@ -232,6 +251,7 @@ public final class SoundBuilderWorkspace {
         title.text = session.assets?.record(id)?.fileName ?? "Sound Builder"
         title.icon = EditorIcons.asset(.audio)
         playButton.isEnabled = true
+        exportButton.isEnabled = true
         updateWaveform()
         return true
     }
@@ -263,6 +283,10 @@ public final class SoundBuilderWorkspace {
         autoPlayToggle.onChange = { [unowned self] on in autoPlay = on }
         autoPlayToggle.tooltip = "Play the sound after each change"
         bar.addChild(autoPlayToggle)
+        exportButton.action = { [unowned self] in _ = exportWAV() }
+        exportButton.command = SoundBuildExportWAVCommand.id.rawValue
+        exportButton.tooltip = "Write the sound as a .wav file"
+        bar.addChild(exportButton)
         let closeButton = Button("Close", name: "soundBuilderClose") { [unowned self] in self.close() }
         closeButton.tooltip = "Stop editing this sound"
         bar.addChild(closeButton)
@@ -282,6 +306,7 @@ public final class SoundBuilderWorkspace {
         title.text = "Sound Builder"
         title.icon = EditorIcons.asset(.audio)
         playButton.isEnabled = false
+        exportButton.isEnabled = false
         waveform.peaks = []
         waveform.duration = 0
         sidebar.removeAllChildren()
