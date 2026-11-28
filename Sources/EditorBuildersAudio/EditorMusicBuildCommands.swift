@@ -27,7 +27,7 @@ public enum EditorMusicBuildCommands {
         unison, spread, pulseWidth, fm, fmRatio, fmDecay, attack, decay, sustain, release, cutoff, resonance, filterEnv, \
         filterAttack, filterDecay, filterSustain, keyTrack, vibrato, vibratoRate, vibratoDelay, volume, reverb, octave), pattern \
         {kind, style, rate (beats per note), octave, velocity, fill, density, seed}, volume 0-1, pan -1..1, reverb 0-1, delay 0-1, \
-        octave, snapToScale, mute), master {volume, reverbSize, reverbMix, delayBeats, delayFeedback, delayMix}. \
+        octave, snapToScale, mute, samples (recorded sounds instead of the synth: see music.importSoundFont)), master {volume, reverbSize, reverbMix, delayBeats, delayFeedback, delayMix}. \
         Progressions: case sets the triad (I major, i minor), ° or dim, + or aug, ø half-diminished; 7 (dominant on a major \
         numeral), maj7, 9, sus2, sus4, add9; inversions 6, 64, 65, 43, 42 or /3 /5 /7; borrowed chords with b or # count from \
         the major scale (bVII, bVI, bIII, iv); secondary chords V/V, V7/ii, vii°/V; a length in beats after a colon (IV:2); % \
@@ -333,9 +333,11 @@ public struct MusicTrackEdit: Codable, Equatable, Sendable {
     public var snapToScale: Bool?
     public var mute: Bool?
     public var remove: Bool?
+    /// Replaces the track's sampled instrument (MusicSamples.swift); an empty object {} goes back to the synth preset.
+    public var samples: MusicSampler?
     public init(name: String, rename: String? = nil, instrument: String? = nil, synth: MusicSynthTweaks? = nil, pattern: MusicPattern? = nil,
                 volume: Float? = nil, pan: Float? = nil, reverb: Float? = nil, delay: Float? = nil, octave: Int? = nil, snapToScale: Bool? = nil,
-                mute: Bool? = nil, remove: Bool? = nil) {
+                mute: Bool? = nil, remove: Bool? = nil, samples: MusicSampler? = nil) {
         self.name = name
         self.rename = rename
         self.instrument = instrument
@@ -349,6 +351,7 @@ public struct MusicTrackEdit: Codable, Equatable, Sendable {
         self.snapToScale = snapToScale
         self.mute = mute
         self.remove = remove
+        self.samples = samples
     }
 }
 
@@ -609,6 +612,7 @@ public enum MusicEditCommand: EditorCommand {
         if let octave = edit.octave { track.octave = octave }
         if let snap = edit.snapToScale { track.snapToScale = snap ? true : nil }
         if let mute = edit.mute { track.mute = mute ? true : nil }
+        if let samples = edit.samples { track.samples = samples.isEmpty ? nil : samples }
     }
 }
 

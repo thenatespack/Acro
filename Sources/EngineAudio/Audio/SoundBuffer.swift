@@ -134,7 +134,9 @@ public enum AudioFile {
     /// into memory and decode from it incrementally.
     public static func decoder(contentsOf url: URL) throws -> AudioDecoder {
         if url.pathExtension.lowercased() == "sfx" { return try SFXDecoder(data: Data(contentsOf: url)) }
-        if url.pathExtension.lowercased() == "music" { return try MusicDecoder(data: Data(contentsOf: url)) }
+        if url.pathExtension.lowercased() == "music" {
+            return try MusicDecoder(data: Data(contentsOf: url), samples: MusicFileSampleSource(forFileAt: url))
+        }
         let handle = try FileHandle(forReadingFrom: url)
         let header = try handle.read(upToCount: 12) ?? Data()
         try? handle.close()
