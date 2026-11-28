@@ -258,7 +258,19 @@ public final class AssetBrowserModel {
     @discardableResult
     public func importFiles(_ urls: [URL]) -> [String] {
         guard !urls.isEmpty else { return [] }
-        let paths = session.run(AssetImportCommand.self, .init(sources: urls.map(\.path), folder: targetFolder))?.paths ?? []
+        // Files a builder converts (a .mid into a .music) go to it; the rest are copied.
+        var converted: [String] = []
+        var copied: [URL] = []
+        for url in urls {
+            let ext = url.pathExtension.lowercased()
+            if let builder = EditorBuilderRegistry.modules.lazy.compactMap(\.asset).first(where: { $0.importExtensions.contains(ext) }),
+               let convert = builder.convert {
+                if let id = convert(session, url, targetFolder), let path = session.assets?.path(of: id) { converted.append(path) }
+            } else {
+                copied.append(url)
+            }
+        }
+        let paths = converted + (copied.isEmpty ? [] : session.run(AssetImportCommand.self, .init(sources: copied.map(\.path), folder: targetFolder))?.paths ?? [])
         guard let first = paths.first, let assets = session.assets else { return paths }
         invalidate()
         if assets.isFolder(first) {

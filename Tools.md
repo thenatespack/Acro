@@ -303,10 +303,29 @@ Play / Play Section / Stop / Loop. Tools: `music.new`, `music.get`, `music.set`,
 `music.generate`, `music.suggestChords`, `music.play`, `music.open`. See docs/Builders.md › Music
 Builder. Render time (release, M-series Mac): 60-150x real time, 1-2 s for a 2-3 minute song;
 streaming renders about 256 frames at a time on the game thread.
+MIDI and WAV: Export MIDI… (type 1: tempo, meter, key signature, section markers, every played
+note per track, GM programs from the presets, drums on channel 10, velocity, volume / pan / reverb
+controllers), Import MIDI… in the Assets panel (type 0 and 1; first tempo, meter and key or a key
+found from the notes; tracks and channels to note tracks, GM program to the closest preset, channel
+10 to drums; quantize, sustain pedal, swing found; sections at markers or every N bars with repeats
+reused; Roman numerals guessed per section, best effort), Export WAV… (song or section, loops, tail,
+16-bit or float, sample rate; renders in the background with progress and Cancel), and WAV export
+in the Sound Builder. Engine: `MIDIFile`, `MusicBuild.midiFile` / `fromMIDI`, `MusicWAVExport`.
+Tools `music.exportMidi`, `music.importMidi`, `music.exportWav`, `sfx.exportWav`. Gaps: tempo and
+meter changes in a MIDI file are reported, not followed (the song keeps the first, so later parts
+drift); pitch bends, aftertouch, mod wheel and other controllers are skipped; a program change in
+the middle of a track is ignored (the first wins); quantizing to 16ths loses triplets (choose 12 or
+24, or 0); pickup bars are not detected (bar 1 starts at tick 0); chords are guessed one per bar or
+longer from triads and common borrowed chords (no sevenths, no inversions, no chord changes inside a
+bar); modes are written to MIDI as their parent major key signature (the "acro:key" text keeps the
+mode for re-import); no MIDI file drag-and-drop from the OS (the editor has no file drop); `.mid`
+files aren't previewed or kept as assets (they are converted on import); chipPulse and chipDrums
+come back as chipSquare and drums from files other programs wrote; sampled instruments export with
+the lead's program; `music.exportWav` renders on the calling thread (debug builds are slow); the WAV
+export row has no waveform preview and no normalize option.
 Not done: adaptive music (switching sections by game state, intensity layers, stingers,
 transitions on the bar), beat / bar / section callbacks for gameplay, sampled instruments and
-SoundFonts, MIDI import and export, WAV export from the editor (`MusicBuild.wavData()` exists in
-code only), per-section tempo or meter changes (key changes work), tempo ramps, automation (filter
+SoundFonts, per-section tempo or meter changes (key changes work), tempo ramps, automation (filter
 sweeps, volume fades), effects per track beyond the two sends (no EQ, compressor, distortion,
 chorus), velocity or note-length editing in the piano roll (click adds or removes only; no drag to
 move or resize, no zoom, no box select, no copy between sections), audio waveform in the tab, the

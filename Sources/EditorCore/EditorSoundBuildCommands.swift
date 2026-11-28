@@ -12,6 +12,7 @@ public enum EditorSoundBuildCommands {
         SoundBuildEditCommand.self,
         SoundBuildPlayCommand.self,
         SoundBuildOpenCommand.self,
+        SoundBuildExportWAVCommand.self,
         AudioInfoCommand.self,
         AudioPreviewCommand.self,
     ]

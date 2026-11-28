@@ -178,6 +178,25 @@ public final class MusicRenderer {
         return samples
     }
 
+    /// After the end: renders `frames` more frames with no new notes (ringing notes, reverb and
+    /// echo dying away), for exports with a tail. Returns `frames`.
+    @discardableResult
+    public func renderTail(into out: UnsafeMutablePointer<Float>, frames: Int) -> Int {
+        var done = 0
+        while done < frames {
+            if blockRead >= blockFill {
+                block.withUnsafeMutableBufferPointer { renderBlock(into: $0.baseAddress!, frames: blockSize) }
+                blockRead = 0
+                blockFill = blockSize
+            }
+            let n = min(blockFill - blockRead, frames - done)
+            for i in 0..<(2 * n) { out[2 * done + i] = block[2 * blockRead + i] }
+            blockRead += n
+            done += n
+        }
+        return frames
+    }
+
     private func renderBlock(into out: UnsafeMutablePointer<Float>, frames: Int) {
         let sr = Float(sampleRate)
         dry.withUnsafeMutableBufferPointer { d in

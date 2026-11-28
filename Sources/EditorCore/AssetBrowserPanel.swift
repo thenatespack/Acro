@@ -502,6 +502,20 @@ public final class AssetBrowserPanel {
         }
     }
 
+    /// A builder's "Import MIDI…": the native dialog limited to its file types, else the path field.
+    func beginImport(fileExtensions: [String], title: String) {
+        guard model.session.assets != nil else { return }
+        renameBar.isHidden = true
+        if FilePicker.isAvailable {
+            let name = title.replacingOccurrences(of: "…", with: "")
+            guard let urls = FilePicker.chooseFiles(title: "\(name) into Assets/\(model.folder)", prompt: "Import", fileExtensions: fileExtensions) else { return }
+            if !model.importFiles(urls).isEmpty { sync() }
+        } else {
+            importBar.isHidden = false
+            view.context?.focus(importField)
+        }
+    }
+
     private func commitImport() {
         let text = importField.text.trimmingCharacters(in: .whitespaces)
         guard !importBar.isHidden, !text.isEmpty else { return }
@@ -559,6 +573,9 @@ public final class AssetBrowserPanel {
         ]
         for asset in EditorBuilderRegistry.modules.compactMap(\.asset) {
             items.append((asset.newTitle, asset.newCommand, { [unowned self] in model.newBuilderAsset(asset); sync() }))
+            if let title = asset.importTitle, let command = asset.importCommand {
+                items.append((title, command, { [unowned self] in beginImport(fileExtensions: asset.importExtensions, title: title) }))
+            }
         }
         if let entry {
             if case .folder = entry.item {
