@@ -12,7 +12,8 @@ package enum EditorBuildersAudio {
                                                open: { $0.run(MusicOpenCommand.self, .init(asset: AssetReference($1))) })
 
     static var music: EditorBuilderModule {
-        EditorBuilderModule(panelID: EditorLayout.musicBuilder, title: "Music Builder", commands: EditorMusicBuildCommands.all, asset: musicAsset,
+        EditorBuilderModule(panelID: EditorLayout.musicBuilder, title: "Music Builder",
+                            commands: EditorMusicBuildCommands.all + EditorMusicSampleCommands.all, asset: musicAsset,
                             inspector: { context in
             let session = context.session, id = context.asset
             guard session.isMusicBuildFile(id) else { return nil }

@@ -135,8 +135,11 @@ public final class MusicBuilderWorkspace {
         let revision = assets.revision(of: asset)
         if revision != shownRevision {
             shownRevision = revision
+            let before = build
             build = assets.musicBuild(of: asset)
             refreshAll()
+            // Same song, new revision: a sample file changed (the song reimported). Play again with the new sound.
+            if build == before, before?.samplePaths.isEmpty == false, let playing { _ = play(section: playing.section) }
         }
         updatePlayhead()
     }
@@ -455,6 +458,7 @@ public final class MusicBuilderWorkspace {
             }
             sidebar.addChild(HStack(spacing: 4, [name, instrument, mute]))
             guard selected else { continue }
+            sidebar.addChildren(sampleControls(for: track, in: build))
             let kinds = MusicPattern.kinds
             let kind = Dropdown(options: kinds, selectedIndex: kinds.firstIndex(of: track.pattern.kind) ?? 0, name: "musicPatternKind") { [unowned self] index in
                 var pattern = track.pattern

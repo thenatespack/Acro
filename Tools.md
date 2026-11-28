@@ -304,8 +304,7 @@ Play / Play Section / Stop / Loop. Tools: `music.new`, `music.get`, `music.set`,
 Builder. Render time (release, M-series Mac): 60-150x real time, 1-2 s for a 2-3 minute song;
 streaming renders about 256 frames at a time on the game thread.
 Not done: adaptive music (switching sections by game state, intensity layers, stingers,
-transitions on the bar), beat / bar / section callbacks for gameplay, sampled instruments and
-SoundFonts, MIDI import and export, WAV export from the editor (`MusicBuild.wavData()` exists in
+transitions on the bar), beat / bar / section callbacks for gameplay, MIDI import and export, WAV export from the editor (`MusicBuild.wavData()` exists in
 code only), per-section tempo or meter changes (key changes work), tempo ramps, automation (filter
 sweeps, volume fades), effects per track beyond the two sends (no EQ, compressor, distortion,
 chorus), velocity or note-length editing in the piano roll (click adds or removes only; no drag to
@@ -316,6 +315,30 @@ motif library, call-and-response or counter-melodies), suggested chords use a fi
 common moves, chord symbols in the generated JSON may spell borrowed notes with sharps in sharp
 keys, and the loop seam is only clean when the song is rewound by the stream (a fully decoded
 `SoundBuffer` loop cuts ringing notes at the end).
+Sampled instruments and SoundFonts: a track's `samples` plays recorded sounds (WAV, Ogg, MP3 or
+`.sfx` in the project) as key zones with root note, key and velocity ranges, loop points or
+one-shot, tune, gain, pan and an envelope, under the track's synth tweaks (envelope, filter,
+vibrato); one sample with a root plays across the keyboard; Hermite interpolation with sample-rate
+conversion; stereo samples. Drum tracks map drum names to samples, the rest stay synthesized.
+`.sf2` files import (`SoundFontImporter`, pure-Swift parser); a preset becomes WAV files and zones
+(key / velocity ranges, root key, tuning, loop modes, volume envelope, pan, attenuation).
+Missing samples warn and fall back to the synth preset. Samples are import dependencies (editing
+one reimports the song and the open Music Builder plays it again), are found in `Assets/` or a
+mounted pack, and ship in cooked packs (`.music` and `.sfx` now ship as written, and a song's
+sample paths are followed). Tools: `music.importSoundFont`; `music.edit` / `music.set` take
+`samples`; Sound (Synth preset / Samples) controls in the track sidebar. Render time (release,
+M-series Mac, 100-150 s generated songs, every track sampled): 127-154x real time vs 77-102x for
+the same songs on the synth. Not done for samples: SoundFont modulators, filter, LFOs and
+modulation envelope, exclusive classes (hi-hat choke groups; the closed hat still chokes an open
+one), key-scaled envelopes, scale tuning, chorus / reverb sends, the envelope's delay, 24-bit
+samples (read as 16-bit), ROM samples; no direct `.sf2` playback (a preset is extracted to WAVs,
+and undo doesn't delete them); no velocity-to-filter or velocity curve (velocity scales volume
+linearly); no anti-aliasing when a sample is pitched far up (Hermite only; fine within an octave
+or two); WAV `smpl` loop points aren't read (set `loopStart` / `loopEnd`); zone ranges and
+velocity ranges are shown in the sidebar but edited only as JSON (MCP or the file); samples
+decode on the thread that starts the song (once per file, then cached; a big sample set can
+stall `AssetDatabase.play` the first time); a song played from a `SoundBuffer` without a
+project or pack finds samples only through `MusicSampleLibrary` sources.
 
 ### Post-FX Builder (`.postfx`)
 
