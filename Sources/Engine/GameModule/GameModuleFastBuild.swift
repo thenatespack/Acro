@@ -26,10 +26,24 @@ import EngineUI
 // The plan is only used while it still describes the build; otherwise the reload falls back to
 // `swift build` (which also captures a fresh plan) and says why:
 // - Package.swift changed (targets, flags or dependencies may have);
-// - the game target gained or lost a source file;
 // - a file of one of its library targets changed since the last full build (only SwiftPM
 //   rebuilds those, and the target's own objects depend on their modules);
 // - the direct compile failed for another reason than an error in the game's own sources.
+// Files added to or removed from the game target don't need SwiftPM: the plan's command takes
+// the file list, which is the target folder's Swift files now, minus the ones the package
+// excludes (`swift package describe` lists the target's sources; files in the folder it left
+// out stay out), plus generated sources the plan compiled from outside the folder.
+//
+// The first build of a new game package: SwiftPM would compile the whole engine into the
+// game package's own `.build` (minutes in release) only for the module to bind to the running
+// editor's copy of Engine anyway. So when there is no plan yet and the game is one plain Swift
+// target that depends only on the `Engine` product (what `ProjectScaffold` writes), the plan is
+// made up instead (`GameModuleBuildPlan.direct`): the game's sources compiled against the
+// host's own compiled modules (`GameModuleHost`: the folder of the running executable, with
+// `Engine.swiftmodule` and the C module maps the engine's modules import). Library targets,
+// other package dependencies, target settings or resources, missing host modules, or a failed
+// compile for another reason than the game's own errors (a compiler that isn't the one the
+// host was built with) still go through `swift build`.
 // `GAME_MODULE_FAST_BUILD=0` turns the fast path off.
 //
 // Library targets: `describeTargets()` runs `swift package describe` (cached while
@@ -47,11 +61,28 @@ public struct GamePackageTargets: Codable, Sendable, Equatable {
     public var libraryTargets: [String]
     /// Every one of those targets' source folders (absolute paths), the game target's included.
     public var folders: [String: String]
+    /// The game target's Swift sources SwiftPM compiles (absolute, sorted); nil when unknown
+    /// (a cache from before these were kept).
+    public var sources: [String]?
+    /// Swift files in the game target's folder that SwiftPM leaves out (`exclude:`), from the
+    /// folder's listing when the package was described; nil when unknown.
+    public var excludedSources: [String]?
+    /// Products of other packages the game target uses ("Engine").
+    public var productDependencies: [String]?
+    /// Why the game target can't be compiled directly against the host's modules before a
+    /// first `swift build` (see the notes at the top of the file), as far as the description
+    /// tells; nil when nothing in it prevents that.
+    public var directBlocker: String?
 
-    public init(target: String, libraryTargets: [String], folders: [String: String]) {
+    public init(target: String, libraryTargets: [String], folders: [String: String], sources: [String]? = nil,
+                excludedSources: [String]? = nil, productDependencies: [String]? = nil, directBlocker: String? = nil) {
         self.target = target
         self.libraryTargets = libraryTargets
         self.folders = folders
+        self.sources = sources
+        self.excludedSources = excludedSources
+        self.productDependencies = productDependencies
+        self.directBlocker = directBlocker
     }
 
     /// From `swift package describe --type json` output for the package at `packageURL`; the
@@ -63,6 +94,11 @@ public struct GamePackageTargets: Codable, Sendable, Equatable {
                 var name: String
                 var path: String
                 var target_dependencies: [String]?
+                var product_dependencies: [String]?
+                var module_type: String?
+                var sources: [String]?
+                var resources: [Resource]?
+                struct Resource: Decodable {}
             }
             var targets: [Target]
         }
@@ -90,7 +126,25 @@ public struct GamePackageTargets: Codable, Sendable, Equatable {
             let path = byName[name]!.path
             folders[name] = (path.hasPrefix("/") ? URL(fileURLWithPath: path) : packageURL.appendingPathComponent(path)).standardizedFileURL.path
         }
-        return GamePackageTargets(target: target, libraryTargets: ordered.filter { $0 != target }, folders: folders)
+        let game = byName[target]!
+        let libraries = ordered.filter { $0 != target }
+        let products = game.product_dependencies ?? []
+        var blocker: String?
+        if !libraries.isEmpty {
+            blocker = "it has library targets (\(libraries.joined(separator: ", ")))"
+        } else if let other = products.first(where: { $0 != "Engine" }) {
+            blocker = "it uses another package's product (\(other))"
+        } else if let type = game.module_type, type != "SwiftTarget" {
+            blocker = "it isn't a Swift target (\(type))"
+        } else if !(game.resources ?? []).isEmpty {
+            blocker = "it has resources"
+        }
+        let folder = URL(fileURLWithPath: folders[target]!, isDirectory: true)
+        let sources = game.sources.map { list in
+            list.filter { $0.hasSuffix(".swift") }.map { folder.appendingPathComponent($0).standardizedFileURL.path }.sorted()
+        }
+        return GamePackageTargets(target: target, libraryTargets: libraries, folders: folders, sources: sources,
+                                  productDependencies: products, directBlocker: blocker)
     }
 }
 
@@ -173,6 +227,43 @@ public struct GameModuleBuildPlan: Codable, Sendable, Equatable {
         arguments + sources + objects.map(\.path) + ["-emit-library", "-o", output.path] + GameModuleBuilder.undefinedSymbolFlags
     }
 
+    /// What to compile now: the Swift files in the target's folder (`folderFiles`) minus the
+    /// ones the package excludes, plus the plan's sources from outside the folder (generated
+    /// by SwiftPM) that still exist. Files added to or removed from the folder since the plan
+    /// was made come and go with it. Sorted.
+    public func currentSources(folder: String, folderFiles: [String], excluded: Set<String>,
+                               exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> [String] {
+        let inside = folder.hasSuffix("/") ? folder : folder + "/"
+        let generated = sources.filter { !$0.hasPrefix(inside) && exists($0) }
+        return (folderFiles.filter { !excluded.contains($0) } + generated).sorted()
+    }
+
+    /// A plan made without SwiftPM (see the notes at the top of the file): `target`'s sources
+    /// compiled against the host's modules, the way SwiftPM would for a plain library target in
+    /// `configuration`. `packageName` is the game package's identity (its folder's name).
+    public static func direct(target: String, sources: [String], host: GameModuleHost, configuration: String,
+                              packageName: String, swiftVersion: Int, macOSVersion: String? = nil) -> GameModuleBuildPlan {
+        var arguments = ["swiftc", "-module-name", target]
+        if !sources.contains(where: { URL(fileURLWithPath: $0).lastPathComponent == "main.swift" }) {
+            arguments.append("-parse-as-library")
+        }
+        let package = String(packageName.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) && $0.isASCII ? Character($0) : "_" })
+        arguments += ["-package-name", package, "-swift-version", "\(swiftVersion)"]
+        #if os(macOS)
+        #if arch(arm64)
+        let architecture = "arm64"
+        #else
+        let architecture = "x86_64"
+        #endif
+        arguments += ["-target", "\(architecture)-apple-macos\(macOSVersion ?? "14.0")"]
+        #endif
+        // Debug info in both, as SwiftPM does (lldb breakpoints in game code).
+        arguments += configuration == "release" ? ["-O", "-g"] : ["-Onone", "-g", "-DDEBUG"]
+        arguments += ["-DSWIFT_PACKAGE", "-DSWIFT_MODULE_RESOURCE_BUNDLE_UNAVAILABLE"]
+        arguments += host.compilerArguments
+        return GameModuleBuildPlan(target: target, arguments: arguments, sources: sources.sorted())
+    }
+
     /// The command that only type-checks `sources` (no code generated, nothing written).
     public func typecheckCommand(sources: [String]) -> [String] {
         arguments + sources + ["-typecheck"]
@@ -216,6 +307,88 @@ public struct GameModuleBuildPlan: Codable, Sendable, Equatable {
     }
 }
 
+/// The running host's compiled engine modules: what a game target can be compiled against
+/// directly, without building its own copy of the engine first (see the notes at the top of
+/// the file).
+public struct GameModuleHost: Codable, Sendable, Equatable {
+    /// The folder holding `Engine.swiftmodule` (and the modules it re-exports).
+    public var modules: String
+    /// The engine's package, when found (its C targets' module maps and headers).
+    public var enginePackage: String?
+    /// `-I`, `-Xcc -fmodule-map-file=` and `-Xcc -I` arguments for the modules and the C
+    /// modules the engine imports (clang needs their module maps and headers to load Engine).
+    public var compilerArguments: [String]
+
+    public init(modules: String, enginePackage: String?, compilerArguments: [String]) {
+        self.modules = modules
+        self.enginePackage = enginePackage
+        self.compilerArguments = compilerArguments
+    }
+
+    /// The host this process is: `ACRO_HOST_MODULES` (a build products folder), else the
+    /// folder of the running executable when it has the engine's modules (an editor or
+    /// GameRunner run from the engine's `.build`). Nil for an installed app without them.
+    public static var current: GameModuleHost? {
+        if let path = ProcessInfo.processInfo.environment["ACRO_HOST_MODULES"], !path.isEmpty {
+            return at(URL(fileURLWithPath: path, isDirectory: true))
+        }
+        guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath() else { return nil }
+        return at(executable.deletingLastPathComponent())
+    }
+
+    /// The host whose build products are in `folder` (`.build/debug` or its target folder,
+    /// symlinks resolved), or nil when it has no `Engine.swiftmodule`.
+    public static func at(_ folder: URL) -> GameModuleHost? {
+        let fm = FileManager.default
+        let products = folder.resolvingSymlinksInPath().standardizedFileURL
+        // swift-build: modules beside the products; SwiftPM's native backend: in Modules/.
+        guard let modules = [products, products.appendingPathComponent("Modules", isDirectory: true)].first(where: {
+            fm.fileExists(atPath: $0.appendingPathComponent("Engine.swiftmodule").path)
+        }) else { return nil }
+        let swiftModules = Set(((try? fm.contentsOfDirectory(atPath: modules.path)) ?? [])
+            .filter { $0.hasSuffix(".swiftmodule") }.map { String($0.dropLast(".swiftmodule".count)) })
+        var maps: [String] = []
+        // C targets' module maps SwiftPM generated: swift-build keeps them in
+        // `out/Intermediates.noindex/GeneratedModuleMaps` (products are `out/Products/<Config>`;
+        // that folder also has the Swift modules' own, which must stay out); the native backend
+        // in `<Target>.build/module.modulemap`.
+        let generated = products.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Intermediates.noindex/GeneratedModuleMaps", isDirectory: true)
+        for name in ((try? fm.contentsOfDirectory(atPath: generated.path)) ?? []).sorted() where name.hasSuffix(".modulemap") {
+            guard !swiftModules.contains(String(name.dropLast(".modulemap".count))) else { continue }
+            maps.append(generated.appendingPathComponent(name).path)
+        }
+        for name in ((try? fm.contentsOfDirectory(atPath: products.path)) ?? []).sorted() where name.hasSuffix(".build") {
+            let map = products.appendingPathComponent(name).appendingPathComponent("module.modulemap")
+            if fm.fileExists(atPath: map.path) { maps.append(map.path) }
+        }
+        var includes: [String] = []
+        let engine = GameModuleBuilder.findPackage(from: products).flatMap { GameExporter.isEnginePackage($0) ? $0 : nil }
+        if let engine {
+            // System library targets' module maps (CZlib, CGLFW…) and C targets' public headers.
+            let sources = engine.appendingPathComponent("Sources", isDirectory: true)
+            for name in ((try? fm.contentsOfDirectory(atPath: sources.path)) ?? []).sorted() {
+                let folder = sources.appendingPathComponent(name, isDirectory: true)
+                let map = folder.appendingPathComponent("module.modulemap")
+                if fm.fileExists(atPath: map.path) { maps.append(map.path) }
+                let include = folder.appendingPathComponent("include", isDirectory: true)
+                if fm.fileExists(atPath: include.path) { includes.append(include.path) }
+            }
+        }
+        // Headers of the system libraries those module maps wrap (Vulkan, GLFW): where the
+        // engine's Package.swift looks for them (pkg-config adds the same prefixes).
+        #if os(macOS)
+        let environment = ProcessInfo.processInfo.environment
+        for prefix in ["/opt/homebrew", "/usr/local"] + (environment["VULKAN_SDK"].map { [$0] } ?? []) {
+            let include = URL(fileURLWithPath: prefix).appendingPathComponent("include", isDirectory: true)
+            if fm.fileExists(atPath: include.path) { includes.append(include.path) }
+        }
+        #endif
+        let arguments = ["-I", modules.path] + maps.flatMap { ["-Xcc", "-fmodule-map-file=\($0)"] } + includes.flatMap { ["-Xcc", "-I\($0)"] }
+        return GameModuleHost(modules: modules.path, enginePackage: engine?.path, compilerArguments: arguments)
+    }
+}
+
 /// What `GameModuleBuilder.buildModule(to:)` did.
 public struct GameModuleBuildOutcome: Sendable {
     public enum Mode: String, Codable, Sendable {
@@ -248,6 +421,47 @@ extension GameModuleBuilder {
         var plan: GameModuleBuildPlan?
         /// When `swift build` last succeeded: library targets' files newer than this need another.
         var lastFullBuild: Date?
+        /// What compiling without SwiftPM needs from the manifest (`swift package dump-package`).
+        var manifest: ManifestFacts?
+        /// The host modules folder `plan` was made against, when it was made without SwiftPM.
+        var directHost: String?
+    }
+
+    /// The parts of the manifest a plan made without SwiftPM depends on.
+    struct ManifestFacts: Codable, Equatable {
+        var swiftVersion: Int
+        var macOSVersion: String?
+        /// Why the game target needs SwiftPM (settings, plugins…), or nil.
+        var blocker: String?
+
+        /// From `swift package dump-package` output.
+        static func from(dump json: Data, target: String) throws -> ManifestFacts {
+            guard let root = try JSONSerialization.jsonObject(with: json) as? [String: Any],
+                  let targets = root["targets"] as? [[String: Any]],
+                  let game = targets.first(where: { $0["name"] as? String == target }) else {
+                throw GameModuleError.buildFailed("No target '\(target)' in the manifest")
+            }
+            let tools = ((root["toolsVersion"] as? [String: Any])?["_version"] as? String) ?? "5.9"
+            let major = Int(tools.split(separator: ".").first ?? "5") ?? 5
+            let macOS = (root["platforms"] as? [[String: Any]])?.first { $0["platformName"] as? String == "macos" }?["version"] as? String
+            var blocker: String?
+            func nonEmpty(_ key: String) -> Bool {
+                guard let value = game[key], !(value is NSNull) else { return false }
+                return !((value as? [Any])?.isEmpty ?? false)
+            }
+            if nonEmpty("settings") {
+                blocker = "the target has build settings"
+            } else if nonEmpty("pluginUsages") {
+                blocker = "the target uses build plugins"
+            } else if nonEmpty("resources") {
+                blocker = "the target has resources"
+            } else if let languages = root["swiftLanguageVersions"], !(languages is NSNull) {
+                blocker = "the package sets Swift language versions"
+            } else if let type = game["type"] as? String, type != "regular" {
+                blocker = "the target is a \(type) target"
+            }
+            return ManifestFacts(swiftVersion: major >= 6 ? 6 : 5, macOSVersion: macOS, blocker: blocker)
+        }
     }
 
     private var cacheURL: URL { cacheFolder.appendingPathComponent("\(configuration)-\(target).json") }
@@ -283,7 +497,13 @@ extension GameModuleBuilder {
         guard result.succeeded, let start = result.output.firstIndex(of: "{") else {
             throw GameModuleError.buildFailed("swift package describe failed:\n\(result.output)")
         }
-        let targets = try GamePackageTargets.from(description: Data(result.output[start...].utf8), target: target, packageURL: packageURL)
+        var targets = try GamePackageTargets.from(description: Data(result.output[start...].utf8), target: target, packageURL: packageURL)
+        // Swift files in the folder SwiftPM doesn't compile stay out of direct compiles.
+        if let sources = targets.sources?.map(GameModuleBuildPlan.standardPath) {
+            let compiled = Set(sources)
+            targets.sources = sources.sorted()
+            targets.excludedSources = folderSwiftFiles(targets.folders[target] ?? sourceFolder(of: target)).filter { !compiled.contains($0) }
+        }
         var cache = loadCache() ?? Cache(manifestDate: manifestDate)
         cache.targets = targets
         saveCache(cache)
@@ -295,20 +515,86 @@ extension GameModuleBuilder {
 
     /// Builds the game and links the module at `output` (see the notes at the top of the file):
     /// with a usable plan, one `swiftc` call; otherwise `swift build -v` (capturing a plan) and
-    /// a link of the game's targets' objects. Blocks for seconds; run it off the main thread.
-    public func buildModule(to output: URL, allowFast: Bool = true) -> GameModuleBuildOutcome {
+    /// a link of the game's targets' objects. Without a plan yet, a plan against `host`'s
+    /// modules when the game allows it (`GameModuleBuildPlan.direct`). With `allowFull` false
+    /// it never runs `swift build`: the outcome then has `fallbackReason` and an error instead.
+    /// Blocks for seconds; run it off the main thread.
+    public func buildModule(to output: URL, allowFast: Bool = true, allowFull: Bool = true,
+                            host: GameModuleHost? = GameModuleHost.current) -> GameModuleBuildOutcome {
         var builder = self
         if let targets = try? describeTargets() { builder.libraryTargets = targets.libraryTargets }
         let fastAllowed = allowFast && buildCommand == nil && ProcessInfo.processInfo.environment["GAME_MODULE_FAST_BUILD"] != "0"
             && Self.fastBuildSupported
         var fallbackReason: String?
         if fastAllowed {
-            switch builder.fastBuild(to: output) {
+            switch builder.fastBuild(to: output, host: host) {
             case .built(let outcome): return outcome
             case .notUsable(let reason): fallbackReason = reason
             }
         }
+        guard allowFull else {
+            let reason = fallbackReason ?? "the direct swiftc path is off"
+            return GameModuleBuildOutcome(mode: .swiftc, build: StepResult(succeeded: false, output: reason, seconds: 0), link: nil,
+                                          fallbackReason: reason, error: .unsupported)
+        }
         return builder.fullBuild(to: output, fallbackReason: fallbackReason)
+    }
+
+    /// Whether a build now would be one direct `swiftc` call (a plan is cached, or one can be
+    /// made against `host`), without running anything slow (describe and dump-package results
+    /// are cached; their first run takes about a second). Blocks.
+    public func canBuildDirectly(host: GameModuleHost? = GameModuleHost.current) -> Bool {
+        guard buildCommand == nil, Self.fastBuildSupported, ProcessInfo.processInfo.environment["GAME_MODULE_FAST_BUILD"] != "0" else {
+            return false
+        }
+        if loadCache()?.plan != nil { return true }
+        if case .success = directPlan(host: host) { return true }
+        return false
+    }
+
+    /// A plan against `host`'s modules (see the notes at the top of the file), or why not.
+    private func directPlan(host: GameModuleHost?) -> Result<GameModuleBuildPlan, GameModuleError> {
+        guard let host else {
+            return .failure(.buildFailed("the editor's compiled engine modules weren't found (run it from the engine's .build, or set ACRO_HOST_MODULES)"))
+        }
+        let targets: GamePackageTargets
+        do { targets = try describeTargets() } catch { return .failure(.buildFailed("\(error)")) }
+        if let blocker = targets.directBlocker { return .failure(.buildFailed(blocker)) }
+        guard let excluded = targets.excludedSources, targets.productDependencies != nil else {
+            return .failure(.buildFailed("the package description is from an older editor"))
+        }
+        let facts: ManifestFacts
+        if let cached = loadCache()?.manifest {
+            facts = cached
+        } else {
+            let scratch = cacheFolder.appendingPathComponent("describe", isDirectory: true).path
+            let result = Self.runCapturingOutput(["swift", "package", "--scratch-path", scratch, "dump-package"], in: packageURL, timeout: 30)
+            guard result.succeeded, let start = result.output.firstIndex(of: "{") else {
+                return .failure(.buildFailed("swift package dump-package failed:\n\(result.output)"))
+            }
+            do { facts = try ManifestFacts.from(dump: Data(result.output[start...].utf8), target: target) } catch {
+                return .failure(.buildFailed("\(error)"))
+            }
+            var cache = loadCache() ?? Cache(manifestDate: manifestDate)
+            cache.manifest = facts
+            saveCache(cache)
+        }
+        if let blocker = facts.blocker { return .failure(.buildFailed(blocker)) }
+        let folder = sourceFolder(of: target)
+        let sources = folderSwiftFiles(folder).filter { !excluded.contains($0) }
+        guard !sources.isEmpty else { return .failure(.buildFailed("\(target) has no Swift files")) }
+        return .success(GameModuleBuildPlan.direct(target: target, sources: sources, host: host, configuration: configuration,
+                                                   packageName: packageURL.standardizedFileURL.lastPathComponent,
+                                                   swiftVersion: facts.swiftVersion, macOSVersion: facts.macOSVersion))
+    }
+
+    /// The sources `plan` compiles now (see `GameModuleBuildPlan.currentSources`), or nil when
+    /// that can't be told (a target list cached by an older editor) and the folder differs.
+    private func currentSources(plan: GameModuleBuildPlan, cache: Cache?) -> [String]? {
+        let folder = sourceFolder(of: target)
+        let files = folderSwiftFiles(folder)
+        guard let excluded = cache?.targets?.excludedSources else { return files == plan.sources ? files : nil }
+        return plan.currentSources(folder: folder, folderFiles: files, excluded: Set(excluded))
     }
 
     /// What `typecheck(overrides:)` did.
@@ -329,9 +615,9 @@ extension GameModuleBuilder {
         guard buildCommand == nil, Self.fastBuildSupported else {
             return .unavailable("checking as you type needs a SwiftPM game target built with the direct swiftc path")
         }
-        guard let plan = loadCache()?.plan else { return .unavailable("build the game once to enable checking as you type") }
-        let sources = sourceFiles(of: target)
-        guard sources == plan.sources else {
+        let cache = loadCache()
+        guard let plan = cache?.plan else { return .unavailable("build the game once to enable checking as you type") }
+        guard let sources = currentSources(plan: plan, cache: cache) else {
             return .unavailable("\(target)'s files were added, removed or renamed; reload the game to check again")
         }
         let wanted = Dictionary(overrides.map { (GameModuleBuildPlan.standardPath($0.key), $0.value) },
@@ -390,32 +676,50 @@ extension GameModuleBuilder {
         case notUsable(String)
     }
 
-    private func fastBuild(to output: URL) -> FastResult {
-        guard let cache = loadCache(), let plan = cache.plan else { return .notUsable("no build plan yet (first build of \(target))") }
+    private func fastBuild(to output: URL, host: GameModuleHost?) -> FastResult {
+        var cache = loadCache()
+        // A plan made against another host's modules (another engine checkout): make it again.
+        if let made = cache?.directHost, made != host?.modules { cache?.plan = nil }
+        var direct = false
+        if cache?.plan == nil {
+            switch directPlan(host: host) {
+            case .success(let plan):
+                cache = loadCache() ?? Cache(manifestDate: manifestDate)
+                cache?.plan = plan
+                cache?.directHost = host?.modules
+                direct = true
+            case .failure(let error):
+                let reason = if case .buildFailed(let text) = error { text } else { error.description }
+                return .notUsable("no build plan yet (first build of \(target)), and it can't be compiled against the editor's modules: \(reason)")
+            }
+        }
+        guard let cache, let plan = cache.plan else { return .notUsable("no build plan yet (first build of \(target))") }
         if let reason = fastBuildBlocker(plan: plan, cache: cache) { return .notUsable(reason) }
         let objects: [URL]
         do { objects = try libraryTargets.flatMap { try objectFiles(of: $0) } } catch { return .notUsable("\(error)") }
-        let sources = sourceFiles(of: target)
+        guard let sources = currentSources(plan: plan, cache: cache) else {
+            return .notUsable("\(target)'s source files were added, removed or renamed")
+        }
         var result = Self.run(plan.command(sources: sources, objects: objects, output: output), in: packageURL)
         // A source saved again while it compiled (an editor writing twice, a watcher reload):
         // compile the new text rather than paying for a full build.
         if !result.succeeded, result.output.contains("was modified during the build") {
             result = Self.run(plan.command(sources: sources, objects: objects, output: output), in: packageURL)
         }
-        if result.succeeded { return .built(GameModuleBuildOutcome(mode: .swiftc, build: result, link: nil)) }
-        // Errors in the game's own code are the answer; anything else may be a stale plan.
+        // Errors in the game's own code are the answer; anything else may be a stale plan (or,
+        // made against the host's modules, a compiler that can't read them).
         let folder = sourceFolder(of: target)
         let ownErrors = result.output.split(separator: "\n").contains { $0.hasPrefix(folder + "/") && $0.contains(": error: ") }
-        if ownErrors {
-            return .built(GameModuleBuildOutcome(mode: .swiftc, build: result, link: nil, error: .buildFailed(result.output)))
+        if result.succeeded || ownErrors {
+            if direct { saveCache(cache) }  // the made-up plan works: keep it
+            return .built(GameModuleBuildOutcome(mode: .swiftc, build: result, link: nil, error: ownErrors ? .buildFailed(result.output) : nil))
         }
-        return .notUsable("the direct compile failed:\n\(result.output.suffix(2000))")
+        let what = direct ? "compiling against the editor's modules (\(host?.modules ?? "")) failed" : "the direct compile failed"
+        return .notUsable("\(what):\n\(result.output.suffix(2000))")
     }
 
     /// Why `plan` can't be used now, or nil.
     private func fastBuildBlocker(plan: GameModuleBuildPlan, cache: Cache) -> String? {
-        let sources = sourceFiles(of: target)
-        if sources != plan.sources { return "\(target)'s source files were added, removed or renamed" }
         let since = cache.lastFullBuild ?? .distantPast
         for library in libraryTargets {
             if let changed = sourceFiles(of: library, extensions: nil).first(where: { (Self.modificationDate(URL(fileURLWithPath: $0)) ?? .distantFuture) > since }) {
@@ -438,7 +742,10 @@ extension GameModuleBuilder {
         }
         if verbose {
             var cache = loadCache() ?? Cache(manifestDate: manifestDate)
-            if let plan = GameModuleBuildPlan.capture(fromBuildOutput: build.output, target: target) { cache.plan = plan }
+            if let plan = GameModuleBuildPlan.capture(fromBuildOutput: build.output, target: target) {
+                cache.plan = plan
+                cache.directHost = nil
+            }
             cache.lastFullBuild = start
             saveCache(cache)
         }
@@ -464,7 +771,16 @@ extension GameModuleBuilder {
 
     /// `target`'s files with `extensions` (nil: all), absolute and sorted.
     func sourceFiles(of target: String, extensions: Set<String>? = ["swift"]) -> [String] {
-        let folder = URL(fileURLWithPath: sourceFolder(of: target), isDirectory: true)
+        files(in: sourceFolder(of: target), extensions: extensions)
+    }
+
+    /// The Swift files under `folder`, absolute and sorted.
+    func folderSwiftFiles(_ folder: String) -> [String] {
+        files(in: folder, extensions: ["swift"])
+    }
+
+    private func files(in path: String, extensions: Set<String>?) -> [String] {
+        let folder = URL(fileURLWithPath: path, isDirectory: true)
         guard let enumerator = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey],
                                                               options: [.skipsHiddenFiles]) else { return [] }
         var files: [String] = []

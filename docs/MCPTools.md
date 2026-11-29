@@ -4752,7 +4752,7 @@ Arguments: none.
 Result:
 
 - `appearance?`: {effectiveUIScale: number, theme: string, themes: [string], uiScale: number}
-- `editor`: {cameraFieldOfView?: number, cameraFlySpeed?: number, codeEditor?: string (7 cases), codeEditorCommand?: string, snapRotateDegrees?: number, snapScale?: number, snapTranslate?: number}
+- `editor`: {cameraFieldOfView?: number, cameraFlySpeed?: number, codeEditor?: string (7 cases), codeEditorCommand?: string, reloadGameOnSave?: boolean, snapRotateDegrees?: number, snapScale?: number, snapTranslate?: number}
 - `gameTargets?`: [string]
 - `project?`: {build?: {enginePackage?: string, include?: [string], name?: string, output?: string, scenes?: [string], textureFamily?: "bc" \| "astc", textures?: "compress" \| "asImported"}, engineVersion?: string, game?: {buildCommand?: [string], library?: string, package?: string, target?: string, watch?: boolean}, name?: string, runtime?: {physics?: object, window?: object}, version?: integer}
 - `projectPath?`: string
@@ -4762,7 +4762,7 @@ Result:
 
 **Editor Settings** · _idempotent_
 
-Changes the user's editor settings (the Settings window's Editor tab) and saves them in the prefs: gizmo snap steps (`snapTranslate`, `snapRotateDegrees`, `snapScale`; tool.snapping turns snapping on) and the viewport camera (`cameraFlySpeed`, `cameraFieldOfView`) and the code editor file.openInCodeEditor uses (`codeEditor`; `codeEditorCommand` for custom, which AI clients can't change). Only the fields given change; `reset: true` goes back to the defaults first. A value outside its range is refused. Returns all of them.
+Changes the user's editor settings (the Settings window's Editor tab) and saves them in the prefs: gizmo snap steps (`snapTranslate`, `snapRotateDegrees`, `snapScale`; tool.snapping turns snapping on) and the viewport camera (`cameraFlySpeed`, `cameraFieldOfView`) and the code editor file.openInCodeEditor uses (`codeEditor`; `codeEditorCommand` for custom, which AI clients can't change), and whether saving the game's Swift sources reloads the game code (`reloadGameOnSave`, default true). Only the fields given change; `reset: true` goes back to the defaults first. A value outside its range is refused. Returns all of them.
 
 Arguments:
 
@@ -4770,6 +4770,7 @@ Arguments:
 - `cameraFlySpeed?`: number
 - `codeEditor?`: "system" \| "vscode" \| "cursor" \| "xcode" \| "zed" \| "sublime" \| "custom"
 - `codeEditorCommand?`: string
+- `reloadGameOnSave?`: boolean
 - `reset?`: boolean
 - `snapRotateDegrees?`: number
 - `snapScale?`: number
@@ -4781,6 +4782,7 @@ Result:
 - `cameraFlySpeed?`: number
 - `codeEditor?`: "system" \| "vscode" \| "cursor" \| "xcode" \| "zed" \| "sublime" \| "custom"
 - `codeEditorCommand?`: string
+- `reloadGameOnSave?`: boolean
 - `snapRotateDegrees?`: number
 - `snapScale?`: number
 - `snapTranslate?`: number

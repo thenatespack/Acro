@@ -77,11 +77,13 @@ swift run -c release Editor [scene.json]
 swift run -c release Editor --project path/to/project
 ```
 
-To build the example game module and reload it whenever its source changes:
+To build the example game module and reload it whenever its source is saved (on by default; `--no-game-watch` or the Settings window turns it off):
 
 ```sh
-swift run Editor --game SampleGame --game-watch
+swift run Editor --game SampleGame
 ```
+
+A new project's game code compiles directly against the running editor's engine modules, so its first build takes seconds instead of compiling the engine again.
 
 ### AI control (MCP)
 

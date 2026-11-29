@@ -21,6 +21,9 @@ public struct EditorOptions: Sendable {
     public var mcp = MCPOptions()
     /// Game code to load (`--game`), over the project's `"game"` setting (EditorGameModule.swift).
     public var game: GameModuleSettings?
+    /// `--game-watch` (true) / `--no-game-watch` (false): reload on saves or not, over the
+    /// project's and the editor's setting.
+    public var gameWatch: Bool?
     /// UI zoom over the prefs' `uiScale` (`EDITOR_UI_SCALE`), clamped to `EditorApp.uiScaleRange`.
     public var uiScale: Float?
     /// A `UITheme` preset name over the prefs' `theme` (`EDITOR_THEME`: Dark, Light, High Contrast, Game).
@@ -446,6 +449,7 @@ public final class EditorApp: Game, EditorHost {
             }
         }
         // Game code before the scene, so the scene's game components load typed.
+        session.gameModule.watchOverride = options.gameWatch
         if let game = options.game {
             session.gameModule.commandLineSettings = game
             session.gameModule.configure(game, base: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true))
