@@ -462,10 +462,20 @@ public final class VisualScriptRuntime {
         listeners[name, default: []].append(handler)
     }
 
+    /// Calls `handler` for every custom event sent (by a graph's `event.send` or `send`), with
+    /// its name, target (nil: everyone), sender and value, before graphs run it. Swift
+    /// `Script`s receive custom events this way.
+    public func onAnyEvent(_ handler: @escaping @MainActor (_ name: String, _ target: Entity?, _ sender: Entity, _ value: VisualScriptValue) -> Void) {
+        anyListeners.append(handler)
+    }
+
+    private var anyListeners: [@MainActor (String, Entity?, Entity, VisualScriptValue) -> Void] = []
+
     /// Raises the custom event `name` (`event.custom` nodes with that name) on `target`'s graph,
     /// or on every graph when `target` is nil. `sender` is what the event's `sender` pin gives.
     public func send(_ name: String, to target: Entity? = nil, value: VisualScriptValue = .none, from sender: Entity = .invalid) {
         for handler in listeners[name] ?? [] { handler(sender, value) }
+        for handler in anyListeners { handler(name, target, sender, value) }
         let outputs: [String: VisualScriptValue] = ["sender": .entity(sender), "value": value]
         let matches: (VSCompiledNode) -> Bool = { node in
             (node.source.configString("name") ?? VisualScriptNodes.customEventNames[node.source.type]) == name

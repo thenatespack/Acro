@@ -95,8 +95,23 @@ package final class ComponentStore<C: Component>: AnyComponentStore {
         entities.append(entity)
     }
 
+    /// Called after a component is removed (or its entity despawned) with the removed value; see
+    /// `World.setRemovalObserver`. Not copied by `clone()`.
+    package var onRemove: ((Entity, C) -> Void)?
+    /// Who installed `onRemove` (weak: a gone owner means the observer is stale).
+    package weak var onRemoveOwner: AnyObject?
+
     @usableFromInline @discardableResult func remove(_ entity: Entity) -> Bool {
         guard let dense = denseIndex(of: entity) else { return false }
+        if let onRemove {
+            let removed = values[dense]
+            defer { onRemove(entity, removed) }
+            return removeDense(dense, entity)
+        }
+        return removeDense(dense, entity)
+    }
+
+    private func removeDense(_ dense: Int, _ entity: Entity) -> Bool {
         let last = entities.count - 1
         if dense != last {
             values[dense] = (values + last).move()
