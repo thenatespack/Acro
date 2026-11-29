@@ -124,6 +124,9 @@ let mcpOutput = mcp ? PlaytestMCP.claimStandardOutput() : nil
     let builder = GameModuleBuilder(packageURL: package, target: moduleArgument)
     if build {
         print("Building \(moduleArgument)…")
+        // The target's Script types, registered by a generated entry point (ScriptRegistry.swift).
+        let registry = try builder.updateScriptRegistry()
+        for skipped in registry.scan.skipped { print("Script not registered: \(skipped)") }
         let result = builder.build()
         guard result.succeeded else { throw GameModuleError.buildFailed(result.output) }
     }

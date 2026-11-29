@@ -53,6 +53,22 @@ Swift figures are measured above; Lua and Wasm figures are typical published one
 | MCP / agent friendliness | Good: agents already edit Swift files, `game.reload` returns compiler errors and a structured report; the type checker catches mistakes before they run | Agents write Lua well, errors only at run time; reload is near-instant so the loop is fast; needs docs for our bindings | Agents must also drive a second toolchain; slowest loop of the three |
 | Cost to build | Done (this card) | Weeks: runtime, bindings, ECS bridge, inspector integration, debugger story | More than Lua: runtime choice, ABI, toolchain per language |
 
+## Scripts without registration
+
+A `Script` (a component with `init()` and `update(_ context:)`) needs no registration. Before
+every build (editor reload, `GameRunner`, Build Game, `script.new`) the host scans the game
+target's Swift files for types conforming to `Script` (directly, through an extension, or through
+a protocol in the target that refines it) and rewrites `Sources/<Target>/ScriptRegistry.generated.swift`
+when its contents change. That file defines a second entry point, `acro_scripts_v1`, called after
+the hand-written `acro_module_v1`; a type the hand-written one already registered is skipped. The
+hand-written entry point is optional: without it the module is named after its target, so a game
+can be only script files. Exported games call both entry points the same way.
+
+The scan is textual (comments and strings ignored). Generic, nested, local and `private` types
+are left out and listed at the end of the generated file; register those by hand. Plain
+`Component`s aren't discovered: they have no required `init()`, and usually come with systems
+that go in the entry point anyway.
+
 ## Recommendation
 
 Stay Swift-only for gameplay code, with game modules and hot reload as built. The iteration loop

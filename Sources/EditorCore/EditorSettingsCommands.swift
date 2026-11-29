@@ -119,13 +119,14 @@ public enum ProjectChoices {
 
     /// The folders under `package`'s `Sources/` that are game modules: a Swift file in them
     /// declares the entry point (`@_cdecl("acro_module_v1")` at the start of a
-    /// line; the pre-Acro `swift_game_engine_module_v1` counts too). Sorted; cached until `Sources/` changes.
+    /// line; the pre-Acro `swift_game_engine_module_v1` and the generated scripts entry point
+    /// `acro_scripts_v1` count too). Sorted; cached until `Sources/` changes.
     public static func gameTargets(in package: URL) -> [String] {
         let fm = FileManager.default
         let sources = package.appendingPathComponent("Sources", isDirectory: true)
         let date = (try? fm.attributesOfItem(atPath: sources.path))?[.modificationDate] as? Date ?? .distantPast
         if let cached = targetCache[package.path], cached.date == date { return cached.targets }
-        let markers = [GameModuleABI.entryPoint, GameModuleABI.legacyEntryPoint].map { "@_cdecl(\"\($0)\")" }
+        let markers = [GameModuleABI.entryPoint, GameModuleABI.legacyEntryPoint, GameModuleABI.scriptsEntryPoint].map { "@_cdecl(\"\($0)\")" }
         var targets: [String] = []
         for name in (try? fm.contentsOfDirectory(atPath: sources.path)) ?? [] {
             let folder = sources.appendingPathComponent(name, isDirectory: true)

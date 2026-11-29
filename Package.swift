@@ -317,6 +317,8 @@ let package = Package(
         // A game made of two targets for GameModuleReloadTests: the game target and a library target it uses.
         .target(name: "GameModuleTestLibrary", dependencies: ["Engine"], path: "Tests/GameModuleTestLibrary"),
         .target(name: "GameModuleTestMultiTarget", dependencies: ["Engine", "GameModuleTestLibrary"], path: "Tests/GameModuleTestMultiTarget"),
+        // A game of only scripts, no entry point of its own, for ScriptRegistryTests.
+        .target(name: "GameModuleTestScriptsOnly", dependencies: ["Engine"], path: "Tests/GameModuleTestScriptsOnly"),
         // ENGINE_VULKAN lets GPU tests (ComputeTests) run on the Vulkan backend too.
         .testTarget(name: "EngineTests", dependencies: ["Engine", "CZlib"], resources: [.copy("Resources")],
                     swiftSettings: vulkanEnabled ? [.define("ENGINE_VULKAN")] : []),
