@@ -264,6 +264,11 @@ import Testing
         #expect(result.note == nil)
         let source = try String(contentsOf: URL(fileURLWithPath: result.path), encoding: .utf8)
         #expect(source.contains("public struct CameraController: Script"))
+        // The template relies on generated registration and the default component name (the type's).
+        #expect(!source.contains("game.script("))
+        #expect(!source.contains("    public static let componentName"))
+        #expect(source.contains("mutating func start(_ context: ScriptContext)"))
+        #expect(ScriptRegistry.scan(source).scripts == ["CameraController"])
         #expect(try String(contentsOf: scripts.appendingPathComponent(ScriptRegistry.fileName), encoding: .utf8)
             .contains("game.discoveredScript(CameraController.self)"))
 

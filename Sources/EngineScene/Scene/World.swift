@@ -262,6 +262,29 @@ public final class World {
         return result
     }
 
+    /// Calls `handler` with each `C` removed from now on (removed from its entity, or its entity
+    /// despawned), after the removal; replaces the observer another `owner` set. The handler
+    /// must not change the world (queue the work instead). Snapshot copies and stores
+    /// recreated after a reload don't keep it: check `removalObserverOwner` and set it again.
+    package func setRemovalObserver<C: Component>(_ type: C.Type, owner: AnyObject, _ handler: @escaping (Entity, C) -> Void) {
+        let store = store(C.self)
+        store.onRemove = handler
+        store.onRemoveOwner = owner
+    }
+
+    /// Who set `C`'s removal observer, if one is set and its owner is alive.
+    package func removalObserverOwner<C: Component>(_ type: C.Type) -> AnyObject? {
+        guard let store = existingStore(C.self), store.onRemove != nil else { return nil }
+        return store.onRemoveOwner
+    }
+
+    /// Removes `C`'s removal observer.
+    package func clearRemovalObserver<C: Component>(_ type: C.Type) {
+        guard let store = existingStore(C.self) else { return }
+        store.onRemove = nil
+        store.onRemoveOwner = nil
+    }
+
     /// Number of entities with a `C`.
     public func count<C: Component>(of type: C.Type) -> Int {
         existingStore(C.self)?.count ?? 0
@@ -316,6 +339,13 @@ public final class World {
 
     /// Whether a query is running (structural changes are being deferred).
     public var isIterating: Bool { iterationDepth > 0 }
+
+    /// Runs `body` now, or, while a query is running, when the outermost one ends (in order
+    /// with the deferred structural changes): for work that can't run inside a query, such
+    /// as loading a scene file under an entity.
+    public func afterQueries(_ body: @escaping () -> Void) {
+        if iterationDepth > 0 { deferred.append(body) } else { body() }
+    }
 
     /// Calls `body` with every entity that has an `A`, densely, in storage order.
     @inlinable public func query<A: Component>(

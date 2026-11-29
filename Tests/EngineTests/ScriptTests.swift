@@ -33,7 +33,7 @@ import Testing
         let module = GameModule()
         module.script(Riser.self, icon: "arrow-up")
         #expect(module.componentNames == ["ScriptTestsRiser"])
-        #expect(module.systems.map(\.name) == ["script.ScriptTestsRiser"])
+        #expect(module.systems.map(\.name) == ["script.ScriptTestsRiser", "script.ScriptTestsRiser.fixedUpdate", "script.ScriptTestsRiser.lateUpdate"])
         #expect(module.componentIcons["ScriptTestsRiser"] == "arrow-up")
         #expect(module.components.first?.makeDefault() as? Riser == Riser())
 
