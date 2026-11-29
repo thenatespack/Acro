@@ -7,7 +7,7 @@ import Foundation
 // Everything lives in EditorCore; this only reads the command line and runs it.
 
 let usage = """
-    Usage: Editor [scene.json] [--project <folder>] [--launcher] [--game <target | module.dylib>] [--game-watch]
+    Usage: Editor [scene.json] [--project <folder>] [--launcher] [--game <target | module.dylib>] [--game-watch | --no-game-watch]
                   [--backend metal|vulkan] [--mcp [--mcp-new-editor]] [--headless] [--mcp-port <port>] [--mcp-http | --no-mcp-http] [--mcp-read-only]
            Editor --mcp-tool-docs
            Editor --cook <project> [...] | --build-game <project> [...]   (see Editor --cook --help)
@@ -22,8 +22,10 @@ let usage = """
 
     Game code: --game SampleGame builds that SwiftPM target (in the package at or above the working
     directory) and loads it as a game module: its components in Add Component, its systems in play
-    mode, Reload Game Code to rebuild and reload it with the scene kept; --game-watch reloads when its
-    sources change. --game <path>.dylib loads a prebuilt module. Overrides the project's "game" setting.
+    mode, Reload Game Code to rebuild and reload it with the scene kept. Saving its sources reloads it
+    too (the editor setting "Reload when its sources are saved", on by default; --game-watch /
+    --no-game-watch turn it on or off for this run). --game <path>.dylib loads a prebuilt module.
+    Overrides the project's "game" setting.
 
     MCP (AI clients drive the editor; see README): the editor serves Streamable HTTP on
     127.0.0.1:7333 (--mcp-port, EDITOR_MCP_PORT; the next free port if taken) with a bearer token
@@ -60,7 +62,7 @@ var mcpHTTP: Bool?
 var mcpPort: UInt16?
 var mcpReadOnly = false
 var game: GameModuleSettings?
-var gameWatch = false
+var gameWatch: Bool?
 var launcher = false
 var arguments = Array(CommandLine.arguments.dropFirst())
 
@@ -92,6 +94,8 @@ while !arguments.isEmpty {
         game = GameModuleSettings(argument: value)
     case "--game-watch":
         gameWatch = true
+    case "--no-game-watch":
+        gameWatch = false
     case "--launcher":
         launcher = true
     case "--mcp":
@@ -128,7 +132,7 @@ options.mcp.stdio = mcpStdio
 options.mcp.http = mcpHTTP ?? (mcpStdio ? false : options.mcp.http)
 if let mcpPort { options.mcp.port = mcpPort }
 options.mcp.readOnly = mcpReadOnly
-if gameWatch { game?.watch = true }
+options.gameWatch = gameWatch
 options.game = game
 // The launcher: with --launcher; on a plain windowed launch (not for screenshots, nor when an MCP
 // client started the editor over stdio, nor headless).

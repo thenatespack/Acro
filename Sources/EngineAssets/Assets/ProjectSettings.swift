@@ -26,7 +26,8 @@ public struct GameModuleSettings: Equatable, Sendable, Codable {
     /// The build command instead of `swift build --target <target>`, run in the package
     /// folder (`["make", "game"]`).
     public var buildCommand: [String]?
-    /// Reload when a source file of `target` (`Sources/<target>/`) changes.
+    /// Reload when a Swift file of `target` or its library targets is saved; nil follows the
+    /// editor's setting (`reloadGameOnSave`, on by default), false turns it off for the project.
     public var watch: Bool?
 
     public init(target: String? = nil, package: String? = nil, library: String? = nil, buildCommand: [String]? = nil,

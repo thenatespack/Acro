@@ -149,9 +149,18 @@ public final class EditorGameModule {
     private var systemsInWorld = false
     private var job: ReloadJob?
     private var watchers: [FileWatcher] = []
+    /// The folders to watch while `isWatching`: the game target's, then its library targets'.
+    private var watchedFolders: [URL] = []
+    private var saves = GameSourceSaves()
+    /// When the last build started (saves older than that are in it).
+    private var lastBuildStart: Date?
     /// What the last module's `willUnload` saved, for the next module's `didLoad`.
     private var carriedState: Data?
-    private var watchReloadPending = false
+    /// `--game-watch` (true) / `--no-game-watch` (false): wins over the project's `game.watch`
+    /// and the editor setting.
+    public var watchOverride: Bool? {
+        didSet { syncWatchers() }
+    }
     /// What the module's systems get; its scene requests (`loadScene`) are applied by the session.
     private(set) lazy var context = GameContext(input: session.gameInput) { [unowned self] message in session.log.info(message) }
 
@@ -163,6 +172,12 @@ public final class EditorGameModule {
     public var isConfigured: Bool { settings != nil }
     /// Whether a build or reload is running.
     public var isBusy: Bool { job != nil }
+    /// Whether saving the game's sources reloads it (GameSourceWatch.swift): a target is
+    /// configured and `watchOverride`, else the project's `game.watch`, else the editor setting
+    /// `reloadGameOnSave` (on by default) says so.
+    public var isWatching: Bool {
+        settings?.target != nil && (watchOverride ?? settings?.watch ?? session.editorSettings.reloadGameOnSave)
+    }
 
     // MARK: Configuration
 
@@ -172,22 +187,40 @@ public final class EditorGameModule {
         baseURL = base
         for watcher in watchers { watcher.stop() }
         watchers = []
-        if settings?.watch == true, let target = settings?.target, let package = try? packageURL() {
+        watchedFolders = []
+        saves.reset()
+        if let target = settings?.target, let package = try? packageURL() {
             // The game target now; its library targets once a build has found them.
             watch([package.appendingPathComponent("Sources", isDirectory: true).appendingPathComponent(target, isDirectory: true)])
         }
         onChange?()
     }
 
-    /// Watches `folders` too (with `watch` set).
+    /// Watches `folders` too (while `isWatching`).
     private func watch(_ folders: [URL]) {
-        guard settings?.watch == true else { return }
+        let known = Set(watchedFolders.map { $0.standardizedFileURL.path })
+        watchedFolders += folders.filter { !known.contains($0.standardizedFileURL.path) }
+        syncWatchers()
+    }
+
+    /// Starts or stops the watchers to match `isWatching` (the settings can change any time).
+    private func syncWatchers() {
+        guard isWatching else {
+            if !watchers.isEmpty {
+                for watcher in watchers { watcher.stop() }
+                watchers = []
+                saves.reset()
+                session.log.info("Game: no longer reloading when sources are saved")
+            }
+            return
+        }
+        guard watchers.count < watchedFolders.count else { return }  // every frame: usually nothing to do
         let watched = Set(watchers.map { $0.directory.standardizedFileURL.path })
-        for folder in folders where !watched.contains(folder.standardizedFileURL.path) {
+        for folder in watchedFolders where !watched.contains(folder.standardizedFileURL.path) {
             let watcher = FileWatcher(directory: folder)
-            watcher.startCollecting(interval: 0.5)
+            watcher.startCollecting(interval: GameSourceSaves.pollInterval)
             watchers.append(watcher)
-            session.log.info("Game: watching \(folder.path) for changes")
+            session.log.info("Game: reloading when sources in \(folder.path) are saved")
         }
     }
 
@@ -195,9 +228,14 @@ public final class EditorGameModule {
     func projectOpened(_ project: Project) {
         guard commandLineSettings == nil, let game = project.settings.game, game != settings else { return }
         configure(game, base: project.root)
-        // Not built yet (a new project): stay configured; Reload Game Code builds it.
+        // Not built with SwiftPM (a new project, or one only ever compiled directly): compile it
+        // directly against the editor's modules in the background, which takes seconds; when
+        // that isn't possible stay configured (Reload Game Code builds it with SwiftPM).
         if let target = game.target, let package = try? packageURL(),
-           (try? GameModuleBuilder(packageURL: package, target: target).objectFiles()) == nil { return }
+           (try? GameModuleBuilder(packageURL: package, target: target).objectFiles()) == nil {
+            _ = try? reload(build: true, allowFullBuild: false)
+            return
+        }
         _ = try? reload(build: false)
     }
 
@@ -218,7 +256,9 @@ public final class EditorGameModule {
     /// Builds (with `build`, in the background), links and loads the configured module, then
     /// swaps it in (see the notes at the top of the file). Without `build` it finishes at once.
     /// A failure leaves the current module loaded.
-    public func reload(build: Bool = true) throws -> CommandFuture<GameReloadReport> {
+    /// With `allowFullBuild` false only a direct compile is tried (no `swift build`); when
+    /// that isn't possible the future fails, logged as a note rather than an error.
+    public func reload(build: Bool = true, allowFullBuild: Bool = true) throws -> CommandFuture<GameReloadReport> {
         guard let settings else {
             throw CommandError.failed("No game module: start the editor with --game <target | library>, or set \"game\" in Project.json")
         }
@@ -230,10 +270,15 @@ public final class EditorGameModule {
             let output = try GameModuleLoader.uniqueCopyURL(for: URL(fileURLWithPath: "\(target).\(GameModuleLoader.libraryExtension)"))
             if build {
                 session.log.info("Game: building \(target)")
+                lastBuildStart = start
                 updateScriptRegistry(builder)
                 let builder = builder
                 startJob(future: future, start: start, output: output) { job in
-                    let result = builder.buildModule(to: output)
+                    let result = builder.buildModule(to: output, allowFull: allowFullBuild)
+                    if !allowFullBuild, case .unsupported? = result.error {
+                        job.skipped = result.fallbackReason
+                        return
+                    }
                     job.build = result.build
                     job.link = result.link
                     job.mode = result.mode
@@ -312,11 +357,12 @@ public final class EditorGameModule {
             finish(job.future, outcome: job.outcome, start: job.start)
             onChange?()
         }
-        // The generated script registry is written by the reload itself: not a reason for another.
-        if watchers.contains(where: { $0.takeChanges().contains { !ScriptRegistry.isGenerated($0.path) } }) { watchReloadPending = true }
-        if watchReloadPending, job == nil, session.batch == nil {
-            watchReloadPending = false
-            session.log.info("Game: sources changed, reloading")
+        syncWatchers()
+        let now = Date()
+        // (The generated script registry, written by the reload itself, isn't a game source.)
+        for watcher in watchers { saves.note(watcher.takeChanges(), in: watcher.directory, at: now) }
+        if saves.shouldReload(at: now, busy: job != nil || session.batch != nil, lastBuildStart: lastBuildStart) {
+            session.log.info("Game: sources saved, reloading")
             _ = try? session.commands.start(GameReloadCommand.self, .init())
         }
     }
@@ -335,6 +381,12 @@ public final class EditorGameModule {
 
     /// After building and linking: load, swap, report.
     private func finish(_ future: CommandFuture<GameReloadReport>, outcome: ReloadJob.Outcome, start: Date) {
+        if let skipped = outcome.skipped {
+            let reason = skipped.split(separator: "\n").first.map(String.init) ?? skipped
+            session.log.info("Game: not built yet; Reload Game Code builds it (\(reason))")
+            future.fail(CommandError.failed("Not built: \(reason)"))
+            return
+        }
         if let build = outcome.build, !build.succeeded {
             future.fail(fail(GameModuleError.buildFailed(build.output), buildOutput: build.output))
             return
@@ -611,6 +663,8 @@ private final class ReloadJob: @unchecked Sendable {
         var libraryTargets: [String]?
         /// The game's targets' source folders (for `watch`).
         var folders: [String]?
+        /// Why a direct-only build didn't run (`reload(allowFullBuild: false)`).
+        var skipped: String?
 
         init(output: URL, link: GameModuleBuilder.StepResult? = nil, copy: Bool = false) {
             self.output = output

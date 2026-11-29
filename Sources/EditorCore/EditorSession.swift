@@ -483,7 +483,9 @@ public final class EditorSession {
         }
         setProject(created.project, verb: "Created")
         if let target = created.scaffold.target {
-            log.info("Game code: Sources/\(target)/ (Package.swift); Reload Game Code builds and loads it (the first build compiles the engine)")
+            // The game module compiles it against the editor's own engine modules in the background
+            // (seconds); only when those aren't there does the first build go through SwiftPM.
+            log.info("Game code: Sources/\(target)/ (Package.swift); it builds against the editor's engine in seconds and reloads when its files are saved (Reload Game Code builds it too)")
         } else if let reason = created.scaffold.skipped {
             log.warning("New Project: no Swift package for game code: \(reason)")
         }

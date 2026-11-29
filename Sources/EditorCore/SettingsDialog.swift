@@ -174,6 +174,12 @@ public final class SettingsDialog: Widget {
             }
         }
 
+        section("Game code")
+        checkbox("Reload when its sources are saved", name: "settingsReloadGameOnSave", command: SettingsSetEditorCommand.id,
+                 tooltip: "Saving the game's Swift files in any editor rebuilds and reloads it; a project's own setting wins",
+                 get: { [unowned self] in session.editorSettings.reloadGameOnSave },
+                 set: { [unowned self] on in session.run(SettingsSetEditorCommand.self, .init(reloadGameOnSave: on)) })
+
         section("Startup")
         checkbox("Reopen the last project at launch", name: "settingsReopen", command: LauncherSettingsCommand.id,
                  tooltip: "Skip the launcher when the editor starts without a project or scene",
@@ -346,9 +352,10 @@ public final class SettingsDialog: Widget {
                 session.run(FileOpenInCodeEditorCommand.self, .init())
             }),
         ], openSuffix: " (Package)")
+        // Unset follows the editor setting (on by default); set only where it differs.
         checkbox("Reload when its sources change", name: "settingsGameWatch", command: setProject,
-                 get: { [unowned self] in project.game?.watch ?? false },
-                 set: { [unowned self] on in updateGame { $0.watch = on ? true : nil } })
+                 get: { [unowned self] in project.game?.watch ?? session.editorSettings.reloadGameOnSave },
+                 set: { [unowned self] on in updateGame { $0.watch = on == session.editorSettings.reloadGameOnSave ? nil : on } })
     }
 
     /// The Build section's scene list: a row per scene (start scene first) with Make Start and
