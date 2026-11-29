@@ -141,21 +141,7 @@ enum VisualScriptWorldNodes {
 
     static func spawnPrefab(_ c: VSContext, _ value: String, at position: Vec3, rotation: Quat = .identity) throws -> Entity {
         guard let assets = c.host.assets() else { throw VisualScriptError("no asset database to load '\(value)' from") }
-        var reference: AssetReference?
-        if let parsed = AssetReference(value), parsed.subAsset != nil { reference = parsed }
-        if reference == nil, let id = assets.assetID(forScriptValue: value.split(separator: "#").first.map(String.init) ?? value) {
-            reference = assets.asset(id)?.main.map { AssetReference(id, subAsset: $0) }
-                ?? assets.references(of: .prefab).first { $0.asset == id }
-        }
-        guard let reference, let prefab = assets.prefab(reference) else { throw VisualScriptError("'\(value)' isn't a prefab, model or effect") }
-        let name = (assets.path(of: reference.asset).map { $0.pathLastComponent.pathDeletingExtension }) ?? "Prefab"
-        let root = c.world.spawn(Transform(position: position, rotation: rotation), Name(name))
-        if let template = try? prefab.template(prefabs: { assets.prefab($0) }), prefab.variant != nil {
-            _ = try? c.world.load(template.data, under: root, ids: .regenerate)
-        } else {
-            c.world.instantiate(prefab, under: root)
-        }
-        return root
+        return try c.world.spawnPrefab(value, assets: assets, at: position, rotation: rotation)
     }
 
     // MARK: Transforms
@@ -359,19 +345,13 @@ enum VisualScriptWorldNodes {
                            VSPin("pitch", .float, default: .float(1))],
                           [VSPin("entity", .entity)]) { c in
                 let value = try c.string("sound")
-                guard let assets = c.host.assets(), let id = assets.assetID(forScriptValue: value) else {
-                    throw VisualScriptError("no sound '\(value)'")
-                }
+                guard let assets = c.host.assets() else { throw VisualScriptError("no sound '\(value)'") }
                 var position = try c.vec3("position")
                 if !c.isConnected("position"), c.config("position") == nil, c.world.isAlive(c.entity) {
                     let m = c.world.worldMatrix(of: c.entity)
                     position = Vec3(m.c3.x, m.c3.y, m.c3.z)
                 }
-                AudioSystem.registerComponents()
-                let emitter = AudioEmitter(clip: AssetReference(id).description, volume: try c.float("volume"), pitch: try c.float("pitch"),
-                                           loop: false, isPlaying: true)
-                let spawned = c.world.spawn(Transform(position: position), Name("Sound"), emitter,
-                                            VisualScriptTimedDestroy(remaining: 30, untilSoundEnds: true))
+                let spawned = try c.world.playSound(value, assets: assets, at: position, volume: try c.float("volume"), pitch: try c.float("pitch"))
                 c.set("entity", .entity(spawned))
                 return .next
             },
@@ -585,5 +565,46 @@ extension VisualScriptNodes {
             if entries.count >= limit { break }
         }
         return Array(entries.prefix(limit))
+    }
+}
+
+extension World {
+    /// Spawns a copy of `prefab` (a .prefab, model, mesh build or .vfx: "asset:<id>" or a path
+    /// under Assets/) from `assets` at `position`, as a new root entity named after the file.
+    /// Inside a query the root is spawned at once and its contents when the query ends.
+    /// Throws `VisualScriptError` when it isn't one. Used by the Spawn Prefab node and `ScriptContext.spawn`.
+    @discardableResult
+    public func spawnPrefab(_ prefab: String, assets: AssetDatabase, at position: Vec3 = .zero, rotation: Quat = .identity) throws -> Entity {
+        let value = prefab
+        var reference: AssetReference?
+        if let parsed = AssetReference(value), parsed.subAsset != nil { reference = parsed }
+        if reference == nil, let id = assets.assetID(forScriptValue: value.split(separator: "#").first.map(String.init) ?? value) {
+            reference = assets.asset(id)?.main.map { AssetReference(id, subAsset: $0) }
+                ?? assets.references(of: .prefab).first { $0.asset == id }
+        }
+        guard let reference, let loaded = assets.prefab(reference) else { throw VisualScriptError("'\(value)' isn't a prefab, model or effect") }
+        let name = (assets.path(of: reference.asset).map { $0.pathLastComponent.pathDeletingExtension }) ?? "Prefab"
+        let root = spawn(Transform(position: position, rotation: rotation), Name(name))
+        // Scene-file prefabs load, which can't happen inside a query: then the copy is made when it ends.
+        afterQueries { [self] in
+            if let template = try? loaded.template(prefabs: { assets.prefab($0) }), loaded.variant != nil {
+                _ = try? load(template.data, under: root, ids: .regenerate)
+            } else {
+                instantiate(loaded, under: root)
+            }
+        }
+        return root
+    }
+
+    /// Plays `sound` (an audio file or .sfx: "asset:<id>" or a path under Assets/) once at
+    /// `position`, as a temporary entity removed when the sound ends (by the visual script
+    /// runtime's timed destroys). Throws `VisualScriptError` when there is no such sound.
+    /// Used by the Play Sound node and `ScriptContext.playSound`.
+    @discardableResult
+    public func playSound(_ sound: String, assets: AssetDatabase, at position: Vec3, volume: Float = 1, pitch: Float = 1) throws -> Entity {
+        guard let id = assets.assetID(forScriptValue: sound) else { throw VisualScriptError("no sound '\(sound)'") }
+        AudioSystem.registerComponents()
+        let emitter = AudioEmitter(clip: AssetReference(id).description, volume: volume, pitch: pitch, loop: false, isPlaying: true)
+        return spawn(Transform(position: position), Name("Sound"), emitter, VisualScriptTimedDestroy(remaining: 30, untilSoundEnds: true))
     }
 }

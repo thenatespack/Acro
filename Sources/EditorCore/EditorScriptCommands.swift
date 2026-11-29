@@ -292,9 +292,10 @@ public enum ScriptNewCommand: EditorCommand {
         import Engine
 
         /// \(typeName): describe what it does. Add it to an entity in the inspector; while the
-        /// game plays, `update` runs every frame for each entity that has it.
+        /// game plays, its hooks run for each entity that has it. Scripts register themselves
+        /// (no `game.script` line needed). Saved under its type name: add
+        /// `public static let componentName = "\(typeName)"` before renaming the type.
         public struct \(typeName): Script, Equatable, Sendable {
-            public static let componentName = "\(typeName)"
             public static var fieldHints: [String: FieldHints] {
                 ["speed": FieldHints(range: 0...10, step: 0.1, tooltip: "Turns per second")]
             }
@@ -304,9 +305,17 @@ public enum ScriptNewCommand: EditorCommand {
 
             public init() {}
 
+            // Every hook is optional. Also: fixedUpdate, lateUpdate, onDestroy,
+            // onCollisionEnter / Exit, onTriggerEnter / Exit (and their 2D versions), onEvent.
+            public mutating func start(_ context: ScriptContext) {
+                // Runs once, before the first update.
+            }
+
             public mutating func update(_ context: ScriptContext) {
                 // Example: spin around the up axis. context also has dt, time, input, log,
-                // get(_:) / modify(_:) for the entity's other components and the world.
+                // get(_:) / modify(_:) for the entity's other components, the world, and helpers:
+                // find(named:) / find(tagged:), spawn(_:at:), destroy(), send(_:to:value:),
+                // after(_:) / every(_:) timers, raycast, playSound.
                 let turn = Quat(angle: speed * 2 * .pi * context.dt, axis: Vec3(0, 1, 0))
                 context.transform.rotation = turn * context.transform.rotation
             }
