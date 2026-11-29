@@ -4,7 +4,8 @@ import Foundation
 // Editor settings and project settings, and the commands that read and change them. The
 // Settings window (SettingsDialog.swift) runs these too.
 //
-// - Editor settings (`EditorSettings`) are the user's: gizmo snap steps and the viewport camera.
+// - Editor settings (`EditorSettings`) are the user's: gizmo snap steps, the viewport camera,
+//   the code editor and whether saving game code reloads it.
 //   They live in `session.editorSettings` and the app keeps them in the prefs file
 //   (`EditorPrefs.editor`), so they follow the user from project to project. The theme and
 //   UI zoom are editor settings too, changed with `view.appearance`; the AI settings change
@@ -35,6 +36,9 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     /// With `codeEditor` custom: the command, `{path}` standing for the file or folder ("nvim-qt {path}";
     /// without `{path}` it goes last). Quotes group words.
     public var codeEditorCommand: String?
+    /// Reload the game code when its Swift sources are saved, from any editor (default on). A
+    /// project's `game.watch` and `--game-watch` / `--no-game-watch` win over it.
+    public var reloadGameOnSave: Bool
 
     public static let defaultFieldOfView: Float = 180 / 3.4
     public static let snapTranslateRange: ClosedRange<Float> = 0.001...1000
@@ -45,7 +49,8 @@ public struct EditorSettings: Codable, Equatable, Sendable {
 
     public init(snapTranslate: Float = 0.5, snapRotateDegrees: Float = 15, snapScale: Float = 0.1, cameraFlySpeed: Float = 6,
                 cameraFieldOfView: Float = EditorSettings.defaultFieldOfView, codeEditor: CodeEditorChoice = .system,
-                codeEditorCommand: String? = nil) {
+                codeEditorCommand: String? = nil, reloadGameOnSave: Bool = true) {
+        self.reloadGameOnSave = reloadGameOnSave
         self.codeEditor = codeEditor
         self.codeEditorCommand = codeEditorCommand
         self.snapTranslate = snapTranslate
@@ -56,7 +61,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case snapTranslate, snapRotateDegrees, snapScale, cameraFlySpeed, cameraFieldOfView, codeEditor, codeEditorCommand
+        case snapTranslate, snapRotateDegrees, snapScale, cameraFlySpeed, cameraFieldOfView, codeEditor, codeEditorCommand, reloadGameOnSave
     }
 
     public init(from decoder: any Decoder) throws {
@@ -72,6 +77,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         // An editor this version doesn't know falls back to the default.
         codeEditor = (try? c.decodeIfPresent(CodeEditorChoice.self, forKey: .codeEditor)) ?? .system
         codeEditorCommand = try c.decodeIfPresent(String.self, forKey: .codeEditorCommand)
+        reloadGameOnSave = try c.decodeIfPresent(Bool.self, forKey: .reloadGameOnSave) ?? true
     }
 
     private static func clamp(_ value: Float?, _ range: ClosedRange<Float>, _ fallback: Float) -> Float {
@@ -235,12 +241,15 @@ public enum SettingsSetEditorCommand: EditorCommand {
         public var codeEditor: CodeEditorChoice?
         /// The command for `codeEditor: custom` ("nvim-qt {path}"); "" clears it. Not for AI clients.
         public var codeEditorCommand: String?
+        /// Reload the game code when its sources are saved (default true).
+        public var reloadGameOnSave: Bool?
         /// Go back to the defaults first (then apply the other fields).
         public var reset: Bool?
 
         public init(snapTranslate: Float? = nil, snapRotateDegrees: Float? = nil, snapScale: Float? = nil, cameraFlySpeed: Float? = nil,
                     cameraFieldOfView: Float? = nil, codeEditor: CodeEditorChoice? = nil, codeEditorCommand: String? = nil,
-                    reset: Bool? = nil) {
+                    reloadGameOnSave: Bool? = nil, reset: Bool? = nil) {
+            self.reloadGameOnSave = reloadGameOnSave
             self.codeEditor = codeEditor
             self.codeEditorCommand = codeEditorCommand
             self.snapTranslate = snapTranslate
@@ -258,7 +267,8 @@ public enum SettingsSetEditorCommand: EditorCommand {
         Changes the user's editor settings (the Settings window's Editor tab) and saves them in the prefs: gizmo \
         snap steps (`snapTranslate`, `snapRotateDegrees`, `snapScale`; tool.snapping turns snapping on) and the \
         viewport camera (`cameraFlySpeed`, `cameraFieldOfView`) and the code editor file.openInCodeEditor uses \
-        (`codeEditor`; `codeEditorCommand` for custom, which AI clients can't change). Only the fields given change; `reset: true` goes back \
+        (`codeEditor`; `codeEditorCommand` for custom, which AI clients can't change), and whether saving the game's \
+        Swift sources reloads the game code (`reloadGameOnSave`, default true). Only the fields given change; `reset: true` goes back \
         to the defaults first. A value outside its range is refused. Returns all of them.
         """
     public static let isIdempotent = true
@@ -278,6 +288,7 @@ public enum SettingsSetEditorCommand: EditorCommand {
         try set(arguments.cameraFlySpeed, EditorSettings.cameraFlySpeedRange, "cameraFlySpeed", \.cameraFlySpeed)
         try set(arguments.cameraFieldOfView, EditorSettings.cameraFieldOfViewRange, "cameraFieldOfView", \.cameraFieldOfView)
         if let choice = arguments.codeEditor { settings.codeEditor = choice }
+        if let on = arguments.reloadGameOnSave { settings.reloadGameOnSave = on }
         if let command = arguments.codeEditorCommand {
             let trimmed = command.trimmingCharacters(in: .whitespaces)
             settings.codeEditorCommand = trimmed.isEmpty ? nil : trimmed
