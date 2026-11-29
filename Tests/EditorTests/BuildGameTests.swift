@@ -167,7 +167,7 @@ private let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathCompon
         #expect(manifest.contains(".executableTarget(name: \"BuildGameTestsGamePlayer\""))
         let main = try String(contentsOf: root.appendingPathComponent("Sources/Player/main.swift"), encoding: .utf8)
         // The entry point is the C function the module defines (`@_cdecl`), declared as one (WebAssembly traps otherwise).
-        #expect(main.contains("@_extern(c, \"\(GameModuleABI.entryPoint)\")") && main.contains("GamePlayer.main(module: { gameModuleEntry($0) })"))
+        #expect(main.contains("@_extern(c, \"\(GameModuleABI.entryPoint)\")") && main.contains("GamePlayer.main(module: { GameModuleABI.callEntryPoints($0, main: { gameModuleEntry($0) }, scripts: nil) })"))
         #expect(manifest.contains(".enableExperimentalFeature(\"Extern\")"))
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: root.appendingPathComponent("Sources/BuildGameTestsGame").path) == sources.path)
         // Unchanged files aren't rewritten (the build stays incremental).

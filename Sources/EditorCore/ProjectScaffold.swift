@@ -6,7 +6,8 @@ import Foundation
 // its own Swift package, so game code can be written, built and hot-reloaded right away.
 //
 //   Package.swift                one library target, depending on the engine's package
-//   Sources/<Target>/<Target>.swift   a game module: a component, a system, the entry point
+//   Sources/<Target>/Spinner.swift    a starter Script; Script types are registered without an
+//                                entry point (ScriptRegistry.generated.swift, regenerated per build)
 //   .gitignore                   .build/, .swiftpm/, Build/ added
 //   Project.json                 "game": {"target": "<Target>", "package": "."}
 //   .mcp.json                    an MCP client config (Claude Code reads it) that starts the
@@ -99,8 +100,10 @@ public enum ProjectScaffold {
                 if !fm.fileExists(atPath: destination.path) { try fm.copyItem(at: sources.appendingPathComponent(name), to: destination) }
             }
         } else {
-            try writeIfMissing(gameSource(target: target, name: project.name), to: folder.appendingPathComponent("\(target).swift"))
+            try writeIfMissing(gameSource(target: target, name: project.name), to: folder.appendingPathComponent(starterScriptFile))
         }
+        // Registered before the first build too, so the folder counts as a game module right away.
+        try ScriptRegistry.update(folder: folder, target: target)
         project.settings.game = GameModuleSettings(target: target, package: ".")
         try project.saveSettings()
         return Result(target: target, skipped: nil)
@@ -172,7 +175,7 @@ public enum ProjectScaffold {
               Each file has a `.meta` sidecar holding its asset id and import settings; keep the
               two together when moving or renaming (prefer the editor's `asset.*` tools).
             - `Library/`: the import cache, rebuilt from `Assets/`. Never edit it; it is gitignored.
-            - \(code): game code (components, systems, the module entry point).
+            - \(code): game code (`Script` components, other components and systems).
             - `Package.swift`: the game's package, depending on the engine.
             - `Build/`: output of Build Game; gitignored.
 
@@ -200,11 +203,17 @@ public enum ProjectScaffold {
 
             ## Game code
 
-            - Components are `Component` structs with a unique `componentName`; register them and
-              systems in the module's entry point (`GameModule.register`).
+            - Behavior goes in `Script` structs (a component with `init()` and an
+              `update(_ context:)` run every frame per entity): one file each, made with `script.new`.
+              Scripts need no registration: before every build the editor regenerates
+              `ScriptRegistry.generated.swift`, which registers every `Script` type in the target.
+              Never edit that file.
+            - Plain components, systems over several component types, the game's name and reload
+              hooks need an entry point: a `@_cdecl("\(GameModuleABI.entryPoint)")` function calling
+              `GameModule.register(module) { game in … }` (see the engine's `Sources/SampleGame`). It's
+              optional, and a script it registers by hand isn't registered twice. Keep its `@_cdecl` name.
             - Run `game.reload` (Reload Game Code) after editing Swift code: it rebuilds the module
               and reloads it with the scene kept. Build errors come back in the result and the log.
-            - Don't change the module entry point's `@_cdecl` name.
 
             """
         if let docs {
@@ -256,45 +265,36 @@ public enum ProjectScaffold {
         """
     }
 
-    /// The starting game module.
+    /// The starter script's file name in the game target's folder.
+    public static let starterScriptFile = "Spinner.swift"
+
+    /// The starting game code: one `Script`. No entry point: the editor registers the target's
+    /// scripts itself (ScriptRegistry), and names the module after the target.
     public static func gameSource(target: String, name: String) -> String {
-        let prefix = target.lowercased()
-        return """
-            import Engine
-            import Foundation
+        """
+        import Engine
 
-            // \(name)'s game code: a game module. The editor builds and loads it with the project
-            // (Reload Game Code rebuilds it with the scene kept); its components show up in Add
-            // Component and its systems run in play mode. Build Game links it into the app.
+        // \(name)'s game code. Every `Script` in this folder is registered automatically (the editor
+        // regenerates ScriptRegistry.generated.swift before each build): it shows up in Add Component,
+        // and its `update` runs every frame in play mode. Reload Game Code rebuilds it with the scene
+        // kept; Build Game links it into the app. Add more with New Script (script.new).
 
-            /// Spins its entity around an axis while the game runs.
-            public struct Spinner: Component, Equatable, Sendable {
-                public static let componentName = "Spinner"
-                public static var fieldHints: [String: FieldHints] {
-                    ["speed": FieldHints(range: -20...20, step: 0.1, tooltip: "Radians per second")]
-                }
-
-                public var speed: Float = 1
-                public var axis = Vec3(0, 1, 0)
-
-                public init(speed: Float = 1) { self.speed = speed }
+        /// Spins its entity around an axis while the game plays.
+        public struct Spinner: Script, Equatable, Sendable {
+            public static var fieldHints: [String: FieldHints] {
+                ["speed": FieldHints(range: -20...20, step: 0.1, tooltip: "Radians per second")]
             }
 
-            /// The module's entry point: registers the game's components and systems.
-            @_cdecl("\(GameModuleABI.entryPoint)")
-            public func register\(target)(_ module: UnsafeMutableRawPointer) -> Int32 {
-                GameModule.register(module) { game in
-                    game.name = \(literal(name))
-                    game.component(Spinner.self, icon: "rotate-cw") { Spinner() }
-                    game.system("\(prefix).spin") { world, _ in
-                        let dt = world.time.delta
-                        world.queryMutating(Transform.self, Spinner.self) { _, transform, spinner in
-                            transform.rotation = Quat(angle: spinner.speed * dt, axis: spinner.axis) * transform.rotation
-                        }
-                    }
-                }
-            }
+            public var speed: Float = 1
+            public var axis = Vec3(0, 1, 0)
 
-            """
+            public init() {}
+
+            public mutating func update(_ context: ScriptContext) {
+                context.transform.rotation = Quat(angle: speed * context.dt, axis: axis) * context.transform.rotation
+            }
+        }
+
+        """
     }
 }
