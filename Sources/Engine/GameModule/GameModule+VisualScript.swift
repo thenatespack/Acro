@@ -85,10 +85,14 @@ extension World {
         return runtime
     }
 
-    /// Sends the custom event `name` to `target`'s graph (nil: every graph) of the visual scripts
-    /// running in this world. Returns false when none are running.
+    /// Sends the custom event `name` to `target`'s graph and Swift `Script`s (nil: every graph
+    /// and script) running in this world. Returns false when neither is running.
     @MainActor @discardableResult
     public func sendScriptEvent(_ name: String, to target: Entity? = nil, value: VisualScriptValue = .none) -> Bool {
+        if let scripts = ScriptRuntime.existing(for: self) {
+            scripts.send(name, to: target, value: value, from: .invalid)
+            return true
+        }
         guard let runtime = VisualScriptRuntime.runtime(for: self) else { return false }
         runtime.send(name, to: target, value: value)
         return true
