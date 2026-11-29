@@ -59,7 +59,7 @@ public enum GameLoadCommand: EditorDeferredCommand {
         public var package: String?
         /// Build first (default true; false links what is already built).
         public var build: Bool?
-        /// Reload when the target's sources change.
+        /// Reload when the target's sources are saved (default: the editor setting reloadGameOnSave, on unless turned off).
         public var watch: Bool?
 
         public init(target: String? = nil, library: String? = nil, package: String? = nil, build: Bool? = nil, watch: Bool? = nil) {
