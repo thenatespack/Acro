@@ -55,8 +55,8 @@ import EngineUI
 /// play begins or the script appears), `update` (every frame), `fixedUpdate` (every physics
 /// step), `lateUpdate` (after the frame's other systems), `onDestroy` (the entity was despawned
 /// or the component removed; runs the next frame, on the last value, with the entity already
-/// gone). Physics: `onCollisionEnter` / `Exit` and `onTriggerEnter` / `Exit`, with `2D`
-/// variants. Custom events: `onEvent`, for events sent by `ScriptContext.send`, visual scripts'
+/// gone). Physics: `onCollisionEnter` / `Stay` / `Exit` and `onTriggerEnter` / `Stay` /
+/// `Exit`, with `2D` variants (stay runs once per frame per ongoing contact). Custom events: `onEvent`, for events sent by `ScriptContext.send`, visual scripts'
 /// Send Event node or `world.sendScriptEvent`. These are the events visual scripts react to,
 /// with the same timing. Hooks other than the per-frame ones see only entities whose `start`
 /// ran. Ending play doesn't run `onDestroy` (as with visual scripts); a game code hot reload
@@ -95,16 +95,22 @@ public protocol Script: Component {
 
     /// This entity's 3D collider started touching another.
     @MainActor mutating func onCollisionEnter(_ contact: ScriptContact, _ context: ScriptContext)
+    /// Still touching: every frame after the enter one until the exit (the contact as it entered).
+    @MainActor mutating func onCollisionStay(_ contact: ScriptContact, _ context: ScriptContext)
     /// They stopped touching.
     @MainActor mutating func onCollisionExit(_ contact: ScriptContact, _ context: ScriptContext)
     /// Something entered this entity's 3D trigger (or this entity entered one).
     @MainActor mutating func onTriggerEnter(_ contact: ScriptContact, _ context: ScriptContext)
+    /// Still inside: every frame after the enter one until the exit.
+    @MainActor mutating func onTriggerStay(_ contact: ScriptContact, _ context: ScriptContext)
     /// It left.
     @MainActor mutating func onTriggerExit(_ contact: ScriptContact, _ context: ScriptContext)
     /// The 2D versions (`Collider2D`); `point` and `normal` have z = 0.
     @MainActor mutating func onCollisionEnter2D(_ contact: ScriptContact, _ context: ScriptContext)
+    @MainActor mutating func onCollisionStay2D(_ contact: ScriptContact, _ context: ScriptContext)
     @MainActor mutating func onCollisionExit2D(_ contact: ScriptContact, _ context: ScriptContext)
     @MainActor mutating func onTriggerEnter2D(_ contact: ScriptContact, _ context: ScriptContext)
+    @MainActor mutating func onTriggerStay2D(_ contact: ScriptContact, _ context: ScriptContext)
     @MainActor mutating func onTriggerExit2D(_ contact: ScriptContact, _ context: ScriptContext)
 
     /// A custom event sent to this entity or to everyone: by `ScriptContext.send`, a visual
@@ -119,12 +125,16 @@ extension Script {
     @MainActor public mutating func lateUpdate(_ context: ScriptContext) { ScriptHookProbe.defaultRan = true }
     @MainActor public mutating func onDestroy(_ context: ScriptContext) {}
     @MainActor public mutating func onCollisionEnter(_ contact: ScriptContact, _ context: ScriptContext) {}
+    @MainActor public mutating func onCollisionStay(_ contact: ScriptContact, _ context: ScriptContext) {}
     @MainActor public mutating func onCollisionExit(_ contact: ScriptContact, _ context: ScriptContext) {}
     @MainActor public mutating func onTriggerEnter(_ contact: ScriptContact, _ context: ScriptContext) {}
+    @MainActor public mutating func onTriggerStay(_ contact: ScriptContact, _ context: ScriptContext) {}
     @MainActor public mutating func onTriggerExit(_ contact: ScriptContact, _ context: ScriptContext) {}
     @MainActor public mutating func onCollisionEnter2D(_ contact: ScriptContact, _ context: ScriptContext) {}
+    @MainActor public mutating func onCollisionStay2D(_ contact: ScriptContact, _ context: ScriptContext) {}
     @MainActor public mutating func onCollisionExit2D(_ contact: ScriptContact, _ context: ScriptContext) {}
     @MainActor public mutating func onTriggerEnter2D(_ contact: ScriptContact, _ context: ScriptContext) {}
+    @MainActor public mutating func onTriggerStay2D(_ contact: ScriptContact, _ context: ScriptContext) {}
     @MainActor public mutating func onTriggerExit2D(_ contact: ScriptContact, _ context: ScriptContext) {}
     @MainActor public mutating func onEvent(_ event: ScriptEvent, _ context: ScriptContext) {}
 }

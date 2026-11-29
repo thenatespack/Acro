@@ -51,8 +51,21 @@ struct ScriptEventsTestsDefaultNamed: Script, Equatable, Sendable {
         var log: [String] = []
         var others: [Entity] = []
         var normal = Vec3.zero
+        /// Stay calls, by hook ("collision", "trigger", "collision2D", "trigger2D").
+        var stays: [String: Int] = [:]
+        /// A stay hook ran after its exit.
+        var stayedAfterExit = false
 
         init() {}
+
+        mutating func onCollisionStay(_ contact: ScriptContact, _ context: ScriptContext) { stay("collision") }
+        mutating func onTriggerStay(_ contact: ScriptContact, _ context: ScriptContext) { stay("trigger") }
+        mutating func onCollisionStay2D(_ contact: ScriptContact, _ context: ScriptContext) { stay("collision2D") }
+        mutating func onTriggerStay2D(_ contact: ScriptContact, _ context: ScriptContext) { stay("trigger2D") }
+        private mutating func stay(_ kind: String) {
+            stays[kind, default: 0] += 1
+            if log.contains(kind.prefix(1) == "c" ? "collisionExit" + kind.dropFirst(9) : "triggerExit" + kind.dropFirst(7)) { stayedAfterExit = true }
+        }
 
         mutating func onCollisionEnter(_ contact: ScriptContact, _ context: ScriptContext) {
             log.append("collisionEnter"); others.append(contact.other); normal = contact.normal
@@ -260,6 +273,11 @@ struct ScriptEventsTestsDefaultNamed: Script, Equatable, Sendable {
         #expect((rig.world.get(Toucher.self, for: ground)?.normal.y ?? 0) > 0.5)
         #expect(rig.world.get(Toucher.self, for: ground)?.others == [ball])
         #expect(rig.world.get(Toucher.self, for: zone)?.log.first == "triggerEnter")
+        // Stay: the trigger for the frames the ball spent inside it, the ground every frame it rests.
+        #expect((me?.stays["trigger"] ?? 0) >= 1)
+        #expect((me?.stays["collision"] ?? 0) > 30)
+        #expect((rig.world.get(Toucher.self, for: ground)?.stays["collision"] ?? 0) > 30)
+        #expect(me?.stayedAfterExit == false)
     }
 
     @Test func collisionAndTriggerHooks2D() {
@@ -274,6 +292,9 @@ struct ScriptEventsTestsDefaultNamed: Script, Equatable, Sendable {
         #expect(me?.log.contains("collisionEnter2D") == true)
         #expect(me?.others.first == zone && me?.others.last == floor)
         #expect((me?.normal.y ?? 0) < -0.5)
+        #expect((me?.stays["trigger2D"] ?? 0) >= 1)
+        #expect((me?.stays["collision2D"] ?? 0) > 30)
+        #expect(me?.stayedAfterExit == false)
     }
 
     // MARK: Custom events
