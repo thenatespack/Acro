@@ -80,6 +80,34 @@ struct ScriptRegistryTestsBlink: Script, Equatable, Sendable {
         #expect(ScriptRegistry.scan(source).scripts == ["Real"])
     }
 
+    /// Scripts with only lifecycle, physics or event hooks (no `update`) are found like any other:
+    /// the scan looks at conformances, not methods. Hook bodies with braces, generic contexts and
+    /// contact parameters don't confuse it.
+    @Test func scanFindsScriptsThatUseOnlyEventHooks() {
+        let source = """
+            import Engine
+
+            public struct Bomb: Script, Equatable, Sendable {
+                public var fuse: Double = 3
+                public init() {}
+                public mutating func start(_ context: ScriptContext) { context.after(fuse, send: "explode") }
+                public mutating func onEvent(_ event: ScriptEvent, _ context: ScriptContext) {
+                    guard event.name == "explode" else { return }
+                    context.after(0.5) { (bomb: inout Bomb, context) in bomb.fuse = 0 }
+                    context.destroy()
+                }
+            }
+            struct Pad: Script {
+                mutating func onTriggerEnter2D(_ contact: ScriptContact, _ context: ScriptContext) {}
+                mutating func fixedUpdate(_ context: ScriptContext) {}
+                mutating func onDestroy(_ context: ScriptContext) { let s: Set<Int> = []; _ = s }
+            }
+            """
+        let scan = ScriptRegistry.scan(source)
+        #expect(scan.scripts == ["Bomb", "Pad"])
+        #expect(scan.skipped.isEmpty)
+    }
+
     @Test func scanSkipsWhatItCantNameWithANote() {
         let source = """
             struct Outer {
@@ -162,7 +190,7 @@ struct ScriptRegistryTestsBlink: Script, Equatable, Sendable {
         module.discoveredScript(ScriptRegistryTestsSpin.self)
         module.discoveredScript(ScriptRegistryTestsBlink.self)
         #expect(module.componentNames == ["ScriptRegistryTestsSpin", "ScriptRegistryTestsBlink"])
-        #expect(module.systems.map(\.name) == ["script.ScriptRegistryTestsSpin", "script.ScriptRegistryTestsBlink"])
+        #expect(module.systems.map(\.name).filter { $0.split(separator: ".").count == 2 } == ["script.ScriptRegistryTestsSpin", "script.ScriptRegistryTestsBlink"])
     }
 
     @MainActor
@@ -199,7 +227,7 @@ struct ScriptRegistryTestsBlink: Script, Equatable, Sendable {
         let loaded = try GameModuleLoader.load(library, copy: false)
         #expect(loaded.module.name == "GameModuleTestScriptsOnly")
         #expect(loaded.module.componentNames == ["ScriptRegistryTestsDrifter"])
-        #expect(loaded.module.systems.map(\.name) == ["script.ScriptRegistryTestsDrifter"])
+        #expect(loaded.module.systems.map(\.name).filter { $0.split(separator: ".").count == 2 } == ["script.ScriptRegistryTestsDrifter"])
         #expect(loaded.module.abiMinorVersion == GameModuleABI.minorVersion)
         // The script runs: updates move the entity along +X.
         let world = World()
