@@ -309,7 +309,7 @@ public enum ScriptNewCommand: EditorCommand {
             public init() {}
 
             // Every hook is optional. Also: fixedUpdate, lateUpdate, onDestroy,
-            // onCollisionEnter / Exit, onTriggerEnter / Exit (and their 2D versions), onEvent.
+            // onCollisionEnter / Stay / Exit, onTriggerEnter / Stay / Exit (and 2D versions), onEvent.
             public mutating func start(_ context: ScriptContext) {
                 // Runs once, before the first update.
             }

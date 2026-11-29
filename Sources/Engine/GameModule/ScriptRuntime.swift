@@ -49,6 +49,16 @@ final class ScriptRuntime {
         /// Delivers a custom event to the type's scripts (the target, or every one when nil).
         var deliver: (@MainActor (ScriptEvent, Entity?) -> Void)?
         var game: GameContext?
+        /// Contacts between enter and exit, for the stay hooks (with the frame they began on).
+        var touching: [ContactKey: (contact: ScriptContact, entered: Bool)] = [:]
+    }
+
+    /// One side of an ongoing contact: this script's entity, the other one, which kind.
+    struct ContactKey: Hashable {
+        var me: Entity
+        var other: Entity
+        var trigger: Bool
+        var dimension2D: Bool
     }
 
     final class Timer {
@@ -146,7 +156,7 @@ final class ScriptRuntime {
 
     /// The play session ended: forget everything.
     func reset() {
-        for state in types.values { state.destroyed = []; state.deliver = nil; state.game = nil }
+        for state in types.values { state.destroyed = []; state.deliver = nil; state.game = nil; state.touching = [:] }
         types = [:]
         order = []
         timers = []
@@ -287,7 +297,11 @@ final class ScriptRuntime {
     }
 
     private func dispatchPhysics<S: Script>(_ type: S.Type, state: TypeState, world: World, game: GameContext) {
-        guard !state.started.isEmpty else { return }
+        guard !state.started.isEmpty else {
+            state.touching = [:]
+            return
+        }
+        for key in state.touching.keys { state.touching[key]?.entered = false }
         if let physics, !physics.events.isEmpty {
             for event in physics.events {
                 dispatch(S.self, state: state, world: world, game: game, kind: event.kind.rawValue, dimension2D: false,
@@ -301,6 +315,26 @@ final class ScriptRuntime {
                          normal: Vec3(event.normal.x, event.normal.y, 0), speed: 0)
             }
         }
+        // Stay: every contact that began before this frame and hasn't ended (or lost an entity).
+        guard !state.touching.isEmpty else { return }
+        var ongoing: [(key: ContactKey, value: (contact: ScriptContact, entered: Bool))] = []
+        for (key, value) in state.touching {
+            if state.started.contains(key.me), world.has(S.self, for: key.me), key.other == .invalid || world.isAlive(key.other) {
+                if !value.entered { ongoing.append((key, value)) }
+            } else {
+                state.touching[key] = nil
+            }
+        }
+        for (key, value) in ongoing.sorted(by: { ($0.key.me.index, $0.key.other.index) < ($1.key.me.index, $1.key.other.index) }) {
+            run(S.self, key.me, world: world, game: game) { script, context in
+                switch (key.trigger, key.dimension2D) {
+                case (false, false): script.onCollisionStay(value.contact, context)
+                case (true, false): script.onTriggerStay(value.contact, context)
+                case (false, true): script.onCollisionStay2D(value.contact, context)
+                case (true, true): script.onTriggerStay2D(value.contact, context)
+                }
+            }
+        }
     }
 
     private func dispatch<S: Script>(_ type: S.Type, state: TypeState, world: World, game: GameContext, kind: String, dimension2D: Bool,
@@ -308,6 +342,12 @@ final class ScriptRuntime {
         for (me, other, sign) in [(a, b, Float(1)), (b, a, Float(-1))] {
             guard let me, state.started.contains(me), world.has(S.self, for: me) else { continue }
             let contact = ScriptContact(other: other ?? .invalid, point: point, normal: normal * sign, speed: speed)
+            let key = ContactKey(me: me, other: other ?? .invalid, trigger: kind.hasPrefix("trigger"), dimension2D: dimension2D)
+            switch kind {
+            case "collisionBegan", "triggerEntered": state.touching[key] = (contact, true)
+            case "collisionEnded", "triggerExited": state.touching[key] = nil
+            default: continue // triggerStayed (2D): the stay hooks come from `touching`
+            }
             run(S.self, me, world: world, game: game) { script, context in
                 switch (kind, dimension2D) {
                 case ("collisionBegan", false): script.onCollisionEnter(contact, context)
