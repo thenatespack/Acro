@@ -230,6 +230,7 @@ public final class EditorGameModule {
             let output = try GameModuleLoader.uniqueCopyURL(for: URL(fileURLWithPath: "\(target).\(GameModuleLoader.libraryExtension)"))
             if build {
                 session.log.info("Game: building \(target)")
+                updateScriptRegistry(builder)
                 let builder = builder
                 startJob(future: future, start: start, output: output) { job in
                     let result = builder.buildModule(to: output)
@@ -272,6 +273,24 @@ public final class EditorGameModule {
         return future
     }
 
+    /// Regenerates the target's `ScriptRegistry.generated.swift` (its `Script` types, registered
+    /// without the entry point: ScriptRegistry.swift) and logs the scripts it had to leave out.
+    /// Returns the update, nil when it failed (logged; the build goes on with the old file).
+    @discardableResult
+    func updateScriptRegistry(_ builder: GameModuleBuilder) -> ScriptRegistry.Update? {
+        do {
+            let update = try builder.updateScriptRegistry()
+            if update.changed, let file = update.file {
+                session.log.info("Game: \(file.lastPathComponent) registers \(update.scan.scripts.isEmpty ? "no scripts" : update.scan.scripts.joined(separator: ", "))")
+            }
+            for skipped in update.scan.skipped { session.log.warning("Game: script not registered: \(skipped)") }
+            return update
+        } catch {
+            session.log.warning("Game: couldn't write \(ScriptRegistry.fileName): \(error.localizedDescription)")
+            return nil
+        }
+    }
+
     /// Takes the module out (its components stay in the scene as JSON) and forgets the settings.
     public func unload() throws {
         guard job == nil else { throw CommandError.failed("The game is being rebuilt") }
@@ -293,7 +312,8 @@ public final class EditorGameModule {
             finish(job.future, outcome: job.outcome, start: job.start)
             onChange?()
         }
-        if watchers.contains(where: { !$0.takeChanges().isEmpty }) { watchReloadPending = true }
+        // The generated script registry is written by the reload itself: not a reason for another.
+        if watchers.contains(where: { $0.takeChanges().contains { !ScriptRegistry.isGenerated($0.path) } }) { watchReloadPending = true }
         if watchReloadPending, job == nil, session.batch == nil {
             watchReloadPending = false
             session.log.info("Game: sources changed, reloading")

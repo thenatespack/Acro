@@ -335,7 +335,7 @@ private func temporaryDirectory() -> URL {
         // Every template gets a Swift package for game code.
         let starter = try #require(session.project)
         #expect(starter.settings.game?.target == "Starter" && starter.settings.game?.package == ".")
-        for path in ["Package.swift", "Sources/Starter/Starter.swift", ".gitignore"] {
+        for path in ["Package.swift", "Sources/Starter/Spinner.swift", "Sources/Starter/ScriptRegistry.generated.swift", ".gitignore"] {
             #expect(FileManager.default.fileExists(atPath: starter.root.appendingPathComponent(path).path), "\(path)")
         }
 
@@ -377,8 +377,8 @@ private func temporaryDirectory() -> URL {
         #expect(try Project.open(at: project.root).settings.game?.target == "MyCoolGame", "saved")
         let manifest = try String(contentsOf: project.root.appendingPathComponent("Package.swift"), encoding: .utf8)
         #expect(manifest.contains(engine.path) && manifest.contains("ACRO_ENGINE") && manifest.contains(#"name: "MyCoolGame""#))
-        let source = try String(contentsOf: project.root.appendingPathComponent("Sources/MyCoolGame/MyCoolGame.swift"), encoding: .utf8)
-        #expect(source.contains(GameModuleABI.entryPoint))
+        let source = try String(contentsOf: project.root.appendingPathComponent("Sources/MyCoolGame/ScriptRegistry.generated.swift"), encoding: .utf8)
+        #expect(source.contains(GameModuleABI.scriptsEntryPoint) && source.contains("discoveredScript(Spinner.self)"))
         let ignore = try String(contentsOf: project.root.appendingPathComponent(".gitignore"), encoding: .utf8)
         #expect(ignore.contains("/Library/") && ignore.contains("/.build/") && ignore.contains("/Build/"))
 

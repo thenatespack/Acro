@@ -154,7 +154,7 @@ public struct GameModuleBuilder: Sendable {
         // symbols from it, and a machine with only the editor installed has no zlib.lib to
         // find; Engine's own libraries would bind imports to the unused Engine.dll.
         for library in Self.hostOnlyLibraries { flags += ["-Xlinker", "/NODEFAULTLIB:\(library).lib"] }
-        return flags + ["-Xlinker", "/EXPORT:\(Self.entryPointSymbol(in: objects))"]
+        return flags + Self.entryPointSymbols(in: objects).flatMap { ["-Xlinker", "/EXPORT:\($0)"] }
         #else
         return []
         #endif
@@ -179,6 +179,20 @@ public struct GameModuleBuilder: Sendable {
             if data.range(of: legacy) != nil { sawLegacy = true }
         }
         return sawLegacy ? GameModuleABI.legacyEntryPoint : GameModuleABI.entryPoint
+    }
+
+    /// The entry points to export: `entryPointSymbol(in:)` unless the objects only have the
+    /// generated scripts entry point, plus that one when they have it.
+    static func entryPointSymbols(in objects: [URL]) -> [String] {
+        let main = Data(GameModuleABI.entryPoint.utf8), legacy = Data(GameModuleABI.legacyEntryPoint.utf8)
+        let scripts = Data(GameModuleABI.scriptsEntryPoint.utf8)
+        var hasMain = false, hasScripts = false
+        for object in objects {
+            guard let data = try? Data(contentsOf: object, options: .mappedIfSafe) else { continue }
+            if data.range(of: main) != nil || data.range(of: legacy) != nil { hasMain = true }
+            if data.range(of: scripts) != nil { hasScripts = true }
+        }
+        return (hasMain || !hasScripts ? [entryPointSymbol(in: objects)] : []) + (hasScripts ? [GameModuleABI.scriptsEntryPoint] : [])
     }
 
     /// The running executable's import library (`<executable>.lib` beside it), which the

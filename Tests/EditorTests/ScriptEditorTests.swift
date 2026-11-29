@@ -235,8 +235,8 @@ import Testing
         #expect(throws: (any Error).self) { try session.commands.run(FilesOpenCommand.self, .init(path: "README.md")) }
     }
 
-    /// script.new turns the name into a type, registers it in the module's entry point once,
-    /// refuses names that aren't types, existing files and duplicate type names.
+    /// script.new turns the name into a type, registers it through the generated script registry
+    /// (the entry point is left alone), refuses names that aren't types, existing files and duplicate type names.
     @MainActor
     @Test func scriptNewRegistersAndChecksNames() throws {
         let log = EditorLog()
@@ -260,15 +260,12 @@ import Testing
 
         let result = try session.commands.run(ScriptNewCommand.self, .init(name: "camera controller"))
         #expect(result.typeName == "CameraController")
-        #expect(result.registeredIn.map { URL(fileURLWithPath: $0).lastPathComponent } == "MyGame.swift")
+        #expect(result.registeredIn.map { URL(fileURLWithPath: $0).lastPathComponent } == ScriptRegistry.fileName)
         #expect(result.note == nil)
         let source = try String(contentsOf: URL(fileURLWithPath: result.path), encoding: .utf8)
         #expect(source.contains("public struct CameraController: Script"))
-        #expect(try String(contentsOf: entry, encoding: .utf8).contains("""
-                GameModule.register(module) { game in
-                    game.script(CameraController.self)
-                    game.name = "MyGame"
-            """))
+        #expect(try String(contentsOf: scripts.appendingPathComponent(ScriptRegistry.fileName), encoding: .utf8)
+            .contains("game.discoveredScript(CameraController.self)"))
 
         // The same file again, a name that clashes with a declared type, and a non-type name.
         let again = #expect(throws: CommandError.self) { try session.commands.run(ScriptNewCommand.self, .init(name: "camera controller")) }
@@ -277,10 +274,10 @@ import Testing
         #expect("\(clash!)".contains("already declares"))
         let bad = #expect(throws: CommandError.self) { try session.commands.run(ScriptNewCommand.self, .init(name: "3D thing")) }
         #expect("\(bad!)".contains("Swift type name"))
-        #expect(try String(contentsOf: entry, encoding: .utf8).components(separatedBy: ".script(").count == 2)
+        #expect(!(try String(contentsOf: entry, encoding: .utf8)).contains(".script("), "the entry point isn't edited")
     }
 
-    /// Without an entry point the script is still created, with a note saying what to add.
+    /// Outside a game module the script is still created, with a note saying when it registers.
     @MainActor
     @Test func scriptNewWithoutEntryPointExplains() throws {
         let log = EditorLog()
@@ -292,7 +289,7 @@ import Testing
         let result = try session.commands.run(ScriptNewCommand.self, .init(name: "Spinner"))
         #expect(result.created)
         #expect(result.registeredIn == nil)
-        #expect(result.note?.contains("game.script(Spinner.self)") == true)
+        #expect(result.note?.contains("registered automatically once") == true)
     }
 
     /// script.save says why it didn't reload instead of claiming it did.
