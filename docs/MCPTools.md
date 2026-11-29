@@ -4655,7 +4655,7 @@ Result:
 
 **New Script**
 
-Creates a Swift game script: a component with an update(_ context:) that runs every frame for each entity that has it (the Script protocol). Registers it in the game module's entry point (game.script(Name.self)) so it shows in Add Component after the next reload. Refuses to overwrite an existing file.
+Creates a Swift game script: a component with an update(_ context:) that runs every frame for each entity that has it (the Script protocol). Scripts need no registration: the game target's Script types are found before every build and registered by a generated ScriptRegistry.generated.swift (registeredIn), so it shows in Add Component after the next reload (game.reload). Refuses to overwrite an existing file.
 
 Arguments:
 

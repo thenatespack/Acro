@@ -78,15 +78,9 @@ public enum GameModuleLoader {
         if let theirs = dlsym(handle, GameModuleABI.engineMarker), theirs != acroHostMarkerAddress {
             throw GameModuleError.embedsEngine(url.lastPathComponent)
         }
-        guard let symbol = dlsym(handle, GameModuleABI.entryPoint) ?? dlsym(handle, GameModuleABI.legacyEntryPoint) else {
-            throw GameModuleError.noEntryPoint(url.lastPathComponent)
-        }
-        typealias Entry = @convention(c) (UnsafeMutableRawPointer) -> Int32
-        let entry = unsafeBitCast(symbol, to: Entry.self)
-        let module = GameModule()
-        let version = withExtendedLifetime(module) { entry(Unmanaged.passUnretained(module).toOpaque()) }
-        guard version == GameModuleABI.version else { throw GameModuleError.versionMismatch(version) }
-        if module.name.isEmpty { module.name = url.deletingPathExtension().lastPathComponent }
+        let main = dlsym(handle, GameModuleABI.entryPoint) ?? dlsym(handle, GameModuleABI.legacyEntryPoint)
+        let scripts = dlsym(handle, GameModuleABI.scriptsEntryPoint)
+        let module = try register(main: main, scripts: scripts, url: url)
         let loaded = LoadedGameModule(module: module, sourceURL: url, loadedURL: loadedURL, handle: handle)
         loaded.duplicateClassWarnings = duplicates
         return loaded
@@ -104,19 +98,42 @@ public enum GameModuleLoader {
            unsafeBitCast(theirs, to: UnsafeMutableRawPointer.self) != acroHostMarkerAddress {
             throw GameModuleError.embedsEngine(url.lastPathComponent)
         }
-        guard let symbol = GetProcAddress(module, GameModuleABI.entryPoint) ?? GetProcAddress(module, GameModuleABI.legacyEntryPoint) else {
-            throw GameModuleError.noEntryPoint(url.lastPathComponent)
-        }
-        typealias Entry = @convention(c) (UnsafeMutableRawPointer) -> Int32
-        let entry = unsafeBitCast(symbol, to: Entry.self)
-        let gameModule = GameModule()
-        let version = withExtendedLifetime(gameModule) { entry(Unmanaged.passUnretained(gameModule).toOpaque()) }
-        guard version == GameModuleABI.version else { throw GameModuleError.versionMismatch(version) }
-        if gameModule.name.isEmpty { gameModule.name = url.deletingPathExtension().lastPathComponent }
+        let main = (GetProcAddress(module, GameModuleABI.entryPoint) ?? GetProcAddress(module, GameModuleABI.legacyEntryPoint))
+            .map { unsafeBitCast($0, to: UnsafeMutableRawPointer.self) }
+        let scripts = GetProcAddress(module, GameModuleABI.scriptsEntryPoint).map { unsafeBitCast($0, to: UnsafeMutableRawPointer.self) }
+        let gameModule = try register(main: main, scripts: scripts, url: url)
         return LoadedGameModule(module: gameModule, sourceURL: url, loadedURL: loadedURL, handle: handle)
         #else
         throw GameModuleError.unsupported
         #endif
+    }
+
+    /// Calls the module's entry points (the main one, then the generated scripts one; at least
+    /// one) on a new `GameModule`, named after the library (its target) when they set no name.
+    static func register(main: UnsafeMutableRawPointer?, scripts: UnsafeMutableRawPointer?, url: URL) throws -> GameModule {
+        guard main != nil || scripts != nil else { throw GameModuleError.noEntryPoint(url.lastPathComponent) }
+        typealias Entry = @convention(c) (UnsafeMutableRawPointer) -> Int32
+        let mainEntry = main.map { unsafeBitCast($0, to: Entry.self) }
+        let scriptsEntry = scripts.map { unsafeBitCast($0, to: Entry.self) }
+        let module = GameModule()
+        let version = withExtendedLifetime(module) {
+            GameModuleABI.callEntryPoints(Unmanaged.passUnretained(module).toOpaque(),
+                                          main: mainEntry.map { entry in { entry($0) } },
+                                          scripts: scriptsEntry.map { entry in { entry($0) } })
+        }
+        guard version == GameModuleABI.version else { throw GameModuleError.versionMismatch(version) }
+        if module.name.isEmpty { module.name = defaultName(for: url) }
+        return module
+    }
+
+    /// A module's name from its library's: "SampleGame-3.dylib" (a numbered copy) → "SampleGame".
+    static func defaultName(for url: URL) -> String {
+        let base = url.deletingPathExtension().lastPathComponent
+        if let dash = base.lastIndex(of: "-"), dash != base.startIndex,
+           !base[base.index(after: dash)...].isEmpty, base[base.index(after: dash)...].allSatisfy(\.isNumber) {
+            return String(base[..<dash])
+        }
+        return base
     }
 
     #if os(Windows)

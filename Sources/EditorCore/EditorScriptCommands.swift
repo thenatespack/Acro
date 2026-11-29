@@ -186,8 +186,8 @@ public struct ScriptNewResult: Codable, Equatable, Sendable {
     public var created: Bool
     /// The Swift type the file declares.
     public var typeName: String
-    /// The file `game.script(<type>.self)` was added to (the module's entry point), or nil when
-    /// it wasn't registered: see `note`.
+    /// The generated registry that registers the script (`ScriptRegistry.generated.swift` in the
+    /// game target's folder, rewritten before every build), or nil when it isn't: see `note`.
     public var registeredIn: String?
     /// What's left to do by hand, if anything.
     public var note: String?
@@ -206,7 +206,8 @@ public enum ScriptNewCommand: EditorCommand {
         /// The script's name: "Spinner", "camera controller" or "Spinner.swift". The type is
         /// its UpperCamelCase form.
         public var name: String
-        /// The file's code instead of the Script template (not registered automatically).
+        /// The file's code instead of the Script template (registered automatically when it
+        /// declares a `Script` type named like the file).
         public var template: String?
 
         public init(name: String, template: String? = nil) {
@@ -219,8 +220,9 @@ public enum ScriptNewCommand: EditorCommand {
     public static let title = "New Script"
     public static let doc = """
         Creates a Swift game script: a component with an update(_ context:) that runs every frame for each entity that \
-        has it (the Script protocol). Registers it in the game module's entry point (game.script(Name.self)) so it shows \
-        in Add Component after the next reload. Refuses to overwrite an existing file.
+        has it (the Script protocol). Scripts need no registration: the game target's Script types are found before \
+        every build and registered by a generated ScriptRegistry.generated.swift (registeredIn), so it shows in Add \
+        Component after the next reload (game.reload). Refuses to overwrite an existing file.
         """
 
     public static func isAvailable(in session: EditorSession) -> Bool { true }
@@ -267,19 +269,20 @@ public enum ScriptNewCommand: EditorCommand {
             throw CommandError.failed("Couldn't create \(fileURL.lastPathComponent): \(error.localizedDescription)")
         }
 
+        // Scripts are registered by the generated ScriptRegistry.generated.swift, rewritten here and
+        // before every build: nothing to add to the module's entry point.
         var registeredIn: String?
         var note: String?
-        if arguments.template != nil {
-            note = "Custom template: register the type in the module's entry point yourself (game.script or game.component)"
-        } else {
-            do {
-                registeredIn = try register(typeName, in: session)?.path
-                if registeredIn == nil {
-                    note = "No game module entry point (a GameModule.register { game in … } call) in the project's scripts: add game.script(\(typeName).self) to it so the editor offers \(typeName)"
-                }
-            } catch {
-                note = "Couldn't register \(typeName) (\(error.localizedDescription)): add game.script(\(typeName).self) to the module's entry point"
+        if let update = updateRegistry(for: destinationDir, in: session) {
+            if update.scan.scripts.contains(typeName) {
+                registeredIn = update.file?.path
+            } else if let skipped = update.scan.skipped.first(where: { $0.name == typeName }) {
+                note = "\(typeName) isn't registered automatically (\(skipped.reason))"
+            } else {
+                note = "\(typeName) isn't a Script type: register it in the module's entry point yourself (game.component)"
             }
+        } else {
+            note = "No game module target for \(destinationDir.lastPathComponent): \(typeName) is registered automatically once this folder is built as one (set \"game\" in Project.json)"
         }
         if let note { session.log.warning("New script \(typeName): \(note)") }
 
@@ -321,24 +324,28 @@ public enum ScriptNewCommand: EditorCommand {
         return source.contains(try! Regex("\\b(struct|class|enum|actor)\\s+\(name)\\b"))
     }
 
-    /// Adds `<game>.script(<typeName>.self)` as the first line of the module's registration
-    /// closure (`GameModule.register(module) { game in`). Returns the file it changed, nil when
-    /// no project script has one.
-    static func register(_ typeName: String, in session: EditorSession) throws -> URL? {
-        let pattern = /GameModule\.register\([^)]*\)\s*\{\s*(?:\[[^\]]*\]\s*)?(\w+)\s+in[ \t]*\n/
-        for url in session.projectScripts() {
-            guard let source = try? String(contentsOf: url, encoding: .utf8), let match = source.firstMatch(of: pattern) else { continue }
-            if source.contains("script(\(typeName).self") || source.contains("component(\(typeName).self") { return url }
-            let lineStart = source[..<match.range.lowerBound].lastIndex(of: "\n").map { source.index(after: $0) } ?? source.startIndex
-            let indent = source[lineStart...].prefix { $0 == " " || $0 == "\t" }
-            let line = "\(indent)    \(match.1).script(\(typeName).self)\n"
-            var updated = source
-            updated.insert(contentsOf: line, at: match.range.upperBound)
-            try updated.write(to: url, atomically: true, encoding: .utf8)
-            session.log.info("Registered \(typeName) in \(url.lastPathComponent)")
-            return url
+    /// Regenerates the script registry of the game target `folder` belongs to: the configured
+    /// target's folder, or `folder` itself when it is a game module's (it declares the entry point,
+    /// target named after the folder). Nil when it is neither, or the file couldn't be written.
+    static func updateRegistry(for folder: URL, in session: EditorSession) -> ScriptRegistry.Update? {
+        if let target = session.gameModule.settings?.target, let package = try? session.gameModule.packageURL() {
+            let builder = GameModuleBuilder(packageURL: package, target: target)
+            let targetFolder = builder.targetFolder
+            if EditorSession.isInside(folder, targetFolder) || folder.standardizedFileURL.path == targetFolder.standardizedFileURL.path {
+                return session.gameModule.updateScriptRegistry(builder)
+            }
         }
-        return nil
+        let markers = [GameModuleABI.entryPoint, GameModuleABI.legacyEntryPoint, GameModuleABI.scriptsEntryPoint].map { "@_cdecl(\"\($0)\")" }
+        let isModule = ScriptRegistry.sourceFiles(in: folder).contains { url in
+            (try? String(contentsOf: url, encoding: .utf8)).map { text in markers.contains(where: text.contains) } ?? false
+        } || FileManager.default.fileExists(atPath: folder.appendingPathComponent(ScriptRegistry.fileName).path)
+        guard isModule else { return nil }
+        do {
+            return try ScriptRegistry.update(folder: folder, target: folder.lastPathComponent)
+        } catch {
+            session.log.warning("Couldn't write \(ScriptRegistry.fileName): \(error.localizedDescription)")
+            return nil
+        }
     }
 }
 

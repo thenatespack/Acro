@@ -63,7 +63,19 @@ import EngineUI
 // 1.1 added the reload hooks (`willUnload` / `didLoad`, below); 1.2 component icons for the
 // editor (`icon(_:for:)`; modules without them get the editor's fallback icon); 1.3 the world
 // for networked runs (`networkedWorld(_:)`, `GameRunner --server` / `--connect`); 1.4 scene
-// switching from game code (`GameContext.loadScene(_:)`).
+// switching from game code (`GameContext.loadScene(_:)`); 1.5 the scripts entry point
+// (`GameModuleABI.scriptsEntryPoint`, below).
+//
+// ## Scripts without registration
+//
+// A module may export a second entry point, `GameModuleABI.scriptsEntryPoint` (same
+// signature), which hosts call after the main one. It is generated, not written: before every
+// build the host scans the game target for `Script` types and writes
+// `ScriptRegistry.generated.swift` into its folder (ScriptRegistry.swift), registering each one
+// with `discoveredScript(_:)` (skipped when the main entry point registered that type already).
+// The main entry point is optional: a module with only the scripts one is named after its target,
+// so a game can be nothing but script files. Exported games call both the same way
+// (`GameModuleABI.callEntryPoints`).
 //
 // ## State across reloads
 //
@@ -100,7 +112,25 @@ public enum GameModuleABI {
     @inlinable public static var version: Int32 { 1 }
     /// Optional additions within the major version (see "Versions" above); recorded in
     /// `GameModule.abiMinorVersion` by `register`, compiled into the module like `version`.
-    @inlinable public static var minorVersion: Int32 { 4 }
+    @inlinable public static var minorVersion: Int32 { 5 }
+    /// The generated entry point that registers the target's `Script` types (ABI 1.5, see
+    /// "Scripts without registration" above). Optional, called after `entryPoint`.
+    public static let scriptsEntryPoint = "acro_scripts_v1"
+    /// An entry point's signature (`@convention(c) (UnsafeMutableRawPointer) -> Int32`).
+    public typealias EntryPoint = (UnsafeMutableRawPointer) -> Int32
+
+    /// Calls a module's entry points on the `GameModule` at `raw`: `main` (the hand-written one),
+    /// then `scripts` (the generated one); either may be missing. Returns the ABI version they
+    /// report (the first that differs from the host's, 0 with neither), as one entry point would.
+    public static func callEntryPoints(_ raw: UnsafeMutableRawPointer, main: EntryPoint?, scripts: EntryPoint?) -> Int32 {
+        var reported: Int32 = 0
+        for entry in [main, scripts].compactMap({ $0 }) {
+            reported = entry(raw)
+            if reported != version { return reported }
+        }
+        return reported
+    }
+
     /// A symbol only Engine defines; a module that defines it too carries its own Engine.
     public static let engineMarker = "acro_host_marker"
 }
@@ -211,6 +241,14 @@ public final class GameModule {
             body(module)
         }
         return GameModuleABI.version
+    }
+
+    /// For the generated scripts entry point (ABI 1.5): registers `type` with `script(_:)` unless
+    /// the module registered that type, or a component with its name, already (by hand, in the
+    /// main entry point).
+    public func discoveredScript<S: Script>(_ type: S.Type) {
+        let registered = components.contains { ObjectIdentifier($0.type) == ObjectIdentifier(S.self) || $0.name == S.componentName }
+        if !registered { script(type) }
     }
 
     /// The component names, in registration order.
