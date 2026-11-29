@@ -243,10 +243,16 @@ public final class GameModule {
         return warnings
     }
 
-    /// Removes the module's systems from `world`.
+    /// Removes the module's systems from `world`, and what its `Script`s left in the world's
+    /// script state (closure timers, event handlers, removal observers: code from this module,
+    /// which mustn't outlive it).
     public func removeSystems(from world: World) {
         for system in systems { world.removeSystem(named: system.name) }
+        for cleanup in scriptCleanups { cleanup(world) }
     }
+
+    /// Run by `removeSystems(from:)`, one per `script(_:)`.
+    var scriptCleanups: [@MainActor (World) -> Void] = []
 }
 
 /// A component type a game module registers.
