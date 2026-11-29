@@ -20,9 +20,12 @@ import EngineUI
 //
 // ```swift
 // import Engine
-// @_silgen_name("acro_module_v1") func gameModuleEntry(_ module: UnsafeMutableRawPointer) -> Int32
-// GamePlayer.main(module: gameModuleEntry)
+// @_extern(c, "acro_module_v1") func gameModuleEntry(_ module: UnsafeMutableRawPointer) -> Int32
+// @_extern(c, "acro_scripts_v1") func gameScriptsEntry(_ module: UnsafeMutableRawPointer) -> Int32
+// GamePlayer.main(module: { GameModuleABI.callEntryPoints($0, main: { gameModuleEntry($0) }, scripts: { gameScriptsEntry($0) }) })
 // ```
+//
+// (either entry point left out when the game doesn't have it: see GameModule.swift).
 //
 // `main` registers the engine's components and the module's, mounts the pack read-only
 // (`AssetDatabase(mounting:)`: no importers, no `Assets/` or `Library/`), loads the start scene
