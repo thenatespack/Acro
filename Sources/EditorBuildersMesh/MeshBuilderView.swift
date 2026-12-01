@@ -82,13 +82,15 @@ public final class MeshBuilderView {
 
     /// An edit made by a widget callback, applied on the next `refresh` so no widget is torn
     /// down while it is handling an event.
-    private var pending: (build: MeshBuild, label: String, select: String?)?
+    private var pending: (build: MeshBuild, label: String, select: String?, previous: MeshBuild?)?
+    /// A drag in progress in the viewport or the profile panel (MeshBuilderLiveEdit.swift).
+    var liveEdit: LiveEdit?
 
     /// Call every frame: applies the pending edit and keeps the grid in step with the proxy.
     public func refresh() {
         if let pending {
             self.pending = nil
-            commit(pending.build, label: pending.label, select: pending.select)
+            commit(pending.build, label: pending.label, select: pending.select, previous: pending.previous)
         }
         partGrid?.refresh()
     }
@@ -561,12 +563,14 @@ public final class MeshBuilderView {
         layout()
     }
 
-    func apply(_ edited: MeshBuild, label: String, select name: String? = nil) {
-        pending = (edited, label, name)
+    /// Queues `edited` as one undo step; `previous` is the contents it undoes to when the file
+    /// was already written live during a drag (else the file's).
+    func apply(_ edited: MeshBuild, label: String, select name: String? = nil, previous: MeshBuild? = nil) {
+        pending = (edited, label, name, previous)
     }
 
-    private func commit(_ edited: MeshBuild, label: String, select name: String?) {
-        guard session.applyMeshBuild(edited, to: asset, label: label) != nil else { return }
+    private func commit(_ edited: MeshBuild, label: String, select name: String?, previous: MeshBuild?) {
+        guard session.applyMeshBuild(edited, to: asset, label: label, previous: previous) != nil else { return }
         build = session.assets?.meshBuild(of: asset) ?? edited
         if let name { Self.selections[asset] = name }
         select(Self.selections[asset].flatMap { n in build.parts.contains { $0.name == n } ? n : nil } ?? build.parts.first?.name)
