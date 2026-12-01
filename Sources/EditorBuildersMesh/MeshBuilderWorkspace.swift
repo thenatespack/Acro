@@ -17,7 +17,10 @@ import Foundation
 // - A selected sweep shows its path and point handles, a loft its sections' rings with handles
 //   (MeshBuilderHandles.swift; the toolbar's Insert / Delete / Up / Down act on the selected one),
 //   and a lathe, extrude or profiled sweep opens the 2D profile panel under the view
-//   (MeshBuilderProfileEditor.swift). Each drag is one undo step; the model follows live.
+//   (MeshBuilderProfileEditor.swift). Each drag is one undo step; the model follows live; Esc
+//   cancels a handle or gizmo drag (`cancelDrag`).
+// - The UI tools reach the view too: ui.click / ui.drag / ui.scroll {viewport: "meshBuilder"} and
+//   view.screenshot {viewport: "meshBuilder"} (EditorCore/EditorUICommands.swift).
 //
 // The file is the truth: every edit is written as one undo step of the editor (Ctrl+Z), the model
 // reimports, and the workspace rebuilds its copy (also after edits from MCP or other panels).
@@ -338,6 +341,9 @@ public final class MeshBuilderWorkspace {
         partEntities = [:]
         guard let prefab = assets.prefab(AssetReference(asset)), let newRoot = world.instantiate(prefab).first else { return }
         root = newRoot
+        // Picking selects by entity id: without one, a click on a part that was never selected
+        // from the form selected nothing (the selection was cleared instead).
+        world.ensureIDs(inSubtreeOf: newRoot)
         let expansion = assets.meshBuild(of: asset)?.expansion()
         copySources = [:]
         for (part, source) in zip(expansion?.build.parts ?? [], expansion?.sources ?? []) where part.name != source {
@@ -427,6 +433,17 @@ public final class MeshBuilderWorkspace {
             part.rotation = t.rotation.eulerDegrees
             if t.scale != Vec3(1, 1, 1) { part.size *= Vec3(abs(t.scale.x), abs(t.scale.y), abs(t.scale.z)) }
         }
+    }
+
+    /// Cancels a drag in the view (Esc): a path point / loft section handle, else the part's
+    /// gizmo; the part goes back and nothing is written. False when nothing was being dragged.
+    @discardableResult
+    public func cancelDrag() -> Bool {
+        guard viewportWidget.isEffectivelyVisible else { return false }
+        if handleTool.cancelDrag() { return true }
+        guard transformTool?.cancelDrag(world: world) == true else { return false }
+        wasDragging = false  // put back: nothing to write
+        return true
     }
 
     public func setPreviewingAnimation(_ on: Bool) {

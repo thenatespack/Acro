@@ -45,6 +45,16 @@ extension EditorApp {
         }
         if (ui.focusedWidget as? EditorShortcutClaiming)?.claimsShortcut(event) == true { return ui.layoutIfNeeded() }
         for command in shortcuts.actions(for: [event], focus: focus) { invoke(command) }
+        // The builder tabs' own keys (Esc cancels a Mesh Builder handle drag), with the pointer
+        // where the UI tools last put it on a 3D view, as a frame passes them.
+        if !focus.textEditing, !focus.overlayOpen {
+            for (module, tab) in zip(EditorBuilderRegistry.modules, builderTabs) where !isPoppedOut(module.panelID) {
+                tab.handleKeys?([event], lastSyntheticPointer ?? Vec2(-1, -1))
+            }
+        }
+        // Esc cancelled a held drag (`ui.drag {release: false}`): let go of the button too, so
+        // the next drag starts afresh.
+        if event.key == .escape { try? releaseHeldViewportPointer() }
         ui.layoutIfNeeded()
     }
 
@@ -91,6 +101,88 @@ extension EditorApp {
             last = frame.position
         }
         session.tick(dt: 0)
+    }
+
+    // MARK: Builder views
+
+    /// The panel ids of the builder tabs with a 3D view ("meshBuilder", "vfxBuilder"…).
+    package var builderViewportIDs: [String] {
+        zip(EditorBuilderRegistry.modules, builderTabs).filter { $0.1.viewportWidget != nil }.map(\.0.panelID)
+    }
+
+    /// The builder tab whose 3D view is under `point` with nothing of the UI over it (its panel id).
+    package func builderViewport(at point: Vec2) -> String? {
+        guard ui.hitTest(point) == nil else { return nil }
+        for (module, tab) in zip(EditorBuilderRegistry.modules, builderTabs) where !isPoppedOut(module.panelID) {
+            if let widget = tab.viewportWidget, widget.isEffectivelyVisible, widget.frame.contains(point) { return module.panelID }
+        }
+        return nil
+    }
+
+    /// The 3D view named `name` ("scene", or a builder tab's panel id such as "meshBuilder") in
+    /// window points, its tab brought to the front first.
+    package func revealViewport(_ name: String) throws -> UIRect {
+        if name == "scene" || name == EditorLayout.viewport {
+            if !viewportWidget.isEffectivelyVisible {
+                dock.focusPanel(EditorLayout.viewport)
+                ui.layoutIfNeeded()
+            }
+            guard viewportWidget.isEffectivelyVisible else { throw CommandError.failed("The Scene view isn't showing (panel.focus {panel: \"viewport\"})") }
+            return viewportWidget.frame
+        }
+        let tabs = zip(EditorBuilderRegistry.modules, builderTabs)
+        guard let (module, tab) = tabs.first(where: { $0.0.panelID == name }), let widget = tab.viewportWidget else {
+            throw CommandError.failed("No 3D view named '\(name)': scene, \(builderViewportIDs.joined(separator: ", "))")
+        }
+        if isPoppedOut(module.panelID) {
+            throw CommandError.failed("The \(module.title) is in a window of its own (popped out); the UI tools drive the main window: dock it again")
+        }
+        if !widget.isEffectivelyVisible || widget.frame.width <= 0 {
+            showBuilderPanel(module.panelID)  // opens the tab when it isn't in the dock, else brings it to the front
+            syncPanels()  // lays the tab out (its side panel may move to the Inspector)
+            tab.prepareFrame?(ui.scale)
+        }
+        guard widget.isEffectivelyVisible, widget.frame.width > 0 else {
+            throw CommandError.failed("The \(module.title) tab isn't showing (open a file in it first, e.g. meshBuild.open; visible: \(widget.isEffectivelyVisible), \(Int(widget.frame.width)) x \(Int(widget.frame.height)) points)")
+        }
+        return widget.frame
+    }
+
+    /// Feeds `frames` to a 3D view ("scene" or a builder panel id) as real input would arrive,
+    /// one frame each.
+    package func viewportInput(_ name: String, _ frames: [ViewportFrame], modifiers: KeyModifiers) throws {
+        lastSyntheticPointer = frames.last?.position ?? lastSyntheticPointer
+        if name == "scene" { return try viewportPointer(frames, modifiers: modifiers) }
+        guard let index = EditorBuilderRegistry.modules.firstIndex(where: { $0.panelID == name }), builderTabs.indices.contains(index),
+              let widget = builderTabs[index].viewportWidget else {
+            throw CommandError.failed("No 3D view named '\(name)'")
+        }
+        guard widget.isEffectivelyVisible else { throw CommandError.failed("The \(name) tab is hidden (panel.focus {panel: \"\(name)\"})") }
+        let tab = builderTabs[index]
+        let dt: Float = 1.0 / 60
+        tab.prepareFrame?(ui.scale)  // the view's camera and tools see this frame's size
+        var last = frames.first?.position ?? .zero
+        for frame in frames {
+            var input = ViewportInput(mousePosition: frame.position)
+            input.mouseDelta = frame.position - last
+            input.pressed = frame.pressed
+            input.released = frame.released
+            input.down = frame.down
+            input.scroll = frame.scroll
+            input.modifiers = modifiers
+            input.dt = dt
+            tab.update?(input, dt)
+            last = frame.position
+        }
+        tab.prepareFrame?(ui.scale)
+        session.tick(dt: 0)
+    }
+
+    /// Lets go of a drag held by `ui.drag {release: false}` (a release where the pointer is).
+    package func releaseHeldViewportPointer(modifiers: KeyModifiers = []) throws {
+        guard let held = heldViewportPointer else { return }
+        heldViewportPointer = nil
+        try viewportInput(held.viewport, [ViewportFrame(position: held.position, released: [held.button])], modifiers: modifiers)
     }
 
     /// Uses `mcp` as the app's MCP server (tests: the status bar without a transport).

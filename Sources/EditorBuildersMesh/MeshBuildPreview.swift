@@ -71,6 +71,8 @@ struct MeshBuildPreviewScene {
     /// The grid's spacing, meters.
     private(set) var gridSpacing: Float = 1
     private(set) var views: [WorldCaptureView] = []
+    /// The part each mesh node is labeled as: a sculpt's look pieces → the sculpt (others: their own name).
+    private(set) var pieceLabels: [String: String] = [:]
 
     /// Places `prefab` (the import of `build`), poses `animation` at `time`, and sets up `views`.
     /// `meshes` gives a mesh handle's geometry.
@@ -101,6 +103,7 @@ struct MeshBuildPreviewScene {
         let pieces = sculpting.splittingLooks(blending: true)  // blend layers are pieces too
         var pieceSculpt: [String: String] = [:]
         for (index, sculpt) in pieces.pieceOf { pieceSculpt[pieces.build.parts[index].name] = pieces.build.parts[sculpt].name }
+        pieceLabels = pieceSculpt
 
         // The posed model's box, from the meshes as placed; a label per part (a sculpt's over all its looks).
         var lo = Vec3(repeating: .infinity), hi = Vec3(repeating: -.infinity)
@@ -228,7 +231,7 @@ struct MeshBuildPreviewScene {
 
     /// Grid lines every `gridSpacing` on the plane through `origin` spanned by `u` and `v`, aligned
     /// to world multiples of the spacing; the world X and Z axes (x = 0, z = 0) in red and blue.
-    private func grid(_ draw: DebugDraw, origin: Vec3, u: Vec3, v: Vec3, halfSize: Float) {
+    func grid(_ draw: DebugDraw, origin: Vec3, u: Vec3, v: Vec3, halfSize: Float) {
         let s = gridSpacing
         let minor = Vec4(0.42, 0.44, 0.5, 0.55), major = Vec4(0.6, 0.62, 0.7, 0.8)
         let style = DebugDraw.Style(width: 1)

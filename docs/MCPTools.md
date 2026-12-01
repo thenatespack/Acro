@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 323 tools.
+named by its id (see README › Use the editor › AI control). 324 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -40,7 +40,7 @@ optional arguments.
 | `log` | [`log.clear`](#logclear), [`log.read`](#logread) |
 | `material` | [`material.get`](#materialget), [`material.set`](#materialset) |
 | `materialGraph` | [`materialGraph.assign`](#materialgraphassign), [`materialGraph.edit`](#materialgraphedit), [`materialGraph.get`](#materialgraphget), [`materialGraph.new`](#materialgraphnew), [`materialGraph.nodes`](#materialgraphnodes), [`materialGraph.open`](#materialgraphopen), [`materialGraph.set`](#materialgraphset) |
-| `meshBuild` | [`meshBuild.edit`](#meshbuildedit), [`meshBuild.examples`](#meshbuildexamples), [`meshBuild.get`](#meshbuildget), [`meshBuild.new`](#meshbuildnew), [`meshBuild.open`](#meshbuildopen), [`meshBuild.preview`](#meshbuildpreview), [`meshBuild.set`](#meshbuildset) |
+| `meshBuild` | [`meshBuild.compare`](#meshbuildcompare), [`meshBuild.edit`](#meshbuildedit), [`meshBuild.examples`](#meshbuildexamples), [`meshBuild.get`](#meshbuildget), [`meshBuild.new`](#meshbuildnew), [`meshBuild.open`](#meshbuildopen), [`meshBuild.preview`](#meshbuildpreview), [`meshBuild.set`](#meshbuildset) |
 | `music` | [`music.edit`](#musicedit), [`music.exportMidi`](#musicexportmidi), [`music.exportWav`](#musicexportwav), [`music.generate`](#musicgenerate), [`music.get`](#musicget), [`music.importMidi`](#musicimportmidi), [`music.importSfz`](#musicimportsfz), [`music.importSoundFont`](#musicimportsoundfont), [`music.instruments`](#musicinstruments), [`music.new`](#musicnew), [`music.open`](#musicopen), [`music.play`](#musicplay), [`music.set`](#musicset), [`music.suggestChords`](#musicsuggestchords), [`music.useInstrument`](#musicuseinstrument) |
 | `navigation` | [`navigation.bake`](#navigationbake), [`navigation.overlay`](#navigationoverlay), [`navigation.query`](#navigationquery) |
 | `net` | [`net.overlay`](#netoverlay), [`net.setConditions`](#netsetconditions), [`net.start`](#netstart), [`net.stats`](#netstats), [`net.stop`](#netstop), [`net.view`](#netview) |
@@ -2744,6 +2744,37 @@ Result:
 - `warnings`: [string]
 
 ## meshBuild
+
+### `meshBuild.compare`
+
+**Compare Mesh Build** · _read-only_, _idempotent_, _deferred_
+
+Compares a .meshbuild model with reference images and says where they differ, so you can fix the shape and compare again. `reference`: one image (a path under the project, e.g. "Assets/Refs/mug.png") for the front view; `references`: {front, right, top, back, left, persp} paths. Images: PNG, JPEG or TGA of the subject seen straight on (orthographic-like: a side photo or drawing, not a 3/4 shot), on a transparent background (alpha) or a plain backdrop (`background` [r,g,b] 0-1; default: the color of the image's border; `tolerance` 0-1, default 0.15); a filled silhouette works best (outline drawings and subjects the color of the backdrop don't). Alignment: the reference's subject box is centered on the model's box horizontally and stands on the model's bottom (top view: centered); its scale comes from `referenceSize` {width (x), height (y), depth (z)} meters when given (so absolute size errors show), else it is fitted to the model's height (`fit`: "width" for its width). Scoring is on the model's exact silhouette (its triangles, rest pose, mirror/repeat copies included). Returns per view `iou` (1 = same silhouette), sizes, `issues` in words (bands where the model is wider / narrower / taller with which edge sticks out, extra and missing areas with their location and the part that draws or is nearest them; first, when the reference fits much better flipped, that the model is built mirrored and which parts to move), `profile` (both silhouettes' widths at six heights: numbers for a lathe profile or loft sections), `parts` (each part's box on the image and its world extent), the summary and `feedback` lines, plus bounds and warnings. Image: a row per view; `layout` "overlay" (default: the render with the reference's outline in cyan, and a difference map: gray both, orange model only, blue reference only) or "sideBySide" (the aligned reference first); part boxes and names on both (`partBoxes`: false hides them); persp references are shown beside the 3/4 render, not scored. `size`: tile pixels (default 320). The rendered tiles need the editor window; without it (headless) the image has the reference and difference tiles and every score. Read-only.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `background?`: number[3] — [x, y, z]
+- `fit?`: string
+- `layout?`: "overlay" \| "sideBySide"
+- `partBoxes?`: boolean
+- `path?`: string
+- `reference?`: string
+- `referenceSize?`: {depth?: number, height?: number, width?: number}
+- `references?`: {back?: string, front?: string, left?: string, persp?: string, right?: string, top?: string}
+- `size?`: integer
+- `tolerance?`: number
+
+Result:
+
+- `bounds?`: {base: number, max: number[3], min: number[3], parts?: [object], size: number[3]}
+- `feedback`: [string]
+- `image`: {data?: string, height: integer, mimeType: string, width: integer}
+- `rendered`: boolean
+- `score?`: number
+- `summary`: string
+- `views`: [{image: string, iou?: number, issues: [string], keyedBy?: string, modelSize?: [number], parts: [object], profile?: string, referenceSize?: [number], scale?: string, tiles: object, view: string}]
+- `warnings`: [string]
 
 ### `meshBuild.edit`
 
@@ -6128,7 +6159,7 @@ Arguments:
 
 **Click**
 
-Clicks a UI element (by `path`, `label` with optional `role` / `index`, or a `point`) as the user would: `button` right opens context menus, `count` 2 double-clicks (frame a Hierarchy row's entity, open a folder), `modifiers` ["shift"] / ["mod"] extend selections. Returns the element, the focused element and any popup it opened with its items. A point on the 3D viewport picks like a click there.
+Clicks a UI element (by `path`, `label` with optional `role` / `index`, or a `point`) as the user would: `button` right opens context menus, `count` 2 double-clicks (frame a Hierarchy row's entity, open a folder), `modifiers` ["shift"] / ["mod"] extend selections. Returns the element, the focused element and any popup it opened with its items. A point on the 3D viewport picks like a click there. `viewport` ("scene", "meshBuilder" or another builder tab with a 3D view) clicks in that view, its tab brought to the front, with `point` in points from the view's top-left (default its center): in the Mesh Builder a click selects a part or a handle point (view.screenshot {viewport: "meshBuilder"} shows where).
 
 Arguments:
 
@@ -6140,38 +6171,44 @@ Arguments:
 - `path?`: string
 - `point?`: number[2] — [x, y]
 - `role?`: "group" \| "label" \| "button" \| "checkbox" \| "radioButton" \| "toggle" \| "slider" \| "textField" \| "numberField" \| "dropdown" \| "menu" \| "menuItem" \| "list" \| "listItem" \| "tree" \| "treeItem" \| "tabGroup" \| "tab" \| "scrollView" \| "splitView" \| "separator" \| "header" \| "colorWell" \| "dialog" \| "progressBar" \| "viewport" \| "image"
+- `viewport?`: string
 
 Result:
 
 - `focused?`: string
+- `held?`: boolean
 - `opened?`: [{command?: string, depth: integer, enabled?: boolean, focused?: boolean, hovered?: boolean, label?: string, offscreen?: boolean, path: string, rect: [number], role: string (27 cases), selected?: boolean, tooltip?: string, value?: string}]
 - `point`: number[2] — [x, y]
 - `target?`: {command?: string, depth: integer, enabled?: boolean, focused?: boolean, hovered?: boolean, label?: string, offscreen?: boolean, path: string, rect: [number], role: string (27 cases), selected?: boolean, tooltip?: string, value?: string}
 - `tooltip?`: string
 - `viewport?`: boolean
+- `viewportName?`: string
 
 ### `ui.drag`
 
 **Drag**
 
-Drags from one UI element or point to another: press at `from`, move in `steps`, release at `to`. Reorders and reparents hierarchy rows, moves assets onto folders, drops assets into the viewport, the hierarchy or inspector fields, moves dock tabs, scrubs number fields and drags gizmos in the viewport.
+Drags from one UI element or point to another: press at `from`, move in `steps`, release at `to`. Reorders and reparents hierarchy rows, moves assets onto folders, drops assets into the viewport, the hierarchy or inspector fields, moves dock tabs, scrubs number fields and drags gizmos in the viewport. With `viewport` on `from` ("scene", "meshBuilder"…) the points are in that 3D view (from its top-left; `to` uses the same view when it gives only a point): in the Mesh Builder, drag a selected part's gizmo or a path point / loft section handle as a person does. `release`: false keeps the button down (3D views), so ui.key {keys: ["escape"]} cancels the drag (the part goes back; the button is let go) or the next ui.drag continues it from where it is held; any other pointer action lets go first. Take view.screenshot {viewport} while it is held to see the drag.
 
 Arguments:
 
 - `button?`: "left" \| "right" \| "middle"
-- `from`: {index?: integer, label?: string, path?: string, point?: number[2], role?: string (27 cases)}
+- `from`: {index?: integer, label?: string, path?: string, point?: number[2], role?: string (27 cases), viewport?: string}
 - `modifiers?`: [string]
+- `release?`: boolean
 - `steps?`: integer
-- `to`: {index?: integer, label?: string, path?: string, point?: number[2], role?: string (27 cases)}
+- `to`: {index?: integer, label?: string, path?: string, point?: number[2], role?: string (27 cases), viewport?: string}
 
 Result:
 
 - `focused?`: string
+- `held?`: boolean
 - `opened?`: [{command?: string, depth: integer, enabled?: boolean, focused?: boolean, hovered?: boolean, label?: string, offscreen?: boolean, path: string, rect: [number], role: string (27 cases), selected?: boolean, tooltip?: string, value?: string}]
 - `point`: number[2] — [x, y]
 - `target?`: {command?: string, depth: integer, enabled?: boolean, focused?: boolean, hovered?: boolean, label?: string, offscreen?: boolean, path: string, rect: [number], role: string (27 cases), selected?: boolean, tooltip?: string, value?: string}
 - `tooltip?`: string
 - `viewport?`: boolean
+- `viewportName?`: string
 
 ### `ui.find`
 
@@ -6207,11 +6244,13 @@ Arguments:
 Result:
 
 - `focused?`: string
+- `held?`: boolean
 - `opened?`: [{command?: string, depth: integer, enabled?: boolean, focused?: boolean, hovered?: boolean, label?: string, offscreen?: boolean, path: string, rect: [number], role: string (27 cases), selected?: boolean, tooltip?: string, value?: string}]
 - `point`: number[2] — [x, y]
 - `target?`: {command?: string, depth: integer, enabled?: boolean, focused?: boolean, hovered?: boolean, label?: string, offscreen?: boolean, path: string, rect: [number], role: string (27 cases), selected?: boolean, tooltip?: string, value?: string}
 - `tooltip?`: string
 - `viewport?`: boolean
+- `viewportName?`: string
 
 ### `ui.key`
 
@@ -6229,17 +6268,19 @@ Arguments:
 Result:
 
 - `focused?`: string
+- `held?`: boolean
 - `opened?`: [{command?: string, depth: integer, enabled?: boolean, focused?: boolean, hovered?: boolean, label?: string, offscreen?: boolean, path: string, rect: [number], role: string (27 cases), selected?: boolean, tooltip?: string, value?: string}]
 - `point`: number[2] — [x, y]
 - `target?`: {command?: string, depth: integer, enabled?: boolean, focused?: boolean, hovered?: boolean, label?: string, offscreen?: boolean, path: string, rect: [number], role: string (27 cases), selected?: boolean, tooltip?: string, value?: string}
 - `tooltip?`: string
 - `viewport?`: boolean
+- `viewportName?`: string
 
 ### `ui.scroll`
 
 **Scroll**
 
-Scrolls with the pointer over a UI element or point by `dx` / `dy` wheel units (negative dy scrolls a list down; over the viewport it zooms).
+Scrolls with the pointer over a UI element or point by `dx` / `dy` wheel units (negative dy scrolls a list down; over the viewport it zooms). `viewport` ("scene", "meshBuilder"…) scrolls in that 3D view (zooming its camera), `point` relative to its top-left (default its center).
 
 Arguments:
 
@@ -6250,15 +6291,18 @@ Arguments:
 - `path?`: string
 - `point?`: number[2] — [x, y]
 - `role?`: "group" \| "label" \| "button" \| "checkbox" \| "radioButton" \| "toggle" \| "slider" \| "textField" \| "numberField" \| "dropdown" \| "menu" \| "menuItem" \| "list" \| "listItem" \| "tree" \| "treeItem" \| "tabGroup" \| "tab" \| "scrollView" \| "splitView" \| "separator" \| "header" \| "colorWell" \| "dialog" \| "progressBar" \| "viewport" \| "image"
+- `viewport?`: string
 
 Result:
 
 - `focused?`: string
+- `held?`: boolean
 - `opened?`: [{command?: string, depth: integer, enabled?: boolean, focused?: boolean, hovered?: boolean, label?: string, offscreen?: boolean, path: string, rect: [number], role: string (27 cases), selected?: boolean, tooltip?: string, value?: string}]
 - `point`: number[2] — [x, y]
 - `target?`: {command?: string, depth: integer, enabled?: boolean, focused?: boolean, hovered?: boolean, label?: string, offscreen?: boolean, path: string, rect: [number], role: string (27 cases), selected?: boolean, tooltip?: string, value?: string}
 - `tooltip?`: string
 - `viewport?`: boolean
+- `viewportName?`: string
 
 ### `ui.snapshot`
 
@@ -6299,11 +6343,13 @@ Arguments:
 Result:
 
 - `focused?`: string
+- `held?`: boolean
 - `opened?`: [{command?: string, depth: integer, enabled?: boolean, focused?: boolean, hovered?: boolean, label?: string, offscreen?: boolean, path: string, rect: [number], role: string (27 cases), selected?: boolean, tooltip?: string, value?: string}]
 - `point`: number[2] — [x, y]
 - `target?`: {command?: string, depth: integer, enabled?: boolean, focused?: boolean, hovered?: boolean, label?: string, offscreen?: boolean, path: string, rect: [number], role: string (27 cases), selected?: boolean, tooltip?: string, value?: string}
 - `tooltip?`: string
 - `viewport?`: boolean
+- `viewportName?`: string
 
 ## uiLayout
 
@@ -6700,7 +6746,7 @@ Result:
 
 **Screenshot** · _read-only_, _idempotent_, _deferred_
 
-Returns a PNG of `source`: "viewport" (default; what the user sees, from the editor camera), "game" (the scene's Camera, or `camera`), "camera" (from `eye` looking at `target`, `fov` degrees, without moving the user's view), "window", "panel" (`panel`) or "thumbnail" (`asset`). `grid`, `gizmos` and `outline` toggle the viewport overlays; `maxSize` scales it down. Finishes after the next frame renders. Needs the editor window.
+Returns a PNG of `source`: "viewport" (default; what the user sees, from the editor camera), "game" (the scene's Camera, or `camera`), "camera" (from `eye` looking at `target`, `fov` degrees, without moving the user's view), "window", "panel" (`panel`) or "thumbnail" (`asset`). `viewport` ("scene", "meshBuilder" or another builder tab with a 3D view) returns just that view as the window shows it (handles, gizmos, selection; its tab is brought to the front) with its `rect` and `scale` (pixels per point): pixel (px, py) is `point` [px / scale, py / scale] for ui.click / ui.drag / ui.scroll with the same `viewport`. `grid`, `gizmos` and `outline` toggle the viewport overlays; `maxSize` scales it down. Finishes after the next frame renders. Needs the editor window.
 
 Arguments:
 
@@ -6716,6 +6762,7 @@ Arguments:
 - `panel?`: string
 - `source?`: "viewport" \| "game" \| "camera" \| "window" \| "panel" \| "thumbnail"
 - `target?`: number[3] — [x, y, z]
+- `viewport?`: string
 - `width?`: integer
 
 Result:
@@ -6724,6 +6771,8 @@ Result:
 - `eye?`: number[3] — [x, y, z]
 - `forward?`: number[3] — [x, y, z]
 - `image`: {data?: string, height: integer, mimeType: string, width: integer}
+- `rect?`: [number]
+- `scale?`: number
 - `source`: "viewport" \| "game" \| "camera" \| "window" \| "panel" \| "thumbnail"
 
 ## vscript
