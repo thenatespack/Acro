@@ -69,6 +69,9 @@ extension MeshBuildPart {
             : MeshGeometry.smoothSamples(points, scales: scales, closed: closed, ringStep: curveRingStep)
         guard samples.count >= 2 else { return nil }
         MeshGeometry.frame(&samples, closed: closed)
+        if up != nil || twist != nil {  // MeshBuildCurveOptions.swift
+            MeshGeometry.orient(&samples, up: up, twist: twist, pointCount: points.count, closed: closed, shape: "sweep", warnings: &warnings)
+        }
 
         // Columns across: one per point, two at a corner sharper than the sharp angle. The normal
         // is the left perpendicular, so a profile listed left to right faces +y (up).

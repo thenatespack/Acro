@@ -204,6 +204,22 @@ public struct MeshBuildPart: Codable, Equatable, Sendable {
     /// mesh (GroomBuild.swift). Not in `init`'s parameters: set it after.
     public var groom: String? = nil
 
+    // Shape options (EngineMeshBuild/MeshBuildCurveOptions.swift, MeshBuildProfileOptions.swift).
+    // Not in `init`'s parameters: set them after. (A `loft` also takes `path`: its spine.)
+    /// A `sweep`'s or a `loft` spine's up hint: the section's up stays as close to it as the path
+    /// allows, instead of being carried along without turning.
+    public var up: Vec3? = nil
+    /// A `sweep`'s or `loft`'s turn about its path, degrees.
+    public var twist: MeshBuildTwist? = nil
+    /// An `extrude`'s holes: outlines [[x, y], ...] inside its profile.
+    public var holes: [[Vec2]]? = nil
+    /// An `extrude` whose `bevel` is a flat 45° cut instead of a round.
+    public var chamfer: Bool? = nil
+    /// A `lathe`'s revolution, degrees (nil: 360); the cut faces are capped.
+    public var angle: Float? = nil
+    /// A `lathe` drawn as a shell this many meters thick inside its profile (a pot, a cup, a bowl).
+    public var wall: Float? = nil
+
     public static var fieldHints: [String: FieldHints] {
         ["parent": FieldHints(tooltip: "The part this one is attached to (moves with it)"),
          "rotation": FieldHints(step: 1, tooltip: "Degrees"),
@@ -236,6 +252,9 @@ public struct MeshBuildPart: Codable, Equatable, Sendable {
          "cardSize": FieldHints(hidden: true), "count": FieldHints(hidden: true), "density": FieldHints(hidden: true),
          "seed": FieldHints(hidden: true), "on": FieldHints(hidden: true), "along": FieldHints(hidden: true),
          "open": FieldHints(hidden: true), "ribbon": FieldHints(hidden: true),
+         // Shape options: edited in the Mesh Builder's own rows (MeshBuilderView+ShapeOptions.swift).
+         "up": FieldHints(hidden: true), "twist": FieldHints(hidden: true), "holes": FieldHints(hidden: true),
+         "chamfer": FieldHints(hidden: true), "angle": FieldHints(hidden: true), "wall": FieldHints(hidden: true),
          "groom": FieldHints(tooltip: "A .groom file: fur or hair grown on this part")]
     }
 
@@ -304,6 +323,8 @@ public struct MeshBuildPart: Codable, Equatable, Sendable {
         case groom
         // Physics (MeshBuildPhysicsMaterials.swift).
         case physicsMaterial
+        // Shape options.
+        case up, twist, holes, chamfer, angle, wall
     }
 
     /// Every key is optional.
@@ -364,6 +385,13 @@ public struct MeshBuildPart: Codable, Equatable, Sendable {
         ribbon = (try? c.decodeIfPresent(Float.self, forKey: .ribbon)) ?? nil
         groom = (try? c.decodeIfPresent(String.self, forKey: .groom)) ?? nil
         physicsMaterial = (try? c.decodeIfPresent(String.self, forKey: .physicsMaterial)) ?? nil
+        // Shape options: lenient, a value of the wrong type reads as unset.
+        up = (try? c.decodeIfPresent(Vec3.self, forKey: .up)) ?? nil
+        twist = (try? c.decodeIfPresent(MeshBuildTwist.self, forKey: .twist)) ?? nil
+        holes = (try? c.decodeIfPresent([[Vec2]].self, forKey: .holes)) ?? nil
+        chamfer = (try? c.decodeIfPresent(Bool.self, forKey: .chamfer)) ?? nil
+        angle = (try? c.decodeIfPresent(Float.self, forKey: .angle)) ?? nil
+        wall = (try? c.decodeIfPresent(Float.self, forKey: .wall)) ?? nil
     }
 
     /// The part's local transform (its size is in the mesh, not the scale).
