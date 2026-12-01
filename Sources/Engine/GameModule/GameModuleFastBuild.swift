@@ -351,9 +351,12 @@ public struct GameModuleHost: Codable, Sendable, Equatable {
         // C targets' module maps SwiftPM generated: swift-build keeps them in
         // `out/Intermediates.noindex/GeneratedModuleMaps` (products are `out/Products/<Config>`;
         // that folder also has the Swift modules' own, which must stay out); the native backend
-        // in `<Target>.build/module.modulemap`.
+        // in `<Target>.build/module.modulemap`. Off macOS the folder carries the products'
+        // platform suffix (`Products/Debug-linux-aarch64` -> `GeneratedModuleMaps-linux-aarch64`).
+        let configuration = products.lastPathComponent
+        let platformSuffix = configuration.firstIndex(of: "-").map { String(configuration[$0...]) } ?? ""
         let generated = products.deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Intermediates.noindex/GeneratedModuleMaps", isDirectory: true)
+            .appendingPathComponent("Intermediates.noindex/GeneratedModuleMaps\(platformSuffix)", isDirectory: true)
         for name in ((try? fm.contentsOfDirectory(atPath: generated.path)) ?? []).sorted() where name.hasSuffix(".modulemap") {
             guard !swiftModules.contains(String(name.dropLast(".modulemap".count))) else { continue }
             maps.append(generated.appendingPathComponent(name).path)
