@@ -80,7 +80,7 @@ private func call(_ session: EditorSession, _ command: CommandID, _ arguments: [
     @Test func oldShapesBuildByteIdentically() {
         var h: UInt64 = 0xcbf2_9ce4_8422_2325
         for part in oldShapeFixtures { h = (h ^ digest(part.geometry())) &* 0x100_0000_01b3 }
-        let newExamples = Set(MeshBuildExamples.shapeOptionExamples.map(\.name))
+        let newExamples = Set((MeshBuildExamples.shapeOptionExamples + MeshBuildExamples.cageExamples).map(\.name))
         for example in MeshBuildExamples.all where !newExamples.contains(example.name) {
             for part in example.build.expanded().parts where part.shape != .sculpt && part.shape != .foliage {
                 h = (h ^ digest(part.geometry())) &* 0x100_0000_01b3
@@ -99,7 +99,7 @@ private func call(_ session: EditorSession, _ command: CommandID, _ arguments: [
         defer { try? FileManager.default.removeItem(at: folder) }
         let session = makeSession()
         try call(session, "project.new", ["path": folder.appendingPathComponent("Game").path])
-        #expect(MeshBuildExamples.all.suffix(2).map(\.name) == ["Fruit Bowl", "Gear Train"])
+        #expect(MeshBuildExamples.all.map(\.name).contains("Fruit Bowl"))
         for example in MeshBuildExamples.shapeOptionExamples {
             let build = example.build
             #expect(build.parts.count >= 5, "\(example.name) reads")

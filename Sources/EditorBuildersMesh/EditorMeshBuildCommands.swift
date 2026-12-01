@@ -18,7 +18,7 @@ public enum EditorMeshBuildCommands {
     /// What the tool docs say about the file format, shared by the tools.
     static let formatDoc = """
         A mesh build is a model made of shapes: `parts` (each: name, shape \
-        group|box|sphere|hemisphere|cylinder|cone|capsule|torus|tube|plane|wedge|pyramid|lathe|extrude|sculpt|sweep|loft|foliage, parent (another part's name; \
+        group|box|sphere|hemisphere|cylinder|cone|capsule|torus|tube|plane|wedge|pyramid|lathe|extrude|sculpt|sweep|loft|foliage|cage, parent (another part's name; \
         children move with it), position [x,y,z] m: the part's center in the parent's space, rotation [x,y,z] degrees \
         (about X, then Y, then Z, fixed axes; children inherit it), size [x,y,z] m (the box the shape fills; lathe/extrude/sweep/loft: a multiplier, see below), segments, \
         thickness (tube wall), color [r,g,b] 0-1 sRGB, opacity, texture (path under Assets/ such as "Textures/brick.png" \
@@ -39,7 +39,7 @@ public enum EditorMeshBuildCommands {
         Results include `bounds` (size, min, max, base), `triangles` and warnings about floating, buried, hidden or \
         out-of-scale parts and a model off the ground. Workflow: build, look at it with meshBuild.preview, fix the warnings, repeat; \
         meshBuild.examples has correct builds to copy.
-        """ + " " + MeshBuildPart.shapesDoc + " " + MeshBuildPart.curvesDoc + " " + symmetryDoc + " " + MeshBuildPart.sculptDoc + " " + looksDoc + " " + MeshBuildPart.foliageDoc
+        """ + " " + MeshBuildPart.shapesDoc + " " + MeshBuildPart.curvesDoc + " " + symmetryDoc + " " + MeshBuildPart.sculptDoc + " " + looksDoc + " " + MeshBuildPart.foliageDoc + " " + MeshBuildPart.cageDoc
 
     /// The look part keys and the file's `ao` (appended to `formatDoc`).
     static let looksDoc = """
@@ -241,7 +241,7 @@ public enum MeshBuildNewCommand: EditorCommand {
     public static func isAvailable(in session: EditorSession) -> Bool { hasProject(session) }
     public static func unavailableReason(in session: EditorSession) -> String? { noProjectReason }
     public static func run(_ arguments: Arguments, in session: EditorSession) throws -> MeshBuildResult {
-        let build = arguments.build ?? .starter
+        let build = (arguments.build ?? .starter).materializingCages()  // a cage's `from` becomes points to edit
         let id = try session.commands.require(session.createMeshBuildAsset(
             in: arguments.folder ?? "", name: arguments.name ?? "New Model", build: build), title)
         var entities: [EntityID]?
@@ -349,8 +349,9 @@ public enum MeshBuildSetCommand: EditorCommand {
     public static func unavailableReason(in session: EditorSession) -> String? { noProjectReason }
     public static func run(_ arguments: Arguments, in session: EditorSession) throws -> MeshBuildResult {
         let (id, _) = try session.resolveMeshBuild(arguments, title)
-        _ = try session.commands.require(session.applyMeshBuild(arguments.build, to: id, label: title), title)
-        return MeshBuildResult(id, arguments.build, in: session)
+        let build = arguments.build.materializingCages()  // a cage's `from` becomes points to edit
+        _ = try session.commands.require(session.applyMeshBuild(build, to: id, label: title), title)
+        return MeshBuildResult(id, build, in: session)
     }
 }
 
@@ -453,6 +454,6 @@ public enum MeshBuildEditCommand: EditorCommand {
             build.animations[i].motions += motions
             build.animations[i].tracks += tracks
         }
-        return build
+        return build.materializingCages()  // a cage's `from` becomes points to edit
     }
 }

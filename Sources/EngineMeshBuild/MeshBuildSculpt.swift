@@ -150,6 +150,7 @@ extension MeshBuildPart {
             + (up != nil || twist != nil || holes != nil || chamfer != nil || angle != nil || wall != nil
                 ? "|\(String(describing: up))|\(String(describing: twist))|\(String(describing: holes))|\(String(describing: chamfer))|"
                     + "\(String(describing: angle))|\(String(describing: wall))" : "")
+            + (shape == .cage ? cageSculptKey : "")  // MeshBuildCage+Sculpt.swift
     }
 
     /// Whether the part, as a sculpt child, is a field of its mesh (MeshBuildMeshSDF.swift): sweeps,
@@ -157,7 +158,7 @@ extension MeshBuildPart {
     var needsMeshField: Bool {
         switch shape {
         case .group, .sculpt, .plane, .foliage: false
-        case .sweep, .loft: true
+        case .sweep, .loft, .cage: true
         // Holes, an extrude's bevel and a lathe's angle or wall have no exact formula here either.
         case .lathe, .extrude: usesProfileOptions || !(deform ?? []).isEmpty
         default: !(deform ?? []).isEmpty
@@ -616,6 +617,10 @@ struct MeshBuildSculptor {
         case _ where part.needsMeshField:
             // Sweeps, lofts and deformed shapes: the field of their mesh (deformed, reflected), a
             // little finer around than drawn so the melted surface stays round.
+            if let open = part.openCageSculptWarning {  // MeshBuildCage+Sculpt.swift
+                warnings.append(open)
+                return nil
+            }
             var dense = part
             dense.segments = max(part.segments, 32)
             var meshWarnings: [String] = []
@@ -628,7 +633,7 @@ struct MeshBuildSculptor {
             }
             kind = .mesh(field)
             bounds = g.bounds
-        case .sweep, .loft:
+        case .sweep, .loft, .cage:
             return nil
         case .box:
             kind = .box(half: h, radius: min(bevel, min(h.x, min(h.y, h.z))))
