@@ -247,9 +247,7 @@ mesh_surface.glsl (not in material graph or terrain variants) that only runs whe
 `EnvironmentLighting.drawSky`) now looks along the view direction everywhere (one flat color)
 instead of fanning out by screen position. Demo scenes (pbr, gltf, reflections, sky, textures,
 facades, skinning) render byte-identical before/after on Metal and Vulkan.
-Looks gaps: no triplanar blending, so box projection shows a seam where projections meet on
-curved non-round shapes (bevels, extrude sides) and spheres pinch slightly at the cap boundary;
-edge strength is per part, so where two parts meet nothing wears (only each
+Looks gaps: edge strength is per part, so where two parts meet nothing wears (only each
 part's own edges); concave edges and creases get no wear-specific treatment beyond AO; very
 non-uniform entity scale skews the edge band a little (the coordinate is a ratio of tangent
 components); edge wear needs a look (plain-colored parts with `wear` get none) and isn't on parts
@@ -258,6 +256,39 @@ studio) and has a fixed orientation; textures are 512 px (up close below ~0.3 m 
 soft); textures are duplicated per .meshbuild file in Library (≈1 MB per texture); vertex AO only
 darkens ambient light, not direct light; AO is baked at rest pose (moving parts keep it);
 debug-build editors spend ~0.5 s per new look on first import.
+Triplanar looks (importer version 14): look parts whose UVs were box projected (boxes, bevels,
+extrusions, wedges, sculpts and their look pieces and blend layers, sweeps, lofts, deformed
+parts) and the round shapes whose caps met the sides on a curve (spheres, hemispheres, capsules,
+tori, bevelled or deformed cylinders / cones / tubes / lathes) are drawn triplanar: the lit shader
+projects albedo, normal and ORM along the object's three axes from the object-space position, in
+meters x 1 / lookScale with the part's grain and offset, and blends them by the object-space
+normal (weights max(|n| - 0.5, 0)², so only directions within ~15° of halfway between two axes
+mix and most pixels fetch one projection). Each projection uses `MeshGeometry.lookProjected`'s
+box axes, so flat faces are unchanged and `grain` still orients wood. Normal maps per projection
+are Reoriented-Normal-Mapped onto the surface normal in that projection's frame (Golus), blended
+and turned to world space by the model's cofactor matrix; fetches use textureGrad with the
+object position's screen derivatives (no mip seams where projections switch). Edge wear,
+vertex paint (mesh_paint.frag) and sculpt blend layers work unchanged. Plain cylinders, cones,
+tubes and lathes keep their wrapped UVs (tried on a brick lathe vase: triplanar cross-faded two
+projections around the sloped sides, worse than the seamless wrap). Diagnosis before: bevels changed grain direction along a
+triangle row, sculpts had a sawtooth seam following the triangles where projections switched,
+lofts and sweeps hard vertical / zig-zag seams on rounded corners and bends, spheres a straight
+seam at the cap line. Shared rendering changes: `TriplanarMapping`, `Material.triplanar` /
+`MaterialAsset.triplanar` (optional, not written when nil), `SceneRenderer.MaterialUniforms.triplanar`
+(an 8th vec4; the skin and wind blocks already pad the material to 8), three new vertex outputs
+(locations 11-13: the model matrix's columns) in mesh_vertex.glsl and mesh_skinned.vert, and a
+branch in mesh_surface.glsl that only runs when `material.triplanar.x > 0`. Demo scenes pbr,
+gltf, textures and facades render byte-identical before/after on Metal and Vulkan.
+Triplanar not done: biplanar (2 fetches) wasn't needed with the sharp weights (one fetch per
+texture on most pixels, up to three in the blend bands and corners); the blend bands cross-fade
+structured looks (brick, planks) instead of following mortar lines, visible on 45° bevels and
+sphere diagonals (a sphere trades its hard cap line for soft bands; a shader-side cylindrical
+wrap blended into a cap projection would suit round shapes better); a lathe's smooth bowl still
+has the cap line where its normal passes 45° up; faces at about 45° (a star extrusion's points, a loft's sloped shoulder) still
+stretch the one projection they pick, as before; the alpha-tested shadow pass, material graphs,
+terrain splats and `material` assets still use UVs; a per-part blend sharpness isn't exposed;
+merged far detail levels of plants use the first part's texture offset; each lit mesh draw now
+interpolates three more vec3s (the model matrix), also for non-triplanar materials.
 
 ### VFX Builder (`.vfx`)
 

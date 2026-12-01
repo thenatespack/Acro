@@ -1,6 +1,6 @@
 // Generated from mesh_graph.frag by Scripts/compile-shaders.sh — do not edit.
 // Edit the GLSL and rerun the script (needs glslc, spirv-cross, spirv-opt and naga-cli).
-// spirv-fnv1a64: 62bc8e7f643170fb
+// spirv-fnv1a64: 8d38af813abafc70
 // glsl-fnv1a64: c60a0588c23b5f97
 
 diagnostic(off, derivative_uniformity);
@@ -79,6 +79,7 @@ struct MaterialData {
     surface: vec4<f32>,
     emissive: vec4<f32>,
     flags: vec4<f32>,
+    triplanar: vec4<f32>,
 }
 
 struct ProbeData {

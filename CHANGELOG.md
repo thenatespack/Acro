@@ -17,6 +17,8 @@ Notable changes to Acro are listed here. The format follows [Keep a Changelog](h
 - Round robins and drum velocity layers for sampled instruments: `MusicSampleZone.roundRobin` (more takes of a zone, played in turn per zone, starting over each render so output stays deterministic; a take's unset settings are the zone's) and `layers` (drum zones: more velocity ranges, each with its own round robins); `takes`, `allSamples`, `mappingSamples`. SFZ import turns `seq_length` / `seq_position` round robins into takes, `lorand` / `hirand` random layers too (played in turn), and on drum tracks each velocity range into a layer.
 - `MusicDrum.pedalHat` (General MIDI 44, aliases ph / pedal; it chokes the open hat like a closed hat does), with a synthesized sound in every kit.
 
+- Triplanar looks for mesh builds: box-projected look parts (bevels, extrusions, sculpts with their look pieces and blend layers, sweeps, lofts, deformed parts) and spheres, capsules and tori are drawn with shader-side triplanar mapping of albedo, normal and ORM in object space (meters / lookScale, the part's grain and offset), blended by the object-space normal with Reoriented Normal Mapping per projection, so curved surfaces have no seams where projections meet and spheres no cap line; flat faces look as before and edge wear and vertex paint still work. `TriplanarMapping`, `Material.triplanar`, `MaterialAsset.triplanar`; the lit shaders take the model matrix's columns as three more vertex outputs. Mesh build importer version 14.
+
 ### Fixed
 - Cooked packs ship `.sfx` and `.music` files (they were imported for checks but their contents were left out, so they couldn't play from a pack), and a song's sample files ship with it.
 
