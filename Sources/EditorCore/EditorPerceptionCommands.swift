@@ -47,6 +47,9 @@ public struct ScreenshotRequest: Sendable {
     public var outline: Bool
     /// `.panel`: the dock panel id (`EditorLayout`).
     public var panel: String?
+    /// `.panel`: only this 3D view of the panel ("scene" or a builder tab's panel id), cropped
+    /// from the window.
+    public var viewport: String?
     /// `.thumbnail`: the asset or object.
     public var asset: AssetReference?
 
@@ -199,10 +202,15 @@ public enum ViewScreenshotCommand: EditorDeferredCommand {
         public var panel: String?
         /// "thumbnail": the asset or object (asset:<id>[#<object>]).
         public var asset: AssetReference?
+        /// Just a 3D view as the window shows it, with its tools and handles: "scene" or a
+        /// builder tab's panel id ("meshBuilder"…; its tab comes to the front). Implies "panel".
+        public var viewport: String?
 
         public init(source: ScreenshotSource? = nil, camera: EntityID? = nil, eye: Vec3? = nil, target: Vec3? = nil,
                     fov: Float? = nil, width: Int? = nil, height: Int? = nil, maxSize: Int? = nil, grid: Bool? = nil,
-                    gizmos: Bool? = nil, outline: Bool? = nil, panel: String? = nil, asset: AssetReference? = nil) {
+                    gizmos: Bool? = nil, outline: Bool? = nil, panel: String? = nil, asset: AssetReference? = nil,
+                    viewport: String? = nil) {
+            self.viewport = viewport
             self.source = source
             self.camera = camera
             self.eye = eye
@@ -233,11 +241,16 @@ public enum ViewScreenshotCommand: EditorDeferredCommand {
         public var forward: Vec3?
         /// "game": the camera entity.
         public var camera: EntityID?
+        /// `viewport`: the view's rect in window points [x, y, width, height], and the image's
+        /// pixels per point: a pixel (px, py) is point [px / scale, py / scale] from the view's
+        /// top-left, which `ui.click` / `ui.drag` / `ui.scroll` take with the same `viewport`.
+        public var rect: [Float]?
+        public var scale: Float?
     }
 
     public static let id: CommandID = "view.screenshot"
     public static let title = "Screenshot"
-    public static let doc = "Returns a PNG of `source`: \"viewport\" (default; what the user sees, from the editor camera), \"game\" (the scene's Camera, or `camera`), \"camera\" (from `eye` looking at `target`, `fov` degrees, without moving the user's view), \"window\", \"panel\" (`panel`) or \"thumbnail\" (`asset`). `grid`, `gizmos` and `outline` toggle the viewport overlays; `maxSize` scales it down. Finishes after the next frame renders. Needs the editor window."
+    public static let doc = "Returns a PNG of `source`: \"viewport\" (default; what the user sees, from the editor camera), \"game\" (the scene's Camera, or `camera`), \"camera\" (from `eye` looking at `target`, `fov` degrees, without moving the user's view), \"window\", \"panel\" (`panel`) or \"thumbnail\" (`asset`). `viewport` (\"scene\", \"meshBuilder\" or another builder tab with a 3D view) returns just that view as the window shows it (handles, gizmos, selection; its tab is brought to the front) with its `rect` and `scale` (pixels per point): pixel (px, py) is `point` [px / scale, py / scale] for ui.click / ui.drag / ui.scroll with the same `viewport`. `grid`, `gizmos` and `outline` toggle the viewport overlays; `maxSize` scales it down. Finishes after the next frame renders. Needs the editor window."
     public static let isReadOnly = true
     public static let isIdempotent = true
     public static func isAvailable(in session: EditorSession) -> Bool { session.host?.canRender == true }
@@ -247,7 +260,15 @@ public enum ViewScreenshotCommand: EditorDeferredCommand {
 
     public static func start(_ arguments: Arguments, in session: EditorSession) throws -> CommandFuture<Result> {
         guard let host = session.host else { throw CommandError.failed(unavailableReason(in: session) ?? "No window") }
-        let spec = arguments.viewSpec
+        var spec = arguments.viewSpec
+        if let name = arguments.viewport {
+            guard arguments.source == nil || arguments.source == .panel else {
+                throw CommandError.failed("`viewport` is a crop of the window: leave out `source` (or use \"panel\")")
+            }
+            guard let app = session.uiApp else { throw CommandError.failed("`viewport` needs the editor's window") }
+            _ = try app.revealViewport(name)
+            spec.source = .panel
+        }
         var request = ScreenshotRequest(source: spec.source)
         var described: ResolvedView?
         switch spec.source {
@@ -264,6 +285,11 @@ public enum ViewScreenshotCommand: EditorDeferredCommand {
         case .window:
             break
         case .panel:
+            if let name = arguments.viewport {
+                request.panel = name == "scene" ? EditorLayout.viewport : name
+                request.viewport = name
+                break
+            }
             guard let panel = arguments.panel, EditorLayout.panelIDs.contains(panel) else {
                 throw CommandError.failed("Source \"panel\" needs `panel`: one of \(EditorLayout.panelIDs.joined(separator: ", "))")
             }
@@ -278,11 +304,17 @@ public enum ViewScreenshotCommand: EditorDeferredCommand {
             throw CommandError.failed("This editor can't take screenshots")
         }
         let maxSize = arguments.maxSize
-        return future.map { image in
+        let viewport = arguments.viewport
+        return future.map { [weak session] image in
             var image = image
             if let maxSize, max(image.width, image.height) > maxSize { image = AssetThumbnails.downsample(image, to: maxSize) }
-            return Result(image: CommandImage(png: image), source: spec.source, eye: described?.view.eye,
-                          forward: described?.view.forward, camera: described?.camera)
+            var result = Result(image: CommandImage(png: image), source: spec.source, eye: described?.view.eye,
+                                forward: described?.view.forward, camera: described?.camera)
+            if let viewport, let rect = try? session?.uiApp?.revealViewport(viewport), rect.width > 0 {
+                result.rect = [rect.x, rect.y, rect.width, rect.height].map { ($0 * 10).rounded() / 10 }
+                result.scale = (Float(image.width) / rect.width * 1000).rounded() / 1000
+            }
+            return result
         }
     }
 }

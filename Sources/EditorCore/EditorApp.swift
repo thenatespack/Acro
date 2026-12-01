@@ -208,6 +208,13 @@ public final class EditorApp: Game, EditorHost {
     private var worldCaptureJobs: [WorldCaptureJob] = []
     /// Draws the captions of world captures.
     private var worldCaptureText: TextRenderer?
+    /// A drag an AI client left held (`ui.drag` with `release: false`): the 3D view ("scene" or
+    /// a builder panel id), the button and where the pointer is. The next pointer action on a
+    /// view continues or releases it (EditorUI.swift).
+    package var heldViewportPointer: (viewport: String, button: MouseButton, position: Vec2)?
+    /// Where the UI tools last put the pointer on a 3D view (keys typed with `ui.key` go to the
+    /// builder tab under it, as real keys go to the tab under the mouse).
+    package var lastSyntheticPointer: Vec2?
     /// Whether `sceneRenderer` has the mesh build preview's studio map (`MeshBuildPreviewEnvironment`).
     private var hasPreviewStudio = false
     private var lastStats: EditorStatsSnapshot?
@@ -1103,7 +1110,9 @@ public final class EditorApp: Game, EditorHost {
                 for tab in dockedTabs { tab.handleKeys?(input.keyPresses, uiPoint(input.mousePosition)) }
             }
             updateViewport(engine: engine, dt: dt, keyboardFree: !focus.textEditing)
-            for tab in dockedTabs { tab.update?(workspaceInput(engine.input, dt: dt, ui: ui), dt) }
+            for (module, tab) in zip(EditorBuilderRegistry.modules, builderTabs) where !isPoppedOut(module.panelID) {
+                tab.update?(heldViewportInput(module.panelID, dt: dt) ?? workspaceInput(engine.input, dt: dt, ui: ui), dt)
+            }
         }
         updatePopOuts(dt: dt, shortcutsEnabled: !isLauncherShown)
         session.tick(dt: Double(dt))
@@ -1489,6 +1498,7 @@ public final class EditorApp: Game, EditorHost {
             frameInput.move = Vec3(input.axis(negative: .a, positive: .d), input.axis(negative: .q, positive: .e),
                                    input.axis(negative: .s, positive: .w))
         }
+        if let held = heldViewportInput("scene", dt: dt) { frameInput = held }
         viewport.update(frameInput) { [unowned self] view in toolContext(view: view) }
 
         let wantsCapture = viewport.wantsMouseCapture || gameMouseCapture
@@ -1513,6 +1523,17 @@ public final class EditorApp: Game, EditorHost {
         frameInput.dt = dt
         frameInput.pointerOverUI = ui.wantsPointer
         return frameInput
+    }
+
+    /// While an AI client holds a drag in the 3D view `name` (`ui.drag {release: false}`), that
+    /// view's input each frame: the button still down where it was left, instead of the real
+    /// mouse (which would end the drag).
+    func heldViewportInput(_ name: String, dt: Float) -> ViewportInput? {
+        guard let held = heldViewportPointer, held.viewport == name else { return nil }
+        var input = ViewportInput(mousePosition: held.position)
+        input.down = [held.button]
+        input.dt = dt
+        return input
     }
 
     /// A window point (the mouse) in the UI's points, which `uiScale` zooms.
@@ -1806,7 +1827,16 @@ extension EditorApp {
                     future.fail(CommandError.failed("This backend can't read the window back"))
                     return
                 }
-                let rect = panel.content.frame
+                var rect = panel.content.frame
+                if let name = request.viewport {
+                    let widget = name == "scene" ? viewportWidget
+                        : zip(EditorBuilderRegistry.modules, builderTabs).first { $0.0.panelID == name }?.1.viewportWidget
+                    guard let widget, widget.isEffectivelyVisible else {
+                        future.fail(CommandError.failed("The \(name) view isn't showing"))
+                        return
+                    }
+                    rect = widget.frame
+                }
                 guard let cropped = image.cropped(x: Int((rect.x * ui.scale).rounded()), y: Int((rect.y * ui.scale).rounded()),
                                                   width: Int((rect.width * ui.scale).rounded()),
                                                   height: Int((rect.height * ui.scale).rounded())) else {
