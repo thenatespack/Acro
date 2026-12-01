@@ -172,12 +172,16 @@ private struct MeshBuildExpander {
     /// The part `i` and everything below it, copies included, in the frame of its parent.
     private mutating func subtree(_ i: Int) -> [MeshBuildInstance] {
         var source = build.parts[i]
+        // A welded cage draws its mirror image itself (MeshBuildCage.swift) and makes no copies:
+        // its children aren't mirrored with it (give them their own mirror).
+        let welds = source.weldsMirror
+        if welds { source.cageWeldAxes = source.mirror?.axes ?? [] }
         source.mirror = nil
         source.repetition = nil
         let below = (children[i] ?? []).flatMap { subtree($0) }
         let repetition = build.parts[i].repetition
         let count = min(max(repetition?.count ?? 1, 1), MeshBuildRepeat.maxCount)
-        let mirrorAxes = build.parts[i].mirror?.axes ?? []
+        let mirrorAxes = welds ? [] : build.parts[i].mirror?.axes ?? []
         // Every combination of the mirror axes (none first), as x/y/z bit masks.
         let masks = (0..<8).filter { mask in MeshBuildAxis.allCases.enumerated().allSatisfy { bit, axis in
             mask & (1 << bit) == 0 || mirrorAxes.contains(axis) } }

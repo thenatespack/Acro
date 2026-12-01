@@ -46,6 +46,9 @@ extension MeshBuildPart {
         case .group: return nil
         case .sculpt: return sculptGeometry(warnings: &warnings)
         case .foliage: return foliageGeometry(warnings: &warnings)  // MeshBuildFoliage.swift
+        case .cage:  // MeshBuildCage.swift: points in meters as written, smoothed; `size` multiplies them
+            guard let cage = cageGeometry(warnings: &warnings) else { return nil }
+            return finish(cage)
         case .box:
             guard bevel > 0 else { g = .cube(size: 1); break }
             return finish(MeshGeometry.roundedBox(halfExtent: s / 2, radius: bevel, segments: segments))
@@ -227,13 +230,13 @@ public struct MeshBuildImporter: AssetImporter {
 
     public var name: String { BuiltInImporterName.meshBuild }
     public var fileExtensions: [String] { ["meshbuild"] }
-    public var version: Int { 15 }  // 2: mirror and repeat, 3: sculpt, 4: sweep, loft and deform, 5: looks and baked occlusion,
+    public var version: Int { 16 }  // 2: mirror and repeat, 3: sculpt, 4: sweep, loft and deform, 5: looks and baked occlusion,
                                    // 6: sculpt children's looks, sweeps / lofts / deformers in sculpts, 7: edge wear,
                                    // 8: foliage, ribbons, leaf looks, noise budget, 9: edge wear noise in object space,
                                    // 10: sculpt look blending, leaf card variation,
                                    // 11: plant wind, detail levels, impostors, 12: baked occlusion off by default,
                                    // 13: physics materials, 14: triplanar looks, 15: loft spines, sweep up/twist, extrude holes/bevel
-                                   // (an extrude's `bevel` used to be ignored), lathe angle/wall
+                                   // (an extrude's `bevel` used to be ignored), lathe angle/wall, 16: subdivision cages
 
     public func importAsset(_ context: inout ImportContext, settings: NoImportSettings) throws -> ImportedAsset {
         let file: MeshBuild

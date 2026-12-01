@@ -355,6 +355,55 @@ stretch the one projection they pick, as before; the alpha-tested shadow pass, m
 terrain splats and `material` assets still use UVs; a per-part blend sharpness isn't exposed;
 merged far detail levels of plants use the first part's texture offset; each lit mesh draw now
 interpolates three more vec3s (the model matrix), also for non-triplanar materials.
+Subdivision cages (importer version 16; MeshBuildCage.swift, MeshBuildCageSubdivision.swift,
+MeshBuildCage+Sculpt.swift, EngineAssets MeshBuildCageTypes.swift; every key optional, old files
+build byte-identically): shape `cage` with `points` (meters as written, `size` multiplies them),
+`faces` (quads, triangles, n-gons; windings that disagree with their neighbours are flipped with a
+warning, an inside-out closed cage is turned out), `creases` [[a, b, sharpness 0-10]] ([a, b] = 10),
+`cornerPoints`, `levels` 0-4 (default 2), `from` box|sphere|cylinder|plane or {shape, segments}
+and `weld`. Catmull-Clark per OpenSubdiv's Sdc catmark scheme: semi-sharp creases with the
+uniform rule (sharpness - 1 per level, 10 infinite, fractions blend smooth and sharp edge points,
+rule changes blended by `ComputeFractionalWeightAtVertex`'s average of the worn-off sharpness;
+DeRose, Kass & Truong 1998), boundary edges and non-manifold edges infinitely sharp
+(VTX_BOUNDARY_EDGE_ONLY: Sdc's literal default VTX_BOUNDARY_NONE makes boundary faces holes, so
+EDGE_ONLY is the setting OpenSubdiv's Far tutorials use; pointed boundary corners via
+`cornerPoints`), then a projection onto the limit surface (smooth n/(n+5) masks, crease
+1/6-4/6-1/6, corner fixed) with limit normals from Halstead et al.'s tangent masks at smooth
+points and per-sector face normals elsewhere, so normals are hard across edges still sharp after
+the last level. Per-face box UVs in meters (looks re-project and draw triplanar as for sculpts).
+Triangles capped at 60k per part (levels drop with a warning). Cached by inputs. Rigging access:
+`MeshBuildPart.cageMesh(warnings:)` returns `MeshBuildCageMesh` (the welded, oriented `cage`,
+`pointSources` back to file points and mirrors, per-level `stencils`, `vertexPoints`, and
+`weights(ofVertex:)` giving each output vertex as weights of cage points; cage point i is point i
+at every level). Mirror: a cage with `mirror` welds to its mirror image (points on the parent's
+mirror plane, computed through the part's position / rotation / reflection, are shared; faces
+lying in it dropped; points on both sides warn) and makes no mirror copies, so its children need
+their own `mirror`; `weld: false` keeps copies (and copies children). Deform runs on the smooth
+mesh; sculpt children use the mesh field (open cages are left out with a warning). The tools
+(`meshBuild.new` / `set` / `edit`) and the editor write a `from` out as points and faces
+(`MeshBuild.materializingCages()`, size becomes [1, 1, 1]) so agents read them back and edit them.
+Editor: Cage button (a rounded 2x2x2 box cage, written out), Cage rows (levels, weld, crease rows
+a / b / sharpness with Add crease, corner points), viewport: the welded cage's wireframe over the
+smooth surface, creases in orange, a dot per cage point (drag in the camera plane, or select and
+use the Move gizmo; points on a welded mirror plane stay on it; the mirrored half follows since it
+is the same points; toolbar title "Cage point i"; Insert / Delete / reorder are off for cage
+points). Examples: Sports Car (welded half cages for body and canopy, wheel arches from lifted
+ring bottoms, a 1.5 shoulder crease; ~37k triangles) and Fox Head (~19.6k; one 108-point head cage with a
+muzzle, corner-pointed ear cages mirrored with weld false and open inner-ear cages), both checked with
+meshBuild.preview and the Mesh Builder tab (cage wireframe and point dots over the welded body).
+Cages not done: no Chaikin crease rule, semi-sharp (non-infinite) corner sharpness, face-varying
+UVs or hole tags; limit normals at crease and boundary points are averaged face normals per
+sector (not OpenSubdiv's crease tangent masks), and points still smooth-ruled where the final
+level's ring isn't a closed fan of quads keep their level position (not the limit); the
+subdivided surface moves inside the cage, so the spatial checks and bounds see the smooth mesh
+(not the cage); `deform` bends the smooth mesh rather than the cage (fine for bend / taper,
+noise adds no new detail); no box select, multi-point drag, extrude / insert edge loop / delete
+point tools in the viewport (topology is edited in the file: faces name points by index), no
+handle to pick an edge for a crease (number rows only), no per-point mirror ghost dots; a welded
+mirror plane is the parent's plane, so a half cage must sit on it; the UV seams follow the box
+projection; triangle budget fixed at 60k per part; the inspector still shows the unused Segments row on cages;
+the viewport point drag was exercised through the helpers and tests, not by a scripted mouse drag; WebAssembly build not run here (no `%@` or
+String formats in the new files, the `#if os(WASI)` import pattern followed).
 
 ### VFX Builder (`.vfx`)
 
