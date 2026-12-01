@@ -14,6 +14,10 @@ import Foundation
 // - A sculpt's children have no mesh of their own (they are part of the sculpt's surface): a
 //   selected one shows its shape as a wireframe ghost. A sculpt whose children have several looks
 //   draws a mesh per look on nodes under it; clicking one selects the sculpt.
+// - A selected sweep shows its path and point handles, a loft its sections' rings with handles
+//   (MeshBuilderHandles.swift; the toolbar's Insert / Delete / Up / Down act on the selected one),
+//   and a lathe, extrude or profiled sweep opens the 2D profile panel under the view
+//   (MeshBuilderProfileEditor.swift). Each drag is one undo step; the model follows live.
 //
 // The file is the truth: every edit is written as one undo step of the editor (Ctrl+Z), the model
 // reimports, and the workspace rebuilds its copy (also after edits from MCP or other panels).
@@ -44,7 +48,17 @@ public final class MeshBuilderWorkspace {
     private var toolButtons: [EditorTool: Button] = [:]
     private let animateToggle = Checkbox("Animate", kind: .toggleSwitch, name: "meshBuilderAnimate")
     private var root: Entity?
-    private var partEntities: [String: Entity] = [:]
+    private(set) var partEntities: [String: Entity] = [:]
+    /// Path point and loft section handles (MeshBuilderHandles.swift).
+    let handleTool = MeshBuildHandleTool()
+    /// The 2D profile panel under the view, and its editor.
+    let profileEditor = MeshBuildProfileEditor()
+    private let profilePanel = VStack(spacing: 4, padding: EdgeInsets(top: 4, left: 8, bottom: 6, right: 8), name: "meshBuilderProfilePanel")
+    private let profileTitle = Label("Profile", role: .secondary, name: "meshBuilderProfileTitle")
+    private var profileDelete: Button?
+    private let handleBar = HStack(spacing: 4, name: "meshBuilderHandleBar")
+    private let handleTitle = Label("", role: .caption, name: "meshBuilderHandleTitle")
+    private var handleButtons: [String: Button] = [:]
     /// Mirror / repeat copies (shown, not in the file) → the part each comes from.
     private(set) var copySources: [String: String] = [:]
     private var shownRevision = -1
@@ -77,6 +91,7 @@ public final class MeshBuilderWorkspace {
         world.spawn(Name("Environment"), MeshBuildPreviewEnvironment.studio.sceneEnvironment)
         world.addBuiltinAnimationSystems()
         view = VStack(spacing: 0, name: "meshBuilderWorkspace")
+        handleTool.workspace = self
         layOutChrome()
         showEmpty()
     }
@@ -126,6 +141,26 @@ public final class MeshBuilderWorkspace {
             toolButtons[tool] = button
             bar.addChild(button)
         }
+        handleBar.addChild(handleTitle)
+        let handleActions: [(String, String, String, () -> Void)] = [
+            ("Insert", "meshBuilderHandleInsert", "Insert a point (halfway along the curve) or section after the selected one",
+             { [unowned self] in handleTool.insertAfterSelection() }),
+            ("Delete", "meshBuilderHandleDelete", "Delete the selected point or section", { [unowned self] in handleTool.removeSelection() }),
+            ("Up", "meshBuilderHandleUp", "Move the selected point earlier along the path (a section: its shape one place down the axis)",
+             { [unowned self] in handleTool.reorderSelection(by: -1) }),
+            ("Down", "meshBuilderHandleDown", "Move the selected point later along the path (a section: its shape one place up the axis)",
+             { [unowned self] in handleTool.reorderSelection(by: 1) }),
+        ]
+        for (title, name, tooltip, action) in handleActions {
+            let button = Button(title, name: name, action: action)
+            button.tooltip = tooltip
+            button.command = MeshBuildEditCommand.id.rawValue
+            handleButtons[name] = button
+            handleBar.addChild(button)
+        }
+        handleBar.addChild(Separator(.vertical))
+        handleBar.isHidden = true
+        bar.addChild(handleBar)
         let frame = Button("Frame", name: "meshBuilderFrame") { [unowned self] in frameModel() }
         frame.tooltip = "Fit the whole model in the view"
         bar.addChild(frame)
@@ -140,7 +175,27 @@ public final class MeshBuilderWorkspace {
         viewportWidget.style.shrink = 1
         let scroll = ScrollView(sidebar, name: "meshBuilderSidebarScroll")
         scroll.style.width = 340
-        let body = HStack(spacing: 0, alignment: .stretch, name: "meshBuilderBody", [viewportWidget, Separator(.vertical), scroll])
+        let profileBar = HStack(spacing: 6, name: "meshBuilderProfileBar")
+        profileTitle.style.shrink = 1
+        let insert = Button("Insert", name: "meshBuilderProfileInsert") { [unowned self] in profileEditor.insertAfterSelected() }
+        insert.tooltip = "Insert a point halfway along the edge after the selected point (or drag an edge's middle ring)"
+        let delete = Button("Delete", name: "meshBuilderProfileDelete") { [unowned self] in profileEditor.removeSelected() }
+        delete.tooltip = "Delete the selected point (Delete or Backspace)"
+        for button in [insert, delete] { button.command = MeshBuildEditCommand.id.rawValue }
+        profileDelete = delete
+        let snap = Checkbox("Snap to grid", isOn: profileEditor.snaps, name: "meshBuilderProfileSnap") { [unowned self] on in
+            profileEditor.snaps = on
+        }
+        snap.tooltip = "Round dragged points to the grid's step"
+        profileBar.addChildren([profileTitle, Spacer(), insert, delete, snap])
+        profileEditor.style.height = 220
+        profileEditor.onSelectionChange = { [unowned self] in updateProfilePanel() }
+        profilePanel.addChildren([profileBar, profileEditor])
+        profilePanel.isHidden = true
+        let column = VStack(spacing: 0, alignment: .stretch, name: "meshBuilderViewColumn", [viewportWidget, profilePanel])
+        column.style.grow = 1
+        column.style.shrink = 1
+        let body = HStack(spacing: 0, alignment: .stretch, name: "meshBuilderBody", [column, Separator(.vertical), scroll])
         body.style.grow = 1
         body.style.shrink = 1
         view.addChildren([bar, Separator(), body])
@@ -177,7 +232,8 @@ public final class MeshBuilderWorkspace {
         updateToolButtons()
 
         let gizmoTool = isPreviewingAnimation ? nil : transformTool
-        viewport.tools = gizmoTool.map { [$0] } ?? []
+        handleTool.validateSelection()
+        viewport.tools = isPreviewingAnimation ? [] : [handleTool] + (gizmoTool.map { [$0] } ?? [])
         viewport.rect = viewportWidget.isEffectivelyVisible ? viewportWidget.frame : .zero
         if var input, viewportWidget.isEffectivelyVisible {
             // Right-drag orbits here (no fly mode in a model view).
@@ -191,6 +247,9 @@ public final class MeshBuilderWorkspace {
         let dragging = transformTool?.isDragging ?? false
         if wasDragging && !dragging { commitGizmoEdit() }
         wasDragging = dragging
+        builder?.flushLiveEdit()  // a handle or profile drag: the file (and so the model) follows
+        updateHandleBar()
+        updateProfilePanel()
 
         syncSelection()
         windClock = (windClock + max(dt, 0)).truncatingRemainder(dividingBy: 3600)
@@ -239,7 +298,11 @@ public final class MeshBuilderWorkspace {
                 }
             }
         }
-        if !isPreviewingAnimation { transformTool?.draw(into: toolDraw, context: context) }
+        if !isPreviewingAnimation {
+            handleTool.draw(into: gizmos, gizmoDraw: toolDraw, context: context)
+            // A selected point has its own gizmo; the part's waits until it is dropped.
+            if handleTool.selected == nil { transformTool?.draw(into: toolDraw, context: context) }
+        }
         viewportWidget.texture = target?.texture
         viewportWidget.placeholder = target == nil ? "The Mesh Builder needs the GPU to draw" : nil
         viewportWidget.caption = isPreviewingAnimation ? "Animating" : "Right-drag orbits · Shift pans · wheel zooms"
@@ -385,6 +448,41 @@ public final class MeshBuilderWorkspace {
         }
         guard lo.x <= hi.x else { return }
         viewport.frame(Bounds(center: (lo + hi) / 2, halfExtent: pointwiseMax((hi - lo) / 2, Vec3(repeating: 0.1))))
+    }
+
+    // MARK: Handles and the profile panel
+
+    /// The world matrix of part `name` (through its parent chain), nil when it isn't shown.
+    func partMatrix(_ name: String) -> Mat4? {
+        guard let entity = partEntities[name], copySources[name] == nil else { return nil }
+        return world.get(GlobalTransform.self, for: entity)?.matrix ?? world.worldMatrix(of: entity)
+    }
+
+    private func updateHandleBar() {
+        let title = handleTool.selectionTitle
+        handleBar.isHidden = title == nil
+        guard let title else { return }
+        if handleTitle.text != title { handleTitle.text = title }
+        handleButtons["meshBuilderHandleDelete"]?.isEnabled = handleTool.canRemove()
+        handleButtons["meshBuilderHandleUp"]?.isEnabled = handleTool.canReorder(by: -1)
+        handleButtons["meshBuilderHandleDown"]?.isEnabled = handleTool.canReorder(by: 1)
+    }
+
+    private func updateProfilePanel() {
+        profileEditor.builder = builder
+        let part = builder?.selectedPart.flatMap { name in builder?.editingBuild.parts.first { $0.name == name } }
+        let editable = part.flatMap { MeshBuildHandleEdits.profilePoints(of: $0) } != nil && !isPreviewingAnimation
+        profileEditor.partName = editable ? part?.name : nil
+        profilePanel.isHidden = !editable
+        guard editable, let part else { return }
+        let title = switch part.shape {
+        case .lathe: "Profile of \(part.name): radius →, height ↑ (spun around the green axis)"
+        case .extrude: "Outline of \(part.name): x →, y ↑"
+        default: "Section of \(part.name): x across, y up"
+        }
+        if profileTitle.text != title { profileTitle.text = title }
+        profileDelete?.isEnabled = profileEditor.canRemove
+        if let i = profileEditor.selectedPoint, i >= profileEditor.points.count { profileEditor.select(nil) }
     }
 
     // MARK: Helpers
