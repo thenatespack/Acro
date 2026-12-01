@@ -9,6 +9,10 @@ import Foundation
 //   one to select it, then drag the Move gizmo's arrows or planes for one axis or plane.
 // - Loft: the sections' rings and their centers on the axis. Drag a center along the axis to
 //   change `at`; drag the square on a ring's edge to change that `size`.
+// - Cage: the smoothed cage's edges (welded with its mirror image when mirrored) as a wireframe
+//   over the smooth surface, with a dot per point of the file's cage; points drag like path
+//   points (camera plane, or the Move gizmo once selected), and a point on a welded mirror plane
+//   stays on it. The mirror half follows because it is the same points reflected.
 // - The toolbar's Insert / Delete / Up / Down act on the selected point or section. A click
 //   away from the handles drops the handle selection (and picks as usual).
 //
@@ -24,10 +28,20 @@ final class MeshBuildHandleTool: ViewportTool {
         case section(Int)
         /// The edge of a loft section's ring along its size component (0 across, 1 other).
         case sectionSize(Int, Int)
+        /// A cage's point.
+        case cagePoint(Int)
 
         var index: Int {
             switch self {
-            case .pathPoint(let i), .section(let i), .sectionSize(let i, _): i
+            case .pathPoint(let i), .section(let i), .sectionSize(let i, _), .cagePoint(let i): i
+            }
+        }
+
+        /// A point moved freely (camera plane or the Move gizmo).
+        var isPoint: Bool {
+            switch self {
+            case .pathPoint, .cagePoint: true
+            default: false
             }
         }
     }
@@ -96,7 +110,8 @@ final class MeshBuildHandleTool: ViewportTool {
     func target() -> Target? {
         guard let workspace, !workspace.isPreviewingAnimation, let builder = workspace.builder, let name = builder.selectedPart,
               let part = builder.editingBuild.parts.first(where: { $0.name == name }),
-              MeshBuildHandleEdits.pathPoints(of: part) != nil || MeshBuildHandleEdits.sections(of: part) != nil,
+              MeshBuildHandleEdits.pathPoints(of: part) != nil || MeshBuildHandleEdits.sections(of: part) != nil
+                || MeshBuildHandleEdits.cagePoints(of: part) != nil,
               let world = workspace.partMatrix(name) else { return nil }
         let s = part.size
         let size = Vec3(abs(s.x) > 1e-6 ? abs(s.x) : 1, abs(s.y) > 1e-6 ? abs(s.y) : 1, abs(s.z) > 1e-6 ? abs(s.z) : 1)
@@ -126,6 +141,9 @@ final class MeshBuildHandleTool: ViewportTool {
         // A sweep's path, or a loft's spine (whose sections follow below).
         var result = (MeshBuildHandleEdits.pathPoints(of: target.part) ?? []).enumerated().map {
             Handle(kind: .pathPoint($0.offset), position: transform(m, $0.element))
+        }
+        result += (MeshBuildHandleEdits.cagePoints(of: target.part) ?? []).enumerated().map {
+            Handle(kind: .cagePoint($0.offset), position: transform(m, $0.element))
         }
         guard let sections = MeshBuildHandleEdits.sections(of: target.part) else { return result }
         let frames = MeshBuildHandleEdits.sectionFrames(of: target.part)
@@ -181,12 +199,12 @@ final class MeshBuildHandleTool: ViewportTool {
         case .pressed:
             guard !event.modifiers.contains(.alt), let target = target() else { return false }
             // The selected point's gizmo first, then the handles.
-            if isPointSelected(target), case .pathPoint(let i)? = selected?.kind {
+            if isPointSelected(target), let kind = selected?.kind, kind.isPoint {
                 placeProxy(target)
                 gizmo.snapping.isEnabled = context.snapping
                 gizmo.snapping.translateStep = context.snapSteps.translateStep
                 if gizmo.handle(pointer, view: view, world: proxyWorld, selection: [proxy], primary: proxy) != nil {
-                    beginDrag(target, kind: .pathPoint(i), mode: .gizmo)
+                    beginDrag(target, kind: kind, mode: .gizmo)
                     return true
                 }
             }
@@ -228,8 +246,8 @@ final class MeshBuildHandleTool: ViewportTool {
     }
 
     private func isPointSelected(_ target: Target) -> Bool {
-        guard let selected, selected.part == target.name, case .pathPoint = selected.kind else { return false }
-        return true
+        guard let selected, selected.part == target.name else { return false }
+        return selected.kind.isPoint
     }
 
     private func placeProxy(_ target: Target) {
@@ -244,13 +262,14 @@ final class MeshBuildHandleTool: ViewportTool {
         case .pathPoint: "Move Path Point"
         case .section: "Move Section"
         case .sectionSize: "Size Section"
+        case .cagePoint: "Move Cage Point"
         }
         workspace?.builder?.beginLiveEdit(label: label)
     }
 
     private func dragMode(for handle: Handle, target: Target, at point: Vec2, view: ViewportProjection) -> DragMode? {
         switch handle.kind {
-        case .pathPoint:
+        case .pathPoint, .cagePoint:
             let ray = view.ray(through: point)
             guard let hit = intersect(ray, planePoint: handle.position, normal: view.forward) else { return nil }
             return .cameraPlane(plane: handle.position, normal: view.forward, offset: handle.position - hit)
@@ -281,16 +300,14 @@ final class MeshBuildHandleTool: ViewportTool {
         let step = context.snapping ? context.snapSteps.translateStep : 0
         switch drag.mode {
         case .cameraPlane(let plane, let normal, let offset):
-            guard let hit = intersect(view.ray(through: pointer.position), planePoint: plane, normal: normal),
-                  case .pathPoint(let i) = drag.kind else { return }
+            guard let hit = intersect(view.ray(through: pointer.position), planePoint: plane, normal: normal), drag.kind.isPoint else { return }
             var raw = transform(inverse, hit + offset)
             if step > 0 { raw = MeshBuildHandleEdits.snap(raw, step: step) }
-            builder.liveEditPart(drag.part) { MeshBuildHandleEdits.movePathPoint(i, to: raw, in: &$0) }
+            movePoint(drag, to: raw, builder: builder)
         case .gizmo:
             _ = gizmo.handle(pointer, view: view, world: proxyWorld, selection: [proxy], primary: proxy)
-            guard case .pathPoint(let i) = drag.kind, let position = proxyWorld.get(Transform.self, for: proxy)?.position else { return }
-            let raw = transform(inverse, position)
-            builder.liveEditPart(drag.part) { MeshBuildHandleEdits.movePathPoint(i, to: raw, in: &$0) }
+            guard drag.kind.isPoint, let position = proxyWorld.get(Transform.self, for: proxy)?.position else { return }
+            movePoint(drag, to: transform(inverse, position), builder: builder)
         case .line(let origin, let direction, let start, let value, let scale):
             guard let s = lineParameter(view.ray(through: pointer.position), origin: origin, direction: direction, matrix: target.matrix) else { return }
             var v = value + (s - start) * scale
@@ -300,9 +317,18 @@ final class MeshBuildHandleTool: ViewportTool {
                 builder.liveEditPart(drag.part) { MeshBuildHandleEdits.moveSection(i, along: v, in: &$0) }
             case .sectionSize(let i, let k):
                 builder.liveEditPart(drag.part) { MeshBuildHandleEdits.resizeSection(i, component: k, to: max(v, 0), in: &$0) }
-            case .pathPoint:
+            case .pathPoint, .cagePoint:
                 break
             }
+        }
+    }
+
+    /// Moves the dragged path or cage point to `raw` (meters as written).
+    private func movePoint(_ drag: Drag, to raw: Vec3, builder: MeshBuilderView) {
+        switch drag.kind {
+        case .pathPoint(let i): builder.liveEditPart(drag.part) { MeshBuildHandleEdits.movePathPoint(i, to: raw, in: &$0) }
+        case .cagePoint(let i): builder.liveEditPart(drag.part) { MeshBuildHandleEdits.moveCagePoint(i, to: raw, in: &$0) }
+        default: break
         }
     }
 
@@ -314,18 +340,28 @@ final class MeshBuildHandleTool: ViewportTool {
         switch selected.kind {
         case .pathPoint(let i): return "Point \(i + 1) of \(MeshBuildHandleEdits.pathPoints(of: target.part)?.count ?? 0)"
         case .section(let i), .sectionSize(let i, _): return "Section \(i + 1) of \(MeshBuildHandleEdits.sections(of: target.part)?.count ?? 0)"
+        case .cagePoint(let i): return "Cage point \(i) (of 0-\((MeshBuildHandleEdits.cagePoints(of: target.part)?.count ?? 1) - 1))"
         }
     }
 
     /// Whether the selection can be deleted / moved by `step`.
     func canRemove() -> Bool {
         guard let selected, let target = target() else { return false }
+        if case .cagePoint = selected.kind { return false }  // faces name points by index: no removing
         if case .pathPoint = selected.kind { return (MeshBuildHandleEdits.pathPoints(of: target.part)?.count ?? 0) > MeshBuildHandleEdits.minimumPathPoints }
         return (MeshBuildHandleEdits.sections(of: target.part)?.count ?? 0) > MeshBuildHandleEdits.minimumSections
     }
 
+    /// Whether Insert works on the selection (not on cage points).
+    func canInsert() -> Bool {
+        guard let selected else { return false }
+        if case .cagePoint = selected.kind { return false }
+        return true
+    }
+
     func canReorder(by step: Int) -> Bool {
         guard let selected, let target = target() else { return false }
+        if case .cagePoint = selected.kind { return false }
         let count = if case .pathPoint = selected.kind { MeshBuildHandleEdits.pathPoints(of: target.part)?.count ?? 0 } else {
             MeshBuildHandleEdits.sections(of: target.part)?.count ?? 0
         }
@@ -357,6 +393,7 @@ final class MeshBuildHandleTool: ViewportTool {
     /// One undo step changing the selected part; `change` returns the handle to select after it.
     private func edit(label: (Kind) -> String, _ change: (Kind, inout MeshBuildPart) -> Kind?) {
         guard drag == nil, let selected, let builder = workspace?.builder, builder.selectedPart == selected.part else { return }
+        if case .cagePoint = selected.kind { return }
         var next: Kind?
         builder.updatePart(selected.part, label: label(selected.kind)) { part in next = change(selected.kind, &part) }
         if let next { self.selected = (selected.part, next) }
@@ -383,6 +420,19 @@ final class MeshBuildHandleTool: ViewportTool {
             // Thin lines between the control points, so the order reads where the curve passes near them.
             overlay.polyline(points.map { transform(m, $0) }, closed: MeshBuildHandleEdits.pathIsClosed(target.part),
                              color: Vec4(1, 1, 1, 0.25), style: DebugDraw.Style(width: 1, depth: .onTop))
+        }
+        if let wire = MeshBuildHandleEdits.cageWireframe(of: target.part), let world = workspace?.partMatrix(target.name) {
+            // The cage over the smooth surface (its points are already scaled by size).
+            let cageLine = DebugDraw.Style(width: 1, depth: .onTop)
+            let points = wire.points.map { transform(world, $0) }
+            for (a, b) in wire.edges { overlay.polyline([points[a], points[b]], color: Vec4(0.55, 0.9, 1, 0.55), style: cageLine) }
+            let creased = target.part.creases ?? []
+            let size = target.part.size
+            let raw = MeshBuildHandleEdits.cagePoints(of: target.part) ?? []
+            for c in creased where raw.indices.contains(c.a) && raw.indices.contains(c.b) {
+                let color = Vec4(1, 0.45, 0.3, 0.6 + 0.04 * min(c.sharpness, 10))
+                overlay.polyline([transform(world, raw[c.a] * size), transform(world, raw[c.b] * size)], color: color, style: line)
+            }
         }
         if let sections = MeshBuildHandleEdits.sections(of: target.part) {
             let axis = MeshBuildHandleEdits.loftAxis(target.part)

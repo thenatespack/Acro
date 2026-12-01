@@ -141,6 +141,67 @@ enum MeshBuildHandleEdits {
         return lerp(b1, b2, t1, t2)
     }
 
+    // MARK: Cage points
+
+    /// A cage's editable points (meters as written; a cage still on `from` gives its ready-made
+    /// points, in the unit box that `size` stretches), nil when the part isn't a cage.
+    static func cagePoints(of part: MeshBuildPart) -> [Vec3]? {
+        guard part.shape == .cage else { return nil }
+        return part.points ?? MeshBuildCage.start(part.from ?? MeshBuildCageStart()).points
+    }
+
+    /// The part as the viewport draws it: with its weld axes set like the expansion sets them.
+    static func cageForDrawing(_ part: MeshBuildPart) -> MeshBuildPart {
+        var part = part
+        if part.weldsMirror { part.cageWeldAxes = part.mirror?.axes ?? [] }
+        return part
+    }
+
+    /// The smoothed cage's edges (points in the part's space, meters with `size` applied): the
+    /// welded cage when the part welds to its mirror image.
+    static func cageWireframe(of part: MeshBuildPart) -> (points: [Vec3], edges: [(Int, Int)])? {
+        guard part.shape == .cage else { return nil }
+        var ignored: [String] = []
+        guard let mesh = cageForDrawing(part).cageMesh(warnings: &ignored) else { return nil }
+        return (mesh.cage.points, mesh.cage.edges)
+    }
+
+    /// Moves cage point `i` to `p` (raw: before `size`). A cage on `from` is written out first
+    /// (its points in meters, size [1, 1, 1]). A point on a welded mirror plane stays on it.
+    static func moveCagePoint(_ i: Int, to p: Vec3, in part: inout MeshBuildPart) {
+        guard part.shape == .cage else { return }
+        var p = p
+        if part.points == nil {
+            let size = Vec3(abs(part.size.x), abs(part.size.y), abs(part.size.z))
+            part = part.materializingCage()
+            p *= size
+        }
+        guard var points = part.points, points.indices.contains(i) else { return }
+        let s = Vec3(abs(part.size.x), abs(part.size.y), abs(part.size.z))
+        let scale = Vec3(s.x > 1e-6 ? s.x : 1, s.y > 1e-6 ? s.y : 1, s.z > 1e-6 ? s.z : 1)
+        let drawn = cageForDrawing(part)
+        let extent = max(Bounds(enclosing: points.map { $0 * scale }).halfExtent.max() * 2, 1e-3)
+        for plane in drawn.cageWeldPlanes {
+            let before = dot(plane.normal, points[i] * scale) + plane.offset
+            guard abs(before) <= extent * 1e-4 + 1e-5 else { continue }
+            let q = p * scale
+            p = (q - plane.normal * (dot(plane.normal, q) + plane.offset)) / scale
+        }
+        points[i] = p
+        part.points = points
+    }
+
+    /// Point `i`'s crease state: whether it is a corner point.
+    static func isCornerPoint(_ i: Int, of part: MeshBuildPart) -> Bool { part.cornerPoints?.contains(i) ?? false }
+
+    /// Makes point `i` a corner point or not.
+    static func setCornerPoint(_ i: Int, _ on: Bool, in part: inout MeshBuildPart) {
+        var corners = part.cornerPoints ?? []
+        corners.removeAll { $0 == i }
+        if on { corners.append(i) }
+        part.cornerPoints = corners.isEmpty ? nil : corners.sorted()
+    }
+
     // MARK: Loft sections
 
     /// The fewest sections a loft keeps.

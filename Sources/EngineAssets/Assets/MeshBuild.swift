@@ -73,6 +73,10 @@ public enum MeshBuildShape: String, Codable, CaseIterable, Sendable {
     /// Leaf cards (a leaf `look`) filling the ellipsoid of `size`, or growing `on` other parts:
     /// tree crowns, shrubs, grass, flowers, ivy. See MeshBuildFoliage.swift and `MeshBuildPart.foliageDoc`.
     case foliage
+    /// A low-poly cage of `points` and `faces` smoothed by Catmull-Clark subdivision, with
+    /// `creases` for hard edges: car bodies, shells, creature heads and torsos. See
+    /// EngineMeshBuild/MeshBuildCage.swift and `MeshBuildPart.cageDoc`.
+    case cage
 }
 
 /// One shape of a mesh build: geometry, placement in its parent and its look.
@@ -220,6 +224,25 @@ public struct MeshBuildPart: Codable, Equatable, Sendable {
     /// A `lathe` drawn as a shell this many meters thick inside its profile (a pot, a cup, a bowl).
     public var wall: Float? = nil
 
+    // Cages (EngineMeshBuild/MeshBuildCage.swift). Not in `init`'s parameters: set them after.
+    /// A `cage`'s points, `[x, y, z]` meters in the part's space (`size` multiplies them).
+    public var points: [Vec3]? = nil
+    /// A `cage`'s faces: each a list of point indices (3 or more, counter-clockwise seen from outside).
+    public var faces: [[Int]]? = nil
+    /// A `cage`'s creased edges (`[a, b, sharpness 0-10]`).
+    public var creases: [MeshBuildCrease]? = nil
+    /// A `cage`'s subdivision levels (0...4, nil: 2).
+    public var levels: Int? = nil
+    /// A `cage`'s points that stay sharp corners.
+    public var cornerPoints: [Int]? = nil
+    /// A ready-made cage used while `points` is unset.
+    public var from: MeshBuildCageStart? = nil
+    /// Whether a mirrored `cage` joins its mirror image into one surface at the mirror plane (nil: true).
+    public var weld: Bool? = nil
+    /// Not in the file: the mirror axes a cage is welded across (set by `MeshBuild.expansion()`,
+    /// which then makes no mirror copies of it).
+    public var cageWeldAxes: [MeshBuildAxis] = []
+
     public static var fieldHints: [String: FieldHints] {
         ["parent": FieldHints(tooltip: "The part this one is attached to (moves with it)"),
          "rotation": FieldHints(step: 1, tooltip: "Degrees"),
@@ -255,6 +278,10 @@ public struct MeshBuildPart: Codable, Equatable, Sendable {
          // Shape options: edited in the Mesh Builder's own rows (MeshBuilderView+ShapeOptions.swift).
          "up": FieldHints(hidden: true), "twist": FieldHints(hidden: true), "holes": FieldHints(hidden: true),
          "chamfer": FieldHints(hidden: true), "angle": FieldHints(hidden: true), "wall": FieldHints(hidden: true),
+         // Cages: edited with the viewport's point handles and the Mesh Builder's Cage rows.
+         "points": FieldHints(hidden: true), "faces": FieldHints(hidden: true), "creases": FieldHints(hidden: true),
+         "levels": FieldHints(hidden: true), "cornerPoints": FieldHints(hidden: true), "from": FieldHints(hidden: true),
+         "weld": FieldHints(hidden: true),
          "groom": FieldHints(tooltip: "A .groom file: fur or hair grown on this part")]
     }
 
@@ -325,6 +352,8 @@ public struct MeshBuildPart: Codable, Equatable, Sendable {
         case physicsMaterial
         // Shape options.
         case up, twist, holes, chamfer, angle, wall
+        // Cages.
+        case points, faces, creases, levels, cornerPoints, from, weld
     }
 
     /// Every key is optional.
@@ -392,6 +421,14 @@ public struct MeshBuildPart: Codable, Equatable, Sendable {
         chamfer = (try? c.decodeIfPresent(Bool.self, forKey: .chamfer)) ?? nil
         angle = (try? c.decodeIfPresent(Float.self, forKey: .angle)) ?? nil
         wall = (try? c.decodeIfPresent(Float.self, forKey: .wall)) ?? nil
+        // Cages: lenient, a value of the wrong type reads as unset.
+        points = (try? c.decodeIfPresent([Vec3].self, forKey: .points)) ?? nil
+        faces = (try? c.decodeIfPresent([[Int]].self, forKey: .faces)) ?? nil
+        creases = (try? c.decodeIfPresent([MeshBuildCrease].self, forKey: .creases)) ?? nil
+        levels = (try? c.decodeIfPresent(Int.self, forKey: .levels)) ?? nil
+        cornerPoints = (try? c.decodeIfPresent([Int].self, forKey: .cornerPoints)) ?? nil
+        from = (try? c.decodeIfPresent(MeshBuildCageStart.self, forKey: .from)) ?? nil
+        weld = (try? c.decodeIfPresent(Bool.self, forKey: .weld)) ?? nil
     }
 
     /// The part's local transform (its size is in the mesh, not the scale).

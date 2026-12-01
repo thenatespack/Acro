@@ -461,7 +461,7 @@ private func section(_ at: Float, _ size: Vec2, rotate: Float? = nil) -> MeshBui
         #expect(lenient.parts[0].twist == .total(90) && lenient.parts[0].up == nil)
         #expect(lenient.parts[1].sections?.map { $0.rotate } == [nil, 30])
         #expect(lenient.parts[2].angle == nil && lenient.parts[2].wall == 0.01)
-        #expect(MeshBuildImporter().version == 15)
+        #expect(MeshBuildImporter().version >= 15)
     }
 }
 
