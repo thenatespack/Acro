@@ -463,6 +463,7 @@ public final class MeshBuilderWorkspace {
         handleBar.isHidden = title == nil
         guard let title else { return }
         if handleTitle.text != title { handleTitle.text = title }
+        handleButtons["meshBuilderHandleInsert"]?.isEnabled = handleTool.canInsert()
         handleButtons["meshBuilderHandleDelete"]?.isEnabled = handleTool.canRemove()
         handleButtons["meshBuilderHandleUp"]?.isEnabled = handleTool.canReorder(by: -1)
         handleButtons["meshBuilderHandleDown"]?.isEnabled = handleTool.canReorder(by: 1)
