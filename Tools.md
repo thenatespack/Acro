@@ -51,20 +51,47 @@ Curves not done: no per-point twist or roll along a sweep (the frame is rotation
 spine such as a banana or a swan neck; bend it with `deform` instead); deformers always work
 along the part's Y (no bend or taper along X or Z; rotate the part instead); bend has no
 `center`/range (it bends the whole height); noise is isotropic (no stretched bark grain); UVs are
-stretched by deformers; no self-intersection warning for sweeps that cross themselves; the
-editor has no viewport handles for path points or sections (number rows only, no insert or
-reorder); deformed parts are rebuilt on every check (no geometry cache), so a build with many
+stretched by deformers; no self-intersection warning for sweeps that cross themselves (viewport
+handles: see "Handles and profile panel" below); deformed parts are rebuilt on every check (no geometry cache), so a build with many
 large noisy parts takes a second or so to check in release.
 Not done: no warning for rotations that make no visible difference (round shapes); spatial checks
 use rest-pose AABBs, so a rotated part's box can hide a small gap and parts that collide only
 while animating aren't caught; `bounds` in a posed preview are still the rest pose's; preview
-labels overlap when part centers line up. Bevel on extrude; a 2D profile editor in the viewport
-(number rows only, no insert or reorder); partial-angle or thin-shell lathes, extrude holes;
+labels overlap when part centers line up. Bevel on extrude (2D profile panel: see "Handles and
+profile panel" below); partial-angle or thin-shell lathes, extrude holes;
 open lathe ends on the axis use the slant normal; lathe caps use lathe
 UVs; the 40° sharp-edge threshold is fixed. No `mirrorName` key (naming rule is fixed); renaming
 a source doesn't rename tracks or `partColors` that name its copies explicitly; a drag starting
 on a copy may move it for that one drag before selection jumps to the source; mirrored textures
 read backwards.
+Handles and profile panel (Mesh Builder tab): a selected sweep or ribbon shows its path as a line
+(the same centripetal spline, or straight segments) through its parent chain, mirror / repeat
+copies excluded, with a dot per point; drag a dot to move the point in the camera's plane, or
+click it and drag the Move gizmo's arrows / planes for one axis or plane (snapping follows the
+toolbar). A selected loft shows each section's ring (superellipse or profile) and a dot at its
+center on the axis (drag along the axis: `at`) and a square on the ring's edge per size component
+(drag: `size`; a section shrunk to a point keeps its squares a little way out). The toolbar shows
+"Point 2 of 5" / "Section 3 of 4" with Insert (after the selection: halfway along the curve,
+or one step past an open end; a section halfway in position, size and roundness), Delete, Up
+and Down (a point swaps along the path with its taper; a section trades its shape with its
+neighbour, both keeping their positions on the axis). A lathe, extrude or profiled sweep opens a
+2D profile panel under the view: grid fitted to the profile (lathe: the axis and the mirrored
+silhouette), drag points, drag the ring at an edge's middle to insert a point there, Delete /
+Backspace or the Delete button, Insert, and a Snap to grid toggle (off by default: points round
+to 0.1 mm; on: to the grid's round step; lathe radii stay ≥ 0). Each drag (or insert-and-drag) and each button is one undo step; while
+dragging, the file is written live at most 12 times a second without undo steps
+(`MeshBuilderView.beginLiveEdit` / `flushLiveEdit` / `endLiveEdit`,
+`EditorSession.applyMeshBuild(_:to:label:previous:)`), so the model and number rows follow.
+Points are read and written only through `MeshBuildHandleEdits` (MeshBuildHandleEdits.swift).
+Handles / profile panel not done: no handles in the viewport for profiles (the panel only), for
+per-point `radii` (the × rows), deformers or a loft section's own `profile` points; no box
+select or multi-point drag; no Esc to cancel a handle drag (`cancelDrag` exists but the tab has
+no Esc hook); no keyboard shortcuts for Insert / Delete / reorder in the viewport (buttons
+only; Delete / Backspace work in the profile panel); the profile panel can't zoom or pan (it
+refits to the profile after each drag) and doesn't reorder points; handles of a sweep that is a
+sculpt child are drawn on its pivot, but the live preview remeshes the whole sculpt (slow for
+large sculpts: the live writes are throttled, not cheaper); a loft `path` (being added) needs
+`MeshBuildHandleEdits.pathPoints` taught about it and section rings placed along it.
 Sculpts: shape `sculpt` combines its subtree as signed distance fields in file order (child
 `blend` add/subtract/intersect, `smooth` m), sculpt `resolution` (cells on the longest side,
 8-128, default 64) and `noise` {amount, scale, seed} (intersects trim cleanly). Every solid shape
