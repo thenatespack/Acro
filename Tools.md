@@ -438,8 +438,13 @@ smooth surface, creases in orange, a dot per cage point (drag in the camera plan
 use the Move gizmo; points on a welded mirror plane stay on it; the mirrored half follows since it
 is the same points; toolbar title "Cage point i"; Insert / Delete / reorder are off for cage
 points). Examples: Sports Car (welded half cages for body and canopy, wheel arches from lifted
-ring bottoms, a 1.5 shoulder crease; ~37k triangles) and Fox Head (~19.6k; one 108-point head cage with a
-muzzle, corner-pointed ear cages mirrored with weld false and open inner-ear cages), both checked with
+ring bottoms, a 1.5 shoulder crease; ~37k triangles) and Fox Head (~22k; one 96-point head cage, rings
+front to back from a round skull into a pointed snout with a narrower crown; thick corner-pointed
+ear cages sunk into the skull, mirrored with weld false, with inner-ear cages; pointed cheek-tuft
+cages). The first Fox Head showed dark smudges where the ears met the head: not normals (the head
+alone rendered clean) and not AO (they stayed with ao off) but the thin ears' base rings and caps
+poking out through the skull at a grazing angle, their downward faces dark; the rebuilt ears sit
+well inside the head, both checked with
 meshBuild.preview and the Mesh Builder tab (cage wireframe and point dots over the welded body).
 Cages not done: no Chaikin crease rule, semi-sharp (non-infinite) corner sharpness, face-varying
 UVs or hole tags; limit normals at crease and boundary points are averaged face normals per
