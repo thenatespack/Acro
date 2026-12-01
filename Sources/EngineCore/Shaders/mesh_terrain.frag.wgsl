@@ -1,6 +1,6 @@
 // Generated from mesh_terrain.frag by Scripts/compile-shaders.sh — do not edit.
 // Edit the GLSL and rerun the script (needs glslc, spirv-cross, spirv-opt and naga-cli).
-// spirv-fnv1a64: 3bcdea22e7cd956f
+// spirv-fnv1a64: e2f406ae48f4e614
 // glsl-fnv1a64: a99dffffb0ba0ac6
 
 diagnostic(off, derivative_uniformity);
@@ -67,6 +67,7 @@ struct type_56 {
     member_4: vec4<f32>,
     member_5: vec4<f32>,
     member_6: vec4<f32>,
+    member_7: vec4<f32>,
 }
 
 struct FragmentOutput {

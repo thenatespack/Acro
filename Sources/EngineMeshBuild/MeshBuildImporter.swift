@@ -218,12 +218,12 @@ public struct MeshBuildImporter: AssetImporter {
 
     public var name: String { BuiltInImporterName.meshBuild }
     public var fileExtensions: [String] { ["meshbuild"] }
-    public var version: Int { 13 }  // 2: mirror and repeat, 3: sculpt, 4: sweep, loft and deform, 5: looks and baked occlusion,
+    public var version: Int { 14 }  // 2: mirror and repeat, 3: sculpt, 4: sweep, loft and deform, 5: looks and baked occlusion,
                                    // 6: sculpt children's looks, sweeps / lofts / deformers in sculpts, 7: edge wear,
                                    // 8: foliage, ribbons, leaf looks, noise budget, 9: edge wear noise in object space,
                                    // 10: sculpt look blending, leaf card variation,
                                    // 11: plant wind, detail levels, impostors, 12: baked occlusion off by default,
-                                   // 13: physics materials
+                                   // 13: physics materials, 14: triplanar looks
 
     public func importAsset(_ context: inout ImportContext, settings: NoImportSettings) throws -> ImportedAsset {
         let file: MeshBuild
@@ -288,6 +288,8 @@ public struct MeshBuildImporter: AssetImporter {
             let texture = resolve(part.texture, kind: "texture", part: part.name, &context)
             let look = part.resolvedLook.map { lookTextures.references($0, wear: part.wear, &asset, &namer, &context) }
             var material = Self.material(for: part, texture: texture, look: look, geometry: geometry)
+            // Projected in the shader as the UVs were (a blend layer as the piece it covers: MeshBuildImporter+Looks.swift).
+            if look != nil { material.triplanar = build.parts[pieces.layerSurfaces[i]?.piece ?? i].triplanarMapping }
             if let leaf = part.resolvedLeafLook {
                 material = Self.leafMaterial(for: part, texture: texture, leaf: leafTextures.references(leaf, &asset, &namer, &context))
             }

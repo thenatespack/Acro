@@ -1,6 +1,6 @@
 // Generated from mesh_terrain.frag by Scripts/compile-shaders.sh — do not edit.
 // Edit the GLSL and rerun the script (needs glslc and spirv-cross).
-// spirv-fnv1a64: 3bcdea22e7cd956f
+// spirv-fnv1a64: e2f406ae48f4e614
 // glsl-fnv1a64: a99dffffb0ba0ac6
 
 #pragma clang diagnostic ignored "-Wmissing-prototypes"
@@ -171,6 +171,7 @@ struct _2239
     float4 _m4;
     float4 _m5;
     float4 _m6;
+    float4 _m7;
 };
 
 constant spvUnsafeArray<float3, 4> _868 = spvUnsafeArray<float3, 4>({ float3(1.0, 0.449999988079071044921875, 0.449999988079071044921875), float3(0.449999988079071044921875, 1.0, 0.449999988079071044921875), float3(0.5, 0.60000002384185791015625, 1.0), float3(1.0, 1.0, 0.4000000059604644775390625) });
