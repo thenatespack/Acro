@@ -96,9 +96,11 @@ extension EditorSession {
 
     /// Replaces the contents of the mesh build `id` as one undo step (undo writes the old
     /// contents back; placed copies follow). Returns the import's warnings, nil on failure.
+    /// `previous`: what undo writes back, when the file already holds a live preview of the edit
+    /// (a drag in the Mesh Builder writes the file as it goes; the step undoes to where it began).
     @discardableResult
-    public func applyMeshBuild(_ build: MeshBuild, to id: AssetID, label: String = "Edit Mesh Build") -> [String]? {
-        guard let assets, let old = assets.meshBuild(of: id) else {
+    public func applyMeshBuild(_ build: MeshBuild, to id: AssetID, label: String = "Edit Mesh Build", previous: MeshBuild? = nil) -> [String]? {
+        guard let assets, let old = previous ?? assets.meshBuild(of: id) else {
             log.error("\(label): \(id) isn't a readable .meshbuild file")
             return nil
         }
