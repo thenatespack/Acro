@@ -77,8 +77,8 @@ and Down (a point swaps along the path with its taper; a section trades its shap
 neighbour, both keeping their positions on the axis). A lathe, extrude or profiled sweep opens a
 2D profile panel under the view: grid fitted to the profile (lathe: the axis and the mirrored
 silhouette), drag points, drag the ring at an edge's middle to insert a point there, Delete /
-Backspace or the Delete button, Insert, and a Snap to grid toggle (the grid's round step;
-lathe radii stay ≥ 0). Each drag (or insert-and-drag) and each button is one undo step; while
+Backspace or the Delete button, Insert, and a Snap to grid toggle (off by default: points round
+to 0.1 mm; on: to the grid's round step; lathe radii stay ≥ 0). Each drag (or insert-and-drag) and each button is one undo step; while
 dragging, the file is written live at most 12 times a second without undo steps
 (`MeshBuilderView.beginLiveEdit` / `flushLiveEdit` / `endLiveEdit`,
 `EditorSession.applyMeshBuild(_:to:label:previous:)`), so the model and number rows follow.
