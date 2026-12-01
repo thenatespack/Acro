@@ -98,18 +98,21 @@ extension MeshGeometry {
         let hz = depth / 2
         var bevel = rawBevel.isFinite ? min(max(rawBevel, 0), hz) : 0
         let miters = loops.map(miterVectors)
-        func fits(_ b: Float) -> Bool {
+        // The caps are the loops inset by the bevel, triangulated again (cuts to holes may land
+        // elsewhere); the inset loops must keep their winding and stay apart.
+        func insetCaps(_ b: Float) -> [(Int, Int, Int)]? {
+            guard b > 0 else { return triangles }
             let inset = zip(loops, miters).map { loop, m in zip(loop, m).map { $0 - $1 * b } }
             for (loop, original) in zip(inset, loops) {
-                if (doubleSignedArea(loop) > 0) != (doubleSignedArea(original) > 0) || polygonSelfIntersects(loop) { return false }
+                if (doubleSignedArea(loop) > 0) != (doubleSignedArea(original) > 0) || polygonSelfIntersects(loop) { return nil }
             }
-            let points = inset.flatMap { $0 }
-            return triangles.allSatisfy { a, b, c in
-                let p = points[a], q = points[b], r = points[c]
-                return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x) > 0
-                    || abs((all[b].x - all[a].x) * (all[c].y - all[a].y) - (all[b].y - all[a].y) * (all[c].x - all[a].x)) < 1e-12
+            for i in inset.indices {
+                for j in inset.indices where j > i { if loopsTouch(inset[i], inset[j]) { return nil } }
+                if i > 0, !pointInPolygon(inset[i][0], inset[0]) { return nil }
             }
+            return triangulate(outer: inset[0], holes: Array(inset.dropFirst()))
         }
+        func fits(_ b: Float) -> Bool { insetCaps(b) != nil }
         if bevel > 0, !fits(bevel) {
             var b = bevel
             for _ in 0..<8 where !fits(b) { b /= 2 }
@@ -123,6 +126,7 @@ extension MeshGeometry {
         let hi = outer.reduce(Vec2(repeating: -.infinity)) { pointwiseMax($0, $1) }
         let size = pointwiseMax(hi - lo, Vec2(1e-6, 1e-6))
         let insetPoints = zip(loops, miters).flatMap { loop, m in zip(loop, m).map { $0 - $1 * bevel } }
+        let capTriangles = insetCaps(bevel) ?? triangles
         // Caps: the front faces +Z, the back -Z (reversed, U mirrored), inset by the bevel.
         for front in [true, false] {
             let base = UInt32(g.vertices.count)
@@ -131,7 +135,7 @@ extension MeshGeometry {
                 g.vertices.append(MeshVertex(position: Vec3(q.x, q.y, front ? hz : -hz), normal: Vec3(0, 0, front ? 1 : -1),
                                              uv: Vec2(front ? t.x : 1 - t.x, 1 - t.y)))
             }
-            for (a, b, c) in triangles {
+            for (a, b, c) in capTriangles {
                 g.indices += front ? [base + UInt32(a), base + UInt32(b), base + UInt32(c)]
                                    : [base + UInt32(a), base + UInt32(c), base + UInt32(b)]
             }

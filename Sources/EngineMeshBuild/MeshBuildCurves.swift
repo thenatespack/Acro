@@ -438,10 +438,10 @@ extension MeshGeometry {
     /// from the one before with as little turning as possible, so a tube never twists or flips.
     /// The first `up` is the world's up (or -Z when the path starts vertically); a loop spreads
     /// the mismatch where it closes evenly along its length.
-    static func frame(_ samples: inout [PathSample], closed: Bool) {
+    static func frame(_ samples: inout [PathSample], closed: Bool, reference start: Vec3? = nil) {
         guard let first = samples.first else { return }
         let t0 = first.tangent
-        let reference = abs(t0.y) > 0.999 ? Vec3(0, 0, -1) : Vec3(0, 1, 0)
+        let reference = start ?? (abs(t0.y) > 0.999 ? Vec3(0, 0, -1) : Vec3(0, 1, 0))
         samples[0].up = normalize(reference - t0 * dot(reference, t0))
         for i in 0..<samples.count - 1 {
             let r = samples[i].up, t = samples[i].tangent, t1 = samples[i + 1].tangent

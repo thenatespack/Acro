@@ -51,7 +51,7 @@ extension MeshBuildPart {
     }
 
     /// A loft's `twist` in degrees, if it is one number.
-    var loftTwist: Float? {
+    public var loftTwist: Float? {
         if case .total(let degrees) = twist { return degrees }
         return nil
     }
@@ -165,9 +165,9 @@ struct LoftSpine {
         }
         var s = MeshGeometry.smoothSamples(points, scales: Array(repeating: 1, count: points.count), closed: false, ringStep: ringStep)
         guard s.count >= 2 else { return nil }
-        MeshGeometry.frame(&s, closed: false)
-        // A path that starts straight up keeps an axis-y loft's sections ([x, z]) instead of a sweep's.
-        if up == nil, s[0].tangent.y > 0.999 { for i in s.indices { s[i].up = -s[i].up } }
+        // A path that starts mostly up (or down) keeps an axis-y loft's sections ([x, z]) instead of a sweep's.
+        let t0 = s[0].tangent
+        MeshGeometry.frame(&s, closed: false, reference: abs(t0.y) > 0.7 ? Vec3(0, 0, t0.y > 0 ? 1 : -1) : nil)
         if up != nil {
             MeshGeometry.orient(&s, up: up, twist: nil, pointCount: points.count, closed: false, shape: "loft", warnings: &warnings)
         }
@@ -202,5 +202,57 @@ struct LoftSpine {
     func stops(from a: Float, to b: Float) -> [Float] {
         guard b - a > 1e-6 else { return [] }
         return lengths.filter { $0 > a + 1e-5 && $0 < b - 1e-5 }.map { ($0 - a) / (b - a) }
+    }
+}
+
+/// Where a loft section sits, in the part's space before `size` (meters as written): its center,
+/// the directions its [across, other] run (turned by its `rotate` and the loft's `twist`) and the
+/// direction of travel. `metersPerAt` is how far one unit of the section's `at` moves it (1 on an
+/// axis, the path's length on a spine). For editors drawing and dragging sections.
+public struct MeshBuildSectionFrame: Equatable, Sendable {
+    public var center: Vec3
+    public var across: Vec3
+    public var other: Vec3
+    public var forward: Vec3
+    public var metersPerAt: Float
+}
+
+extension MeshBuildPart {
+    /// Each loft section's frame, in file order (empty for other shapes or a spine that can't be built).
+    public var loftSectionFrames: [MeshBuildSectionFrame] {
+        guard shape == .loft, let sections, !sections.isEmpty else { return [] }
+        let axis = axis ?? .y
+        var ignored: [String] = []
+        var spine: LoftSpine?
+        if let path {
+            guard let built = LoftSpine(path, up: up, ringStep: 1, warnings: &ignored) else { return [] }
+            spine = built
+        }
+        let alongs = sections.map { $0.at.split(axis).along }.filter(\.isFinite)
+        let lo = alongs.min() ?? 0, hi = alongs.max() ?? 1
+        let total = loftTwist.map { $0.isFinite ? $0 : 0 } ?? 0
+        let (au, av) = axis.sectionAxes
+        var eu = Vec3.zero, ev = Vec3.zero, ea = Vec3.zero
+        eu[au] = 1
+        ev[av] = 1
+        ea[axis.index] = 1
+        // The same sense as the mesh: right-handed about the axis or the direction of travel.
+        let sign: Float = spine == nil && dot(cross(eu, ev), ea) > 0 ? 1 : -1
+        return sections.map { section in
+            let (rawAlong, offset) = section.at.split(axis)
+            let along = rawAlong.isFinite ? rawAlong : 0
+            var degrees = section.rotate.map { $0.isFinite ? $0 : 0 } ?? 0
+            degrees += total * (along - lo) / max(hi - lo, 1e-6)
+            let a = degrees * sign * .pi / 180, c = cosf(a), s = sinf(a)
+            var center = ea * along + eu * offset.x + ev * offset.y
+            var right = eu, up = ev, forward = ea, scale: Float = 1
+            if let spine {
+                let f = spine.frame(at: min(max(along, 0), 1) * spine.length)
+                (right, up, forward, scale) = (f.right, f.up, f.tangent, spine.length)
+                center = f.position + right * offset.x + up * offset.y
+            }
+            return MeshBuildSectionFrame(center: center, across: right * c + up * s, other: up * c - right * s, forward: forward,
+                                         metersPerAt: scale)
+        }
     }
 }

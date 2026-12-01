@@ -46,9 +46,7 @@ examples (sailboat, gnarled tree, desk lamp). Importer version 3.
 Merged with sculpt: the curves' straight-segments switch is `straight: true` (not `smooth`, which
 is a sculpt child's melt radius). (Sweeps, lofts and deformed children now work in sculpts: see
 "Sculpt looks and mesh fields" below.)
-Curves not done: no per-point twist or roll along a sweep (the frame is rotation-minimizing only, no
-`up` hint); loft sections can't rotate (every section is perpendicular to the axis, so no curved
-spine such as a banana or a swan neck; bend it with `deform` instead); deformers always work
+Curves not done: (twist, `up`, loft spines and section turns: see "Shape options" below); deformers always work
 along the part's Y (no bend or taper along X or Z; rotate the part instead); bend has no
 `center`/range (it bends the whole height); noise is isotropic (no stretched bark grain); UVs are
 stretched by deformers; no self-intersection warning for sweeps that cross themselves (viewport
@@ -57,9 +55,8 @@ large noisy parts takes a second or so to check in release.
 Not done: no warning for rotations that make no visible difference (round shapes); spatial checks
 use rest-pose AABBs, so a rotated part's box can hide a small gap and parts that collide only
 while animating aren't caught; `bounds` in a posed preview are still the rest pose's; preview
-labels overlap when part centers line up. Bevel on extrude (2D profile panel: see "Handles and
-profile panel" below); partial-angle or thin-shell lathes, extrude holes;
-open lathe ends on the axis use the slant normal; lathe caps use lathe
+labels overlap when part centers line up (extrude bevel and holes, lathe angle and wall: see
+"Shape options" below); open lathe ends on the axis use the slant normal; lathe caps use lathe
 UVs; the 40° sharp-edge threshold is fixed. No `mirrorName` key (naming rule is fixed); renaming
 a source doesn't rename tracks or `partColors` that name its copies explicitly; a drag starting
 on a copy may move it for that one drag before selection jumps to the source; mirrored textures
@@ -90,8 +87,50 @@ no Esc hook); no keyboard shortcuts for Insert / Delete / reorder in the viewpor
 only; Delete / Backspace work in the profile panel); the profile panel can't zoom or pan (it
 refits to the profile after each drag) and doesn't reorder points; handles of a sweep that is a
 sculpt child are drawn on its pivot, but the live preview remeshes the whole sculpt (slow for
-large sculpts: the live writes are throttled, not cheaper); a loft `path` (being added) needs
-`MeshBuildHandleEdits.pathPoints` taught about it and section rings placed along it.
+large sculpts: the live writes are throttled, not cheaper). A loft with a `path` shows its spine
+as path dots (same edits as a sweep's) plus its sections' rings and dots placed on the spine
+(`MeshBuildPart.loftSectionFrames`, turned by `rotate` / `twist`); a section's center drags along
+the spine's direction there (`at` changes by the fraction of the spine's length), not along the
+curve itself.
+Shape options (importer version 14; MeshBuildCurveOptions.swift, MeshBuildProfileOptions.swift;
+every key optional, and files without them build byte-identically: a test digests the old
+fixtures' and the 15 older examples' geometry): a loft `path` is a curved spine (smooth
+centripetal spline, rotation-minimizing frames like a sweep's, extra rings where it bends):
+sections are placed `at` 0-1 of its length (out of range: clamped with a warning), size is
+[right, up] of the travel, and a spine starting mostly up (|t.y| > 0.7) starts with an axis-y loft's
+[x, z]; `up` steers it. Section `rotate` (degrees, right-handed about the axis/travel,
+interpolated with the size: pchip when smooth, linear when straight) and loft `twist` (a number,
+spread start to end); a ring at least every 6° of turn. Sweep (and ribbon) `up` (the section's up
+stays as near the hint as the path allows, blended back to carried frames where the path runs
+along it) and `twist` (a number: degrees start to end by length; a list: per path point,
+interpolated; a closed sweep warns unless whole turns). Extrude `holes` (each must be inside the
+outline and apart from it and the others, else left out with a warning; bridged to the nearest
+visible corner, rightmost first, then ear-clipped; T-junctions split so caps meet the walls) and
+extrude `bevel` (quarter round, `segments / 4` steps, or `chamfer: true` 45°; on holes too; clamped
+to half the depth, halved until the inset loops stay simple and apart, with a warning). Lathe
+`angle` (0-360, from +Z toward +X, cut faces ear-clipped and capped) and `wall` (the profile is the
+outside, the inside its inward mitre offset; a rim closes open ends, a profile ending on the axis
+gets a floor `wall` thick; too thick for the bends: built solid with a warning; works with `angle`).
+Sculpt children with any of these are mesh fields. Sidebar: a "Shape options" block (Up x/y/z and
+Twist on sweeps; Spine toggle, its path points, Up, Twist and a turn per section on lofts; Bevel,
+Chamfer and holes with point rows on extrudes; Angle and Wall on lathes). Examples: Fruit Bowl
+(lathe shell, bananas lofted on spines with repeat), Gear Train (gears with holes and chamfers,
+a 120° lathe guard, a twisted crank).
+Shape options not done: `wall` would have been `thickness`, but every file already writes the
+tube's `thickness` (default 0.1), so a lathe couldn't tell it was set; a loft spine is always a
+smooth spline (`straight` still makes straight panels, not a straight-segment spine) and can't be
+`closed` (no lofted rings or tyres; sweep those); a loft's `twist` is one number (no per-point list:
+use section `rotate`); per-point sweep twist is linear between points (kinks at points with big
+changes); extrude bevel corners are mitred (no rounded corners in plan, so a sharp star's tips
+get long mitres, capped at 4x); thin or tightly concave outlines get a narrower bevel (with a
+warning); holes can't touch the
+outline (no slots open to the edge: draw those into the outline) and nested holes (an island in
+a hole) aren't supported; hole caps use the outline's UVs; a lathe `wall` offset is per vertex
+(very sharp inside bends can pinch; the warning only catches crossings); lathe cut faces use
+planar UVs; there are no viewport handles for holes, `up` or turns (number rows only), and a
+spine's section handle slides along the local direction rather than the curve; editor rows for
+per-point twist lists only show them. Not verified visually: the examples were checked by the
+spatial and warning tests, not with `meshBuild.preview` (no GPU window in this run).
 Sculpts: shape `sculpt` combines its subtree as signed distance fields in file order (child
 `blend` add/subtract/intersect, `smooth` m), sculpt `resolution` (cells on the longest side,
 8-128, default 64) and `noise` {amount, scale, seed} (intersects trim cleanly). Every solid shape
