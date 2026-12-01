@@ -166,6 +166,7 @@ public final class MeshBuilderView {
         addPartGrid(part)
         addShapeSection(for: part)
         addCurveSection(for: part)  // sweep path / loft sections (MeshBuilderCurves.swift)
+        addShapeOptionsSection(for: part)  // up, twist, loft spine, holes, extrude bevel, lathe angle/wall (MeshBuilderView+ShapeOptions.swift)
         addFoliageSection(for: part)  // foliage, ribbons, leaf looks (MeshBuilderView+Foliage.swift)
         addDeformSection(for: part)
         addSculptSection(for: part)

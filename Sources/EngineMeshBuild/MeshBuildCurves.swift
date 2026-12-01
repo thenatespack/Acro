@@ -50,6 +50,16 @@ extension MeshBuildPart {
         (straight:true = straight panels); ends capped (size [0,0] = a point). Bottle: {"shape":"loft","sections":[{"at":0,\
         "size":[0.3,0.2],"roundness":2},{"at":0.3,"size":[0.32,0.22],"roundness":2},{"at":0.4,"size":[0.08,0.08]},\
         {"at":0.5,"size":[0.08,0.08]}]}. Sweep and loft numbers are meters as written (size multiplies; leave [1,1,1]). \
+        Steering: a sweep's `up` [x,y,z] keeps the section's up as near that direction as the path allows (level \
+        handrails, roads, moldings round bends; default: carried along without turning); `twist` degrees turns the \
+        section about the path, evenly start to end (a number) or per path point ([0,90,0]): rope strands, drill bits, \
+        twisted ribbons. A loft with a `path` [[x,y,z],...] bends along it (a curved spine: bananas, swan necks, horns, \
+        tusks, car fenders): sections are then `at` 0-1 (fraction of the path's length), their size [across, other] = \
+        [right, up] of the direction of travel (a path starting straight up keeps axis y's [x, z]); `up` steers it too. \
+        A loft section's `rotate` degrees turns it about the axis or path (interpolated between sections); a loft's \
+        `twist` degrees adds a turn growing from the first section to the last. Banana: {"shape":"loft","path":[[0,0,0],\
+        [0.06,0.1,0],[0.07,0.18,0],[0.03,0.26,0]],"sections":[{"at":0,"size":[0.012,0.012]},{"at":0.2,"size":[0.035,\
+        0.035],"roundness":1.6},{"at":0.85,"size":[0.036,0.034],"roundness":1.6},{"at":1,"size":[0.01,0.01]}]}. \
         Deform any mesh part: `deform` [{"taper":[x,z]} (scale at the top vs the bottom, along Y), {"bend":{"axis":"x"|"z",\
         "degrees":d}} (the top leans toward +axis, d<0 the other way, length kept), {"twist":deg} (about Y, bottom to \
         top), {"noise":{"amount":m,"scale":m,"seed":n}} (bumps for rocks, bark, dents)], applied in order, before \
@@ -63,7 +73,7 @@ extension MeshBuildPart {
         var warnings: [String] = []
         let name = shape.rawValue
         if shape != .sweep {
-            let unused = [("path", path != nil), ("radius", radius != nil), ("radii", radii != nil), ("closed", closed != nil)]
+            let unused = [("path", path != nil && shape != .loft), ("radius", radius != nil), ("radii", radii != nil), ("closed", closed != nil)]
                 .filter(\.1).map(\.0)
             if !unused.isEmpty { warnings.append("\(unused.joined(separator: ", ")) only shape sweep parts; this \(name) ignores it") }
         }
@@ -74,6 +84,7 @@ extension MeshBuildPart {
         if straight != nil && shape != .sweep && shape != .loft {
             warnings.append("straight is only used by sweep and loft parts; this \(name) ignores it")
         }
+        warnings += curveOptionWarnings  // MeshBuildCurveOptions.swift
         warnings += deformWarnings
         return warnings
     }
@@ -85,9 +96,10 @@ extension MeshBuildPart {
             if isRibbon { return ribbonGeometry(segments: segments, warnings: &warnings) }  // MeshBuildRibbon.swift
             return MeshGeometry.sweep(path: path ?? [], radius: radius ?? MeshGeometry.defaultSweepRadius, radii: radii,
                                       profile: profile, closed: closed ?? false, smooth: !(straight ?? false), segments: segments,
-                                      ringStep: curveRingStep, warnings: &warnings)
+                                      ringStep: curveRingStep, up: up, twist: twist, warnings: &warnings)
         case .loft:
             return MeshGeometry.loft(sections: sections ?? [], axis: axis ?? .y, smooth: !(straight ?? false), segments: segments,
+                                     spine: path, up: path == nil ? nil : up, twist: loftTwist, ringStep: curveRingStep,
                                      warnings: &warnings)
         default: return nil
         }
@@ -169,6 +181,8 @@ extension MeshGeometry {
         /// The second ring of a mitred corner: same positions as the one before, its own normals.
         var join = false
         var up = Vec3(0, 1, 0)
+        /// Where on the path it is: a path point's index, fractions between them (for per-point twist).
+        var param: Float = 0
         var right: Vec3 { normalize(cross(tangent, up)) }
     }
 
@@ -176,7 +190,7 @@ extension MeshGeometry {
     /// warning) for a path or section that can't make a tube.
     static func sweep(path raw: [Vec3], radius: Float, radii rawRadii: [Float]?, profile: [Vec2]?, closed wantsClosed: Bool,
                       smooth: Bool, segments: Int, sharpAngle: Float = profileSharpAngle, ringStep: Float = 1,
-                      warnings: inout [String]) -> MeshGeometry? {
+                      up: Vec3? = nil, twist: MeshBuildTwist? = nil, warnings: inout [String]) -> MeshGeometry? {
         // The path and its radii, cleaned together.
         if let rawRadii, rawRadii.count != raw.count {
             warnings.append("sweep radii has \(rawRadii.count) values for \(raw.count) path points; missing ones are 1, extras are ignored")
@@ -239,6 +253,10 @@ extension MeshGeometry {
             : cornerSamples(points, scales: scales, closed: closed)
         guard samples.count >= 2 else { return nil }
         frame(&samples, closed: closed)
+        // An up hint and twist (MeshBuildCurveOptions.swift).
+        if up != nil || twist != nil {
+            orient(&samples, up: up, twist: twist, pointCount: points.count, closed: closed, shape: "sweep", warnings: &warnings)
+        }
 
         var g = MeshGeometry(vertices: [], indices: [])
         let cols = columns.count
@@ -350,16 +368,18 @@ extension MeshGeometry {
         let total = steps.reduce(0, +)
         if total > maxCurveRings { steps = steps.map { max($0 * maxCurveRings / total, 1) } }
 
-        var positions: [Vec3] = [], ks: [Float] = []
+        var positions: [Vec3] = [], ks: [Float] = [], params: [Float] = []
         for span in 0..<spans {
             for k in 0..<steps[span] {
                 let t = Float(k) / Float(steps[span])
                 positions.append(at(span, t))
                 ks.append(scaleAt(span, t))
+                params.append(Float(span) + t)
             }
         }
         positions.append(closed ? points[0] : points[n - 1])
         ks.append(closed ? scales[0] : scales[n - 1])
+        params.append(Float(spans))
         // Tangents by central differences (one-sided at open ends; a loop wraps).
         let m = positions.count
         var samples: [PathSample] = []
@@ -368,7 +388,8 @@ extension MeshGeometry {
             var b = i < m - 1 ? positions[i + 1] : (closed ? positions[1] : positions[i])
             if length(b - a) < 1e-9 { a = positions[max(i - 1, 0)]; b = positions[min(i + 1, m - 1)] }
             let d = b - a
-            samples.append(PathSample(position: positions[i], tangent: length(d) > 1e-9 ? normalize(d) : Vec3(0, 1, 0), scale: ks[i]))
+            samples.append(PathSample(position: positions[i], tangent: length(d) > 1e-9 ? normalize(d) : Vec3(0, 1, 0), scale: ks[i],
+                                      param: params[i]))
         }
         return samples
     }
@@ -404,6 +425,12 @@ extension MeshGeometry {
             samples.append(PathSample(position: points[0], tangent: directions[n - 1], scale: scales[0],
                                       miter: miter(directions[n - 1], directions[0])))
         }
+        // Each sample sits on a path point (the loop's last one past the end, at n).
+        var point = 0
+        for i in samples.indices {
+            if i > 0 && !samples[i].join { point += 1 }
+            samples[i].param = Float(point)
+        }
         return samples
     }
 
@@ -411,10 +438,10 @@ extension MeshGeometry {
     /// from the one before with as little turning as possible, so a tube never twists or flips.
     /// The first `up` is the world's up (or -Z when the path starts vertically); a loop spreads
     /// the mismatch where it closes evenly along its length.
-    static func frame(_ samples: inout [PathSample], closed: Bool) {
+    static func frame(_ samples: inout [PathSample], closed: Bool, reference start: Vec3? = nil) {
         guard let first = samples.first else { return }
         let t0 = first.tangent
-        let reference = abs(t0.y) > 0.999 ? Vec3(0, 0, -1) : Vec3(0, 1, 0)
+        let reference = start ?? (abs(t0.y) > 0.999 ? Vec3(0, 0, -1) : Vec3(0, 1, 0))
         samples[0].up = normalize(reference - t0 * dot(reference, t0))
         for i in 0..<samples.count - 1 {
             let r = samples[i].up, t = samples[i].tangent, t1 = samples[i + 1].tangent
@@ -476,7 +503,14 @@ extension MeshGeometry {
     /// A skin through `sections` along `axis` (see the notes at the top of this file). Nil (with a
     /// warning) when fewer than 2 usable sections remain.
     static func loft(sections raw: [MeshBuildSection], axis: MeshBuildAxis, smooth: Bool, segments: Int,
-                     sharpAngle: Float = profileSharpAngle, warnings: inout [String]) -> MeshGeometry? {
+                     sharpAngle: Float = profileSharpAngle, spine rawSpine: [Vec3]? = nil, up: Vec3? = nil, twist: Float? = nil,
+                     ringStep: Float = 1, warnings: inout [String]) -> MeshGeometry? {
+        // A curved spine (MeshBuildCurveOptions.swift): `at` is then a fraction of its length.
+        var spine: LoftSpine?
+        if let rawSpine {
+            guard let built = LoftSpine(rawSpine, up: up, ringStep: ringStep, warnings: &warnings) else { return nil }
+            spine = built
+        }
         struct Station { var along: Float; var center: Vec2; var section: MeshBuildSection; var number: Int }
         var stations: [Station] = []
         for (i, section) in raw.enumerated() {
@@ -485,7 +519,12 @@ extension MeshGeometry {
                 warnings.append("loft section \(i + 1): its `at` isn't a number; it was left out")
                 continue
             }
-            stations.append(Station(along: along, center: center, section: section, number: i + 1))
+            var at = along
+            if spine != nil, at < -1e-4 || at > 1 + 1e-4 {
+                warnings.append("loft section \(i + 1): with a path, `at` is a fraction 0-1 of its length; \(along) was clamped")
+                at = min(max(at, 0), 1)
+            }
+            stations.append(Station(along: at, center: center, section: section, number: i + 1))
         }
         stations.sort { $0.along < $1.along }
         var kept: [Station] = []
@@ -543,33 +582,11 @@ extension MeshGeometry {
 
         // Rings along the axis: a monotone cubic through the sections (smooth), or straight spans
         // with a doubled ring at each inner section so its crease can stay hard.
-        let xs = kept.map(\.along)
+        let xs = kept.map { station in spine.map { station.along * $0.length } ?? station.along }
         struct Ring { var along: Float; var points: [Vec2]; var strip: Int }
         var all: [Ring] = []
         let spans = kept.count - 1
-        if smooth && kept.count > 2 {
-            // One channel per coordinate: the center and every ring point.
-            var channels: [[Float]] = [kept.map(\.center.x), kept.map(\.center.y)]
-            for k in 0..<n { channels.append(rings.map { $0[k].x }); channels.append(rings.map { $0[k].y }) }
-            let slopes = channels.map { pchipSlopes(xs, $0) }
-            let steps = max(2, min(12, maxCurveRings / 4 / spans))
-            for span in 0..<spans {
-                for k in 0...(span == spans - 1 ? steps : steps - 1) {
-                    let t = Float(k) / Float(steps)
-                    let values = channels.indices.map { hermite(xs, channels[$0], slopes[$0], span: span, t: t) }
-                    let center = Vec2(values[0], values[1])
-                    let points = (0..<n).map { Vec2(values[2 + 2 * $0], values[3 + 2 * $0]) + center }
-                    all.append(Ring(along: xs[span] + (xs[span + 1] - xs[span]) * t, points: points, strip: 0))
-                }
-            }
-        } else {
-            for span in 0..<spans {
-                for end in [span, span + 1] {
-                    all.append(Ring(along: xs[end], points: rings[end].map { $0 + kept[end].center }, strip: span))
-                }
-            }
-        }
-
+        // Turns: each section's `rotate` plus `twist` spread along the loft (degrees, right-handed about the axis).
         let (au, av) = axis.sectionAxes
         func place(_ along: Float, _ p: Vec2) -> Vec3 {
             var v = Vec3.zero
@@ -579,7 +596,81 @@ extension MeshGeometry {
             return v
         }
         let eu = place(0, Vec2(1, 0)), ev = place(0, Vec2(0, 1)), ea = place(1, .zero)
-        let rightHanded = dot(cross(eu, ev), ea) > 0
+        // A spine's sections are [right, up] of the direction of travel, and right × up = -travel.
+        let rightHanded = spine == nil && dot(cross(eu, ev), ea) > 0
+        let turns = loftTurns(kept.map(\.section), number: kept.map(\.number), twist: twist, warnings: &warnings)
+        let turnSign: Float = rightHanded ? 1 : -1
+        func turned(_ points: [Vec2], _ degrees: Float) -> [Vec2] {
+            guard degrees != 0 else { return points }
+            let a = degrees * turnSign * .pi / 180, c = cosf(a), s = sinf(a)
+            return points.map { Vec2($0.x * c - $0.y * s, $0.x * s + $0.y * c) }
+        }
+        let lo0 = xs[0], hi0 = xs[xs.count - 1]
+        func turn(_ along: Float, base: Float) -> Float {
+            guard let turns else { return 0 }
+            return base + turns.twist * (along - lo0) / max(hi0 - lo0, 1e-6)
+        }
+        // Extra rings (span fractions) where the spine bends and about every 6° of turn, so the skin
+        // follows the curve and turns round instead of cutting across.
+        func spineStops(_ span: Int) -> [Float] {
+            var stops = spine?.stops(from: xs[span], to: xs[span + 1]) ?? []
+            if let turns {
+                let swing = abs(turns.rotate[span + 1] - turns.rotate[span] + turns.twist * (xs[span + 1] - xs[span]) / max(hi0 - lo0, 1e-6))
+                let count = min(Int((swing / 6).rounded(.up)), maxCurveRings / max(spans, 1))
+                if count > 1 { stops += (1..<count).map { Float($0) / Float(count) } }
+            }
+            return stops
+        }
+        if smooth && kept.count > 2 {
+            // One channel per coordinate: the center and every ring point (and the turn).
+            var channels: [[Float]] = [kept.map(\.center.x), kept.map(\.center.y)]
+            for k in 0..<n { channels.append(rings.map { $0[k].x }); channels.append(rings.map { $0[k].y }) }
+            if let turns { channels.append(turns.rotate) }
+            let slopes = channels.map { pchipSlopes(xs, $0) }
+            let steps = max(2, min(12, maxCurveRings / 4 / spans))
+            for span in 0..<spans {
+                var ts = (0...(span == spans - 1 ? steps : steps - 1)).map { Float($0) / Float(steps) }
+                if spine != nil || turns != nil { ts = merged(ts, spineStops(span)) }
+                for t in ts {
+                    let values = channels.indices.map { hermite(xs, channels[$0], slopes[$0], span: span, t: t) }
+                    let center = Vec2(values[0], values[1])
+                    let along = xs[span] + (xs[span + 1] - xs[span]) * t
+                    var relative = (0..<n).map { Vec2(values[2 + 2 * $0], values[3 + 2 * $0]) }
+                    if turns != nil { relative = turned(relative, turn(along, base: values[values.count - 1])) }
+                    all.append(Ring(along: along, points: relative.map { $0 + center }, strip: 0))
+                }
+            }
+        } else {
+            for span in 0..<spans {
+                if spine == nil && turns == nil {
+                    for end in [span, span + 1] {
+                        all.append(Ring(along: xs[end], points: rings[end].map { $0 + kept[end].center }, strip: span))
+                    }
+                    continue
+                }
+                // Straight panels between the sections, with rings where the spine bends.
+                for t in merged([0, 1], spineStops(span)) {
+                    let along = xs[span] + (xs[span + 1] - xs[span]) * t
+                    let center = kept[span].center + (kept[span + 1].center - kept[span].center) * t
+                    var relative = (0..<n).map { rings[span][$0] + (rings[span + 1][$0] - rings[span][$0]) * t }
+                    if let turns {
+                        relative = turned(relative, turn(along, base: turns.rotate[span] + (turns.rotate[span + 1] - turns.rotate[span]) * t))
+                    }
+                    all.append(Ring(along: along, points: relative.map { $0 + center }, strip: span))
+                }
+            }
+        }
+        // Where a ring point goes, and a direction across the section there (on the spine, its frame).
+        func position(_ along: Float, _ p: Vec2) -> Vec3 {
+            guard let spine else { return place(along, p) }
+            let f = spine.frame(at: along)
+            return f.position + f.right * p.x + f.up * p.y
+        }
+        func direction(_ along: Float, _ d: Vec2) -> Vec3 {
+            guard let spine else { return place(0, d) }
+            let f = spine.frame(at: along)
+            return f.right * d.x + f.up * d.y
+        }
         let lo = xs[0], hi = xs[xs.count - 1]
         var g = MeshGeometry(vertices: [], indices: [])
         // Columns around: a point whose outline turns sharper than `sharpAngle` in any section gets
@@ -608,13 +699,13 @@ extension MeshGeometry {
             let before = i > 0 && all[i - 1].strip == ring.strip ? all[i - 1] : ring
             let after = i + 1 < all.count && all[i + 1].strip == ring.strip ? all[i + 1] : ring
             for (k, side, u) in columns {
-                let p = place(ring.along, ring.points[k])
+                let p = position(ring.along, ring.points[k])
                 let next = side < 0 ? ring.points[k] : ring.points[(k + 1) % n]
                 let previous = side > 0 ? ring.points[k] : ring.points[(k + n - 1) % n]
                 let t2 = next - previous
-                let around = place(0, t2)
-                let alongAxis = place(after.along, after.points[k]) - place(before.along, before.points[k])
-                let outward = place(0, Vec2(t2.y, -t2.x))
+                let around = direction(ring.along, t2)
+                let alongAxis = position(after.along, after.points[k]) - position(before.along, before.points[k])
+                let outward = direction(ring.along, Vec2(t2.y, -t2.x))
                 var normal = cross(around, alongAxis)
                 if length(normal) < 1e-12 { normal = outward }
                 if dot(normal, outward) < 0 { normal = -normal }
@@ -636,9 +727,11 @@ extension MeshGeometry {
             let hi2 = points.reduce(Vec2(repeating: -.infinity)) { pointwiseMax($0, $1) }
             let extent = pointwiseMax(hi2 - lo2, Vec2(1e-6, 1e-6))
             let base = UInt32(g.vertices.count)
+            let along = all[ringIndex].along
+            let forward = spine?.frame(at: along).tangent ?? ea
             for p in points + (center.map { [$0] } ?? []) {
                 let t = (p - lo2) / extent
-                g.vertices.append(MeshVertex(position: place(all[ringIndex].along, p), normal: faceUp ? ea : -ea, uv: Vec2(t.x, 1 - t.y)))
+                g.vertices.append(MeshVertex(position: position(along, p), normal: faceUp ? forward : -forward, uv: Vec2(t.x, 1 - t.y)))
             }
             // A counter-clockwise ring faces +axis when the section axes are right-handed with it.
             let asListed = faceUp == rightHanded

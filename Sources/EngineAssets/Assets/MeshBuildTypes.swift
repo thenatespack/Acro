@@ -150,6 +150,9 @@ public struct MeshBuildSection: Codable, Equatable, Sendable {
     public var roundness: Float?
     /// An outline [[across, other], ...] meters around the section's center, instead of the superellipse.
     public var profile: [Vec2]?
+    /// Degrees the section turns about the loft's axis (or its path's direction), right-handed;
+    /// the skin's turn is interpolated between sections. Not in `init`'s parameters: set it after.
+    public var rotate: Float? = nil
 
     public static let defaultSize = Vec2(0.5, 0.5)
 
@@ -168,7 +171,7 @@ public struct MeshBuildSection: Codable, Equatable, Sendable {
         self.profile = profile
     }
 
-    private enum CodingKeys: String, CodingKey { case at, size, roundness, profile }
+    private enum CodingKeys: String, CodingKey { case at, size, roundness, profile, rotate }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -176,6 +179,28 @@ public struct MeshBuildSection: Codable, Equatable, Sendable {
                   size: try? c.decodeIfPresent(Vec2.self, forKey: .size),
                   roundness: try? c.decodeIfPresent(Float.self, forKey: .roundness),
                   profile: try? c.decodeIfPresent([Vec2].self, forKey: .profile))
+        rotate = (try? c.decodeIfPresent(Float.self, forKey: .rotate)) ?? nil
+    }
+}
+
+/// A `sweep`'s or `loft`'s twist about its path: `"twist": 90` turns the section 90° from the start
+/// to the end (evenly by length); `"twist": [0, 45, 0]` gives a sweep's turn at each path point
+/// (interpolated between them). See the notes in EngineMeshBuild/MeshBuildCurveOptions.swift.
+public enum MeshBuildTwist: Codable, Equatable, Sendable {
+    case total(Float)
+    case perPoint([Float])
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let x = try? c.decode(Float.self) { self = .total(x) } else { self = .perPoint(try c.decode([Float].self)) }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .total(let x): try c.encode(x)
+        case .perPoint(let v): try c.encode(v)
+        }
     }
 }
 
