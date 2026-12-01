@@ -123,17 +123,18 @@ final class MeshBuildHandleTool: ViewportTool {
     /// The handles of `target`, in world space.
     func handles(of target: Target, unitsPerPoint: (Vec3) -> Float = { _ in 0 }) -> [Handle] {
         let m = target.matrix
-        if let points = MeshBuildHandleEdits.pathPoints(of: target.part) {
-            return points.enumerated().map { Handle(kind: .pathPoint($0.offset), position: transform(m, $0.element)) }
+        // A sweep's path, or a loft's spine (whose sections follow below).
+        var result = (MeshBuildHandleEdits.pathPoints(of: target.part) ?? []).enumerated().map {
+            Handle(kind: .pathPoint($0.offset), position: transform(m, $0.element))
         }
-        guard let sections = MeshBuildHandleEdits.sections(of: target.part) else { return [] }
-        let axis = MeshBuildHandleEdits.loftAxis(target.part)
-        var result: [Handle] = []
+        guard let sections = MeshBuildHandleEdits.sections(of: target.part) else { return result }
+        let frames = MeshBuildHandleEdits.sectionFrames(of: target.part)
+        guard frames.count == sections.count else { return result }
         for (i, section) in sections.enumerated() {
-            let c = MeshBuildHandleEdits.sectionCenter(section, axis: axis)
+            let c = frames[i].center
             result.append(Handle(kind: .section(i), position: transform(m, c)))
             for k in 0..<2 {
-                let (direction, extent) = sizeDirection(section, axis: axis, component: k)
+                let (direction, extent) = sizeDirection(section, frame: frames[i], component: k)
                 var p = transform(m, c + direction * extent * MeshBuildHandleEdits.sectionSize(section)[k])
                 // A section shrunk to a point keeps its size handles a little way out.
                 let minimum = unitsPerPoint(p) * 16
@@ -150,10 +151,8 @@ final class MeshBuildHandleTool: ViewportTool {
     }
 
     /// The raw direction of size component `k` and how far the ring reaches along it per unit of size.
-    private func sizeDirection(_ section: MeshBuildSection, axis: MeshBuildAxis, component k: Int) -> (Vec3, Float) {
-        let (u, v) = axis.sectionAxes
-        var direction = Vec3.zero
-        direction[k == 0 ? u : v] = 1
+    private func sizeDirection(_ section: MeshBuildSection, frame: MeshBuildSectionFrame, component k: Int) -> (Vec3, Float) {
+        let direction = k == 0 ? frame.across : frame.other
         var unit = section
         unit.size = Vec2(1, 1)
         let extent = MeshBuildHandleEdits.sectionOutline(unit).map { abs(k == 0 ? $0.x : $0.y) }.max() ?? 0.5
@@ -257,17 +256,20 @@ final class MeshBuildHandleTool: ViewportTool {
             return .cameraPlane(plane: handle.position, normal: view.forward, offset: handle.position - hit)
         case .section(let i):
             guard let sections = MeshBuildHandleEdits.sections(of: target.part), sections.indices.contains(i) else { return nil }
+            let frames = MeshBuildHandleEdits.sectionFrames(of: target.part)
+            guard frames.indices.contains(i) else { return nil }
             let axis = MeshBuildHandleEdits.loftAxis(target.part)
-            let c = MeshBuildHandleEdits.sectionCenter(sections[i], axis: axis)
-            var direction = Vec3.zero
-            direction[axis.index] = 1
+            // Along the axis, or along the spine's direction there (`at` is then a fraction of its length).
+            let c = frames[i].center, direction = frames[i].forward
             guard let s = lineParameter(view.ray(through: point), origin: c, direction: direction, matrix: target.matrix) else { return nil }
-            return .line(origin: c, direction: direction, start: s, value: sections[i].at.split(axis).along, scale: 1)
+            return .line(origin: c, direction: direction, start: s, value: sections[i].at.split(axis).along,
+                         scale: 1 / max(frames[i].metersPerAt, 1e-6))
         case .sectionSize(let i, let k):
             guard let sections = MeshBuildHandleEdits.sections(of: target.part), sections.indices.contains(i) else { return nil }
-            let axis = MeshBuildHandleEdits.loftAxis(target.part)
-            let c = MeshBuildHandleEdits.sectionCenter(sections[i], axis: axis)
-            let (direction, extent) = sizeDirection(sections[i], axis: axis, component: k)
+            let frames = MeshBuildHandleEdits.sectionFrames(of: target.part)
+            guard frames.indices.contains(i) else { return nil }
+            let c = frames[i].center
+            let (direction, extent) = sizeDirection(sections[i], frame: frames[i], component: k)
             guard let s = lineParameter(view.ray(through: point), origin: c, direction: direction, matrix: target.matrix) else { return nil }
             return .line(origin: c, direction: direction, start: s, value: MeshBuildHandleEdits.sectionSize(sections[i])[k], scale: 1 / extent)
         }
@@ -376,23 +378,24 @@ final class MeshBuildHandleTool: ViewportTool {
         let m = target.matrix
         if let points = MeshBuildHandleEdits.pathPoints(of: target.part) {
             let curve = MeshBuildHandleEdits.pathCurve(points, closed: MeshBuildHandleEdits.pathIsClosed(target.part),
-                                                       straight: MeshBuildHandleEdits.pathIsStraight(target.part))
+                                                       straight: MeshBuildHandleEdits.pathCurveIsStraight(target.part))
             overlay.polyline(curve.map { transform(m, $0) }, color: pathColor, style: line)
             // Thin lines between the control points, so the order reads where the curve passes near them.
             overlay.polyline(points.map { transform(m, $0) }, closed: MeshBuildHandleEdits.pathIsClosed(target.part),
                              color: Vec4(1, 1, 1, 0.25), style: DebugDraw.Style(width: 1, depth: .onTop))
-        } else if let sections = MeshBuildHandleEdits.sections(of: target.part) {
+        }
+        if let sections = MeshBuildHandleEdits.sections(of: target.part) {
             let axis = MeshBuildHandleEdits.loftAxis(target.part)
-            let (u, v) = axis.sectionAxes
-            let centers = sections.map { MeshBuildHandleEdits.sectionCenter($0, axis: axis) }
-            let order = centers.indices.sorted { centers[$0][axis.index] < centers[$1][axis.index] }
-            overlay.polyline(order.map { transform(m, centers[$0]) }, color: pathColor, style: line)
-            for (i, section) in sections.enumerated() {
+            let frames = MeshBuildHandleEdits.sectionFrames(of: target.part)
+            let centers = frames.map(\.center)
+            if target.part.path == nil, centers.count == sections.count {  // a spine draws its own curve above
+                let order = centers.indices.sorted { sections[$0].at.split(axis).along < sections[$1].at.split(axis).along }
+                overlay.polyline(order.map { transform(m, centers[$0]) }, color: pathColor, style: line)
+            }
+            for (i, section) in sections.enumerated() where frames.indices.contains(i) {
+                let f = frames[i]
                 let ring = MeshBuildHandleEdits.sectionOutline(section).map { p -> Vec3 in
-                    var q = centers[i]
-                    q[u] += p.x
-                    q[v] += p.y
-                    return transform(m, q)
+                    transform(m, f.center + f.across * p.x + f.other * p.y)
                 }
                 let isSelected = selected?.part == target.name && selected?.kind.index == i
                 overlay.polyline(ring, closed: true, color: isSelected ? Vec4(1, 0.9, 0.3, 1) : ringColor, style: line)

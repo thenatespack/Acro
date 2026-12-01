@@ -56,12 +56,21 @@ extension MeshBuildPart {
             g.scale(by: Vec3(r > 0 ? s.x / 2 / r : 1, 1, r > 0 ? s.z / 2 / r : 1))
             return finish(g)
         case .lathe:
-            guard var lathe = MeshGeometry.lathe(profile: profile ?? [], segments: segments, warnings: &warnings) else { return nil }
+            // A partial turn or a shell (MeshBuildProfileOptions.swift); else exactly as before.
+            let built = usesProfileOptions
+                ? MeshGeometry.lathe(profile: profile ?? [], segments: segments, angle: angle, wall: wall, warnings: &warnings)
+                : MeshGeometry.lathe(profile: profile ?? [], segments: segments, warnings: &warnings)
+            guard var lathe = built else { return nil }
             lathe.scale(by: s)
             return finish(lathe)
         case .extrude:
-            guard let extrude = MeshGeometry.extrude(profile: (profile ?? []).map { $0 * Vec2(s.x, s.y) }, depth: s.z,
-                                                     warnings: &warnings) else { return nil }
+            let outline = (profile ?? []).map { $0 * Vec2(s.x, s.y) }
+            // Holes and a bevel (MeshBuildProfileOptions.swift); else exactly as before.
+            let built = usesProfileOptions
+                ? MeshGeometry.extrude(profile: outline, holes: (holes ?? []).map { $0.map { $0 * Vec2(s.x, s.y) } }, depth: s.z,
+                                       bevel: bevel, chamfer: chamfer ?? false, segments: segments, warnings: &warnings)
+                : MeshGeometry.extrude(profile: outline, depth: s.z, warnings: &warnings)
+            guard let extrude = built else { return nil }
             return finish(extrude)
         case .sweep, .loft:
             // Curves (MeshBuildCurves.swift): meters as written, `size` multiplies them like a profile's.
@@ -218,12 +227,13 @@ public struct MeshBuildImporter: AssetImporter {
 
     public var name: String { BuiltInImporterName.meshBuild }
     public var fileExtensions: [String] { ["meshbuild"] }
-    public var version: Int { 14 }  // 2: mirror and repeat, 3: sculpt, 4: sweep, loft and deform, 5: looks and baked occlusion,
+    public var version: Int { 15 }  // 2: mirror and repeat, 3: sculpt, 4: sweep, loft and deform, 5: looks and baked occlusion,
                                    // 6: sculpt children's looks, sweeps / lofts / deformers in sculpts, 7: edge wear,
                                    // 8: foliage, ribbons, leaf looks, noise budget, 9: edge wear noise in object space,
                                    // 10: sculpt look blending, leaf card variation,
                                    // 11: plant wind, detail levels, impostors, 12: baked occlusion off by default,
-                                   // 13: physics materials, 14: triplanar looks
+                                   // 13: physics materials, 14: triplanar looks, 15: loft spines, sweep up/twist, extrude holes/bevel
+                                   // (an extrude's `bevel` used to be ignored), lathe angle/wall
 
     public func importAsset(_ context: inout ImportContext, settings: NoImportSettings) throws -> ImportedAsset {
         let file: MeshBuild
