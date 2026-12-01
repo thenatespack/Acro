@@ -142,6 +142,8 @@ Fixed on the way: clicking a part in the Mesh Builder view that had never been s
 form selected nothing (its entity had no id, so picking cleared the selection); the tab now gives
 every part an id when it rebuilds. The Mesh Builder's camera can't
 frame a small model tightly (framing has a 0.25 m minimum radius): zoom with ui.scroll.
+Found in the trial, not fixed: `meshBuild.edit` silently ignores unknown keys (e.g. `set` where
+`updateParts` was meant), so an agent's typo looks like a successful no-op; it should warn.
 Shape options (importer version 15; MeshBuildCurveOptions.swift, MeshBuildProfileOptions.swift;
 every key optional, and files without them build byte-identically: a test digests the old
 fixtures' and the 15 older examples' geometry): a loft `path` is a curved spine (smooth
