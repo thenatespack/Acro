@@ -113,6 +113,9 @@ package struct EditorBuilderTab {
     /// `view`: the last child of its body row (an `HStack` named "…Body") after a vertical
     /// `Separator`. nil when the tab has none.
     package var sidebar: Widget?
+    /// The tab's 3D view, for tabs made with `viewport` (the UI tools drive it like the Scene
+    /// view: `ui.click` / `ui.drag` / `ui.scroll` with `viewport` set to the tab's panel id).
+    package var viewportWidget: ViewportWidget?
 
     package init(workspace: AnyObject, view: Widget, update: (@MainActor (ViewportInput, Float) -> Void)? = nil,
                  handleKeys: (@MainActor ([KeyEvent], Vec2) -> Void)? = nil, prepareFrame: (@MainActor (Float) -> Void)? = nil,
@@ -147,11 +150,13 @@ package struct EditorBuilderTab {
         workspace.device = app.builderDevice
         if let quality = app.builderQuality { workspace.quality = quality }
         passPointerThrough(to: workspace.viewportWidget, in: workspace.view)
-        return EditorBuilderTab(workspace: workspace, view: workspace.view,
-                                update: { [unowned workspace] input, dt in workspace.update(input: input, dt: dt) },
-                                prepareFrame: { [unowned workspace] scale in workspace.prepareFrame(pixelScale: scale) },
-                                render: { [unowned workspace] frame in workspace.render(frame: frame) },
-                                connect: connect)
+        var tab = EditorBuilderTab(workspace: workspace, view: workspace.view,
+                                   update: { [unowned workspace] input, dt in workspace.update(input: input, dt: dt) },
+                                   prepareFrame: { [unowned workspace] scale in workspace.prepareFrame(pixelScale: scale) },
+                                   render: { [unowned workspace] frame in workspace.render(frame: frame) },
+                                   connect: connect)
+        tab.viewportWidget = workspace.viewportWidget
+        return tab
     }
 
     /// Makes the containers around `viewport` (up to `root`: stacks, and plain `Widget`s that
