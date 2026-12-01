@@ -65,16 +65,22 @@ public struct UITarget: Codable, Equatable, Sendable {
     public var index: Int?
     /// A point in window points [x, y] instead of an element.
     public var point: Vec2?
+    /// A 3D view to act on: "scene" or a builder tab with a view ("meshBuilder", "vfxBuilder"…);
+    /// its tab comes to the front and `point` is then in points from the view's top-left
+    /// (default: its center), as in `view.screenshot {viewport}` divided by its `scale`.
+    public var viewport: String?
 
-    public init(path: String? = nil, label: String? = nil, role: UIAccessibilityRole? = nil, index: Int? = nil, point: Vec2? = nil) {
+    public init(path: String? = nil, label: String? = nil, role: UIAccessibilityRole? = nil, index: Int? = nil, point: Vec2? = nil,
+                viewport: String? = nil) {
         self.path = path
         self.label = label
         self.role = role
         self.index = index
         self.point = point
+        self.viewport = viewport
     }
 
-    var isEmpty: Bool { path == nil && label == nil && point == nil }
+    var isEmpty: Bool { path == nil && label == nil && point == nil && viewport == nil }
 }
 
 /// One element of the UI (see `UIAccessibilityElement`).
@@ -124,6 +130,11 @@ public struct UIActionResult: Codable, Equatable, Sendable {
     public var point: Vec2
     /// The 3D viewport took the pointer (picking, gizmos, the camera).
     public var viewport: Bool?
+    /// Which 3D view took it: "scene" or a builder tab's panel id ("meshBuilder").
+    public var viewportName: String?
+    /// The button is still down (`ui.drag` with `release: false`): the next ui.drag continues
+    /// the drag, ui.key escape cancels it, any other pointer action lets go first.
+    public var held: Bool?
     /// The focused element afterwards.
     public var focused: String?
     /// A popup or dialog the action opened, with its items (click one by path next).
@@ -203,6 +214,16 @@ struct EditorUIDriver {
 
     /// The element `target` names and the point to act at; reveals a scrolled-out element.
     func resolve(_ target: UITarget, _ title: String, requireEnabled: Bool = true) throws -> (UIAccessibilityElement?, Vec2) {
+        if let name = target.viewport {
+            guard target.path == nil, target.label == nil else { throw fail("\(title): give `viewport` with a `point`, not a path or label") }
+            let rect: UIRect
+            do { rect = try app.revealViewport(name) } catch { throw fail("\(title): \(error)") }
+            let local = target.point ?? Vec2(rect.width / 2, rect.height / 2)
+            guard local.x >= 0, local.y >= 0, local.x <= rect.width, local.y <= rect.height else {
+                throw fail("\(title): point \(local.x), \(local.y) is outside the \(name) view (\(Int(rect.width)) x \(Int(rect.height)) points)")
+            }
+            return (nil, Vec2(rect.x, rect.y) + local)
+        }
         if target.path == nil && target.label == nil, let point = target.point {
             let element = elements().last { $0.itemKey == nil && $0.widget === ui.hitTest(point) }
             return (element, point)
@@ -275,7 +296,7 @@ struct EditorUIDriver {
     }
 
     /// Runs `body` (synthetic input), then updates the panels and reports what changed.
-    func act(_ element: UIAccessibilityElement?, at point: Vec2, viewport: Bool = false, _ body: () throws -> Void) rethrows -> UIActionResult {
+    func act(_ element: UIAccessibilityElement?, at point: Vec2, viewport: String? = nil, _ body: () throws -> Void) rethrows -> UIActionResult {
         let overlaysBefore = ui.overlays.map(ObjectIdentifier.init)
         let suppressed = FilePicker.isSuppressed
         FilePicker.isSuppressed = true
@@ -283,7 +304,9 @@ struct EditorUIDriver {
         try body()
         let after = elements()
         var result = UIActionResult(target: element.map { UIElement($0, depth: 0) }, point: point)
-        result.viewport = viewport ? true : nil
+        result.viewport = viewport != nil ? true : nil
+        result.viewportName = viewport
+        result.held = app.heldViewportPointer != nil ? true : nil
         result.focused = after.first { $0.isFocused }?.path
         if let top = ui.overlays.last, !overlaysBefore.contains(ObjectIdentifier(top)),
            let root = after.first(where: { $0.widget === top && $0.itemKey == nil }) {
@@ -307,19 +330,27 @@ struct EditorUIDriver {
             element = elements().first { $0.path == items[index].path } ?? items[index]
             point = element!.clickPoint
         }
-        if app.isViewportPoint(point) {
-            return try act(element, at: point, viewport: true) {
+        if let name = viewportName(at: point) {
+            return try act(element, at: point, viewport: name) {
+                try app.releaseHeldViewportPointer()
                 var frames: [EditorApp.ViewportFrame] = []
                 for _ in 0..<max(count, 1) {
                     frames.append(.init(position: point, pressed: [button], down: [button]))
                     frames.append(.init(position: point, released: [button]))
                 }
-                try app.viewportPointer(frames, modifiers: modifiers)
+                try app.viewportInput(name, frames, modifiers: modifiers)
             }
         }
+        try app.releaseHeldViewportPointer()
         return act(element, at: point) {
             ui.synthesizeClick(at: point, button: button, count: count, modifiers: modifiers)
         }
+    }
+
+    /// The 3D view under `point` ("scene" or a builder tab's panel id), if nothing of the UI is over it.
+    func viewportName(at point: Vec2) -> String? {
+        if app.isViewportPoint(point) { return "scene" }
+        return app.builderViewport(at: point)
     }
 }
 
@@ -468,9 +499,12 @@ public enum UIClickCommand: EditorCommand {
         public var count: Int?
         /// Held while clicking: shift, ctrl, alt, cmd, mod (Cmd on macOS, Ctrl elsewhere).
         public var modifiers: [String]?
+        /// A 3D view to click in ("scene", "meshBuilder"…); `point` is then relative to its top-left.
+        public var viewport: String?
 
         public init(path: String? = nil, label: String? = nil, role: UIAccessibilityRole? = nil, index: Int? = nil,
-                    point: Vec2? = nil, button: MouseButton? = nil, count: Int? = nil, modifiers: [String]? = nil) {
+                    point: Vec2? = nil, button: MouseButton? = nil, count: Int? = nil, modifiers: [String]? = nil,
+                    viewport: String? = nil) {
             self.path = path
             self.label = label
             self.role = role
@@ -479,14 +513,15 @@ public enum UIClickCommand: EditorCommand {
             self.button = button
             self.count = count
             self.modifiers = modifiers
+            self.viewport = viewport
         }
 
-        var target: UITarget { UITarget(path: path, label: label, role: role, index: index, point: point) }
+        var target: UITarget { UITarget(path: path, label: label, role: role, index: index, point: point, viewport: viewport) }
     }
 
     public static let id: CommandID = "ui.click"
     public static let title = "Click"
-    public static let doc = "Clicks a UI element (by `path`, `label` with optional `role` / `index`, or a `point`) as the user would: `button` right opens context menus, `count` 2 double-clicks (frame a Hierarchy row's entity, open a folder), `modifiers` [\"shift\"] / [\"mod\"] extend selections. Returns the element, the focused element and any popup it opened with its items. A point on the 3D viewport picks like a click there."
+    public static let doc = "Clicks a UI element (by `path`, `label` with optional `role` / `index`, or a `point`) as the user would: `button` right opens context menus, `count` 2 double-clicks (frame a Hierarchy row's entity, open a folder), `modifiers` [\"shift\"] / [\"mod\"] extend selections. Returns the element, the focused element and any popup it opened with its items. A point on the 3D viewport picks like a click there. `viewport` (\"scene\", \"meshBuilder\" or another builder tab with a 3D view) clicks in that view, its tab brought to the front, with `point` in points from the view's top-left (default its center): in the Mesh Builder a click selects a part or a handle point (view.screenshot {viewport: \"meshBuilder\"} shows where)."
     public static func isAvailable(in session: EditorSession) -> Bool { session.uiApp != nil }
     public static func unavailableReason(in session: EditorSession) -> String? { noUIReason }
     public static func run(_ arguments: Arguments, in session: EditorSession) throws -> UIActionResult {
@@ -504,38 +539,60 @@ public enum UIDragCommand: EditorCommand {
         public var steps: Int?
         public var button: MouseButton?
         public var modifiers: [String]?
-        public init(from: UITarget, to: UITarget, steps: Int? = nil, button: MouseButton? = nil, modifiers: [String]? = nil) {
+        /// false: keep the button down at `to` (3D views only), so ui.key escape can cancel the
+        /// drag or another ui.drag continue it (default true).
+        public var release: Bool?
+        public init(from: UITarget, to: UITarget, steps: Int? = nil, button: MouseButton? = nil, modifiers: [String]? = nil,
+                    release: Bool? = nil) {
             self.from = from
             self.to = to
             self.steps = steps
             self.button = button
             self.modifiers = modifiers
+            self.release = release
         }
     }
 
     public static let id: CommandID = "ui.drag"
     public static let title = "Drag"
-    public static let doc = "Drags from one UI element or point to another: press at `from`, move in `steps`, release at `to`. Reorders and reparents hierarchy rows, moves assets onto folders, drops assets into the viewport, the hierarchy or inspector fields, moves dock tabs, scrubs number fields and drags gizmos in the viewport."
+    public static let doc = "Drags from one UI element or point to another: press at `from`, move in `steps`, release at `to`. Reorders and reparents hierarchy rows, moves assets onto folders, drops assets into the viewport, the hierarchy or inspector fields, moves dock tabs, scrubs number fields and drags gizmos in the viewport. With `viewport` on `from` (\"scene\", \"meshBuilder\"…) the points are in that 3D view (from its top-left; `to` uses the same view when it gives only a point): in the Mesh Builder, drag a selected part's gizmo or a path point / loft section handle as a person does. `release`: false keeps the button down (3D views), so ui.key {keys: [\"escape\"]} cancels the drag (the part goes back; the button is let go) or the next ui.drag continues it from where it is held; any other pointer action lets go first. Take view.screenshot {viewport} while it is held to see the drag."
     public static func isAvailable(in session: EditorSession) -> Bool { session.uiApp != nil }
     public static func unavailableReason(in session: EditorSession) -> String? { noUIReason }
     public static func run(_ arguments: Arguments, in session: EditorSession) throws -> UIActionResult {
         let driver = try EditorUIDriver(session, title)
-        let (element, start) = try driver.resolve(arguments.from, title)
-        let (_, end) = try driver.resolve(arguments.to, title, requireEnabled: false)
+        let (element, from) = try driver.resolve(arguments.from, title)
+        var to = arguments.to
+        if to.viewport == nil, to.path == nil, to.label == nil, to.point != nil { to.viewport = arguments.from.viewport }
+        let (_, end) = try driver.resolve(to, title, requireEnabled: false)
         let button = arguments.button ?? .left
         let modifiers = try UIKeyParsing.modifiers(arguments.modifiers ?? [])
         let steps = min(max(arguments.steps ?? 12, 1), 200)
         let app = driver.app
-        if app.isViewportPoint(start) {
-            return try driver.act(element, at: start, viewport: true) {
-                var frames: [EditorApp.ViewportFrame] = [.init(position: start, pressed: [button], down: [button])]
+        // A held drag in the view `to` is in continues from where it is held; any other is let go first.
+        var start = from
+        var held: String?
+        if let current = app.heldViewportPointer {
+            if current.button == button, driver.viewportName(at: end) == current.viewport {
+                start = current.position
+                held = current.viewport
+            } else {
+                try app.releaseHeldViewportPointer()
+            }
+        }
+        if let name = held ?? driver.viewportName(at: start) {
+            let release = arguments.release ?? true
+            let continuing = held != nil
+            return try driver.act(element, at: start, viewport: name) {
+                var frames: [EditorApp.ViewportFrame] = continuing ? [] : [.init(position: start, pressed: [button], down: [button])]
                 for step in 1...steps {
                     frames.append(.init(position: start + (end - start) * (Float(step) / Float(steps)), down: [button]))
                 }
-                frames.append(.init(position: end, released: [button]))
-                try app.viewportPointer(frames, modifiers: modifiers)
+                if release { frames.append(.init(position: end, released: [button])) }
+                app.heldViewportPointer = release ? nil : (name, button, end)
+                try app.viewportInput(name, frames, modifiers: modifiers)
             }
         }
+        if arguments.release == false { throw driver.fail("\(title): `release: false` only holds drags in a 3D view") }
         return driver.act(element, at: start) {
             driver.ui.synthesizeDrag(from: start, to: end, steps: steps, button: button, modifiers: modifiers)
         }
@@ -552,8 +609,10 @@ public enum UIScrollCommand: EditorCommand {
         /// Wheel units, as the mouse wheel reports them: positive dy scrolls up / zooms in.
         public var dx: Float?
         public var dy: Float?
+        /// A 3D view to scroll in ("scene", "meshBuilder"…): zooms it; `point` is then relative to its top-left.
+        public var viewport: String?
         public init(path: String? = nil, label: String? = nil, role: UIAccessibilityRole? = nil, index: Int? = nil,
-                    point: Vec2? = nil, dx: Float? = nil, dy: Float? = nil) {
+                    point: Vec2? = nil, dx: Float? = nil, dy: Float? = nil, viewport: String? = nil) {
             self.path = path
             self.label = label
             self.role = role
@@ -561,23 +620,25 @@ public enum UIScrollCommand: EditorCommand {
             self.point = point
             self.dx = dx
             self.dy = dy
+            self.viewport = viewport
         }
     }
 
     public static let id: CommandID = "ui.scroll"
     public static let title = "Scroll"
-    public static let doc = "Scrolls with the pointer over a UI element or point by `dx` / `dy` wheel units (negative dy scrolls a list down; over the viewport it zooms)."
+    public static let doc = "Scrolls with the pointer over a UI element or point by `dx` / `dy` wheel units (negative dy scrolls a list down; over the viewport it zooms). `viewport` (\"scene\", \"meshBuilder\"…) scrolls in that 3D view (zooming its camera), `point` relative to its top-left (default its center)."
     public static func isAvailable(in session: EditorSession) -> Bool { session.uiApp != nil }
     public static func unavailableReason(in session: EditorSession) -> String? { noUIReason }
     public static func run(_ arguments: Arguments, in session: EditorSession) throws -> UIActionResult {
         let driver = try EditorUIDriver(session, title)
         let target = UITarget(path: arguments.path, label: arguments.label, role: arguments.role, index: arguments.index,
-                              point: arguments.point)
+                              point: arguments.point, viewport: arguments.viewport)
         let (element, point) = try driver.resolve(target, title, requireEnabled: false)
         let delta = Vec2(arguments.dx ?? 0, arguments.dy ?? 0)
-        if driver.app.isViewportPoint(point) {
-            return try driver.act(element, at: point, viewport: true) {
-                try driver.app.viewportPointer([.init(position: point, scroll: delta)], modifiers: [])
+        try driver.app.releaseHeldViewportPointer()
+        if let name = driver.viewportName(at: point) {
+            return try driver.act(element, at: point, viewport: name) {
+                try driver.app.viewportInput(name, [.init(position: point, scroll: delta)], modifiers: [])
             }
         }
         return driver.act(element, at: point) { driver.ui.synthesizeScroll(at: point, by: delta) }

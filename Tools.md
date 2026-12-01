@@ -20,7 +20,7 @@ wedge, pyramid, lathe, extrude, sweep, loft, sculpt, foliage, group pivots) with
 keyframe or ready-made animations (spin, bob, swing, pulse, shake). The Mesh Builder tab shows
 the model in its own viewport with picking, Move / Rotate / Scale gizmos and live animation
 preview. Tools: `meshBuild.new`, `meshBuild.get`, `meshBuild.set`, `meshBuild.edit`,
-`meshBuild.open`, `meshBuild.preview`, `meshBuild.examples`. See docs/Builders.md › Mesh Builder.
+`meshBuild.open`, `meshBuild.preview`, `meshBuild.compare`, `meshBuild.examples`. See docs/Builders.md › Mesh Builder.
 0.17.0 agent-results work:
 Agent feedback loop: every result carries `bounds` (size, min, max, base; per-part boxes in
 `get`) and spatial warnings (floating, buried, hidden, zero/negative size, out-of-scale parts, a
@@ -82,8 +82,8 @@ dragging, the file is written live at most 12 times a second without undo steps
 Points are read and written only through `MeshBuildHandleEdits` (MeshBuildHandleEdits.swift).
 Handles / profile panel not done: no handles in the viewport for profiles (the panel only), for
 per-point `radii` (the × rows), deformers or a loft section's own `profile` points; no box
-select or multi-point drag; no Esc to cancel a handle drag (`cancelDrag` exists but the tab has
-no Esc hook); no keyboard shortcuts for Insert / Delete / reorder in the viewport (buttons
+select or multi-point drag (Esc now cancels a handle or gizmo drag: see "Reference comparison
+and viewport access" below); no keyboard shortcuts for Insert / Delete / reorder in the viewport (buttons
 only; Delete / Backspace work in the profile panel); the profile panel can't zoom or pan (it
 refits to the profile after each drag) and doesn't reorder points; handles of a sweep that is a
 sculpt child are drawn on its pivot, but the live preview remeshes the whole sculpt (slow for
@@ -92,6 +92,56 @@ as path dots (same edits as a sweep's) plus its sections' rings and dots placed 
 (`MeshBuildPart.loftSectionFrames`, turned by `rotate` / `twist`); a section's center drags along
 the spine's direction there (`at` changes by the fraction of the spine's length), not along the
 curve itself.
+Reference comparison and viewport access (MeshBuildCompare.swift, MeshBuildSilhouette.swift;
+docs/Builders.md › Comparing with reference images, › Driving the Mesh Builder's view): new tool
+`meshBuild.compare` (a tool of its own, not a `reference` key on the preview: other arguments, a
+different result and picture, and it runs headless because the scores are measured on the CPU;
+the preview stays the quick look). `reference` (front) or `references` {front, right, top, back,
+left, persp}: images under the project, subject by alpha or a backdrop color (`background`,
+`tolerance`), aligned on the model's box (centered, standing on its bottom; top view centered),
+scaled by `referenceSize` {width, height, depth} m or fitted to the model's height (`fit`). The
+model's silhouette is rasterized from its triangles on the tile's pixel grid. Per view: `iou`,
+sizes, up to six `issues` biggest first (built mirrored: which parts to move across x = 0; an
+edge beyond or short of the reference's; bands wider / narrower / taller / shorter with which edge
+sticks out; extra / missing areas with place, world extent, share and the part drawing or nearest
+them), `profile` (widths at six heights, for lathe profiles and loft sections), `parts` (box on
+the image + world extent), `tiles`; `summary` (mean IoU and the first fix), `feedback`, `score`,
+`rendered`. Picture: per view the render with the reference outline (cyan) and a difference map
+(gray / orange model only / blue reference only), `layout: "sideBySide"` adds the aligned
+reference; part boxes and names drawn on the CPU with the UI font (`MeshBuildCanvas`). Headless:
+reference and difference tiles and all scores. UI tools: `ui.click` / `ui.drag` / `ui.scroll`
+take `viewport` ("scene" or a builder tab's panel id: "meshBuilder", "vfxBuilder"…) with `point`
+relative to that view (tab brought to the front; `EditorBuilderTab.viewportWidget`,
+`EditorApp.revealViewport` / `viewportInput` / `builderViewport(at:)`, frames fed through the
+tab's `update`); a raw window point over a builder view now reaches it too. `ui.drag {release:
+false}` holds the button (`EditorApp.heldViewportPointer`; real frames feed that view the held button, `heldViewportInput`, so the window's mouse doesn't end it; Esc cancels and lets go; the next ui.drag continues it, other
+pointer actions release first; results say `held`, `viewportName`). `ui.key` passes keys to the
+builder tabs' `handleKeys` (as frames do). `view.screenshot {viewport}` crops the window to that
+view and returns `rect` and `scale`. The Mesh Builder tab binds Esc to
+`MeshBuilderWorkspace.cancelDrag` (handle drag, else gizmo drag; nothing written). Trial (mug,
+front + top references, MCP over HTTP to a windowed editor): mean IoU 0.51 (handle on the wrong
+side) → 0.89 (mirrored hint) → 0.96 (edge line + `referenceSize`: lathe body 0.1 m with a taper
+and wall) → 0.99 (handle moved by the extra / missing areas). Text tuning from the trial: the
+mirrored hint (bbox-centered alignment made a wrong-side handle read as a dozen unrelated
+misfits), moves mirrored across the model's origin (not the reference's center), the edge lines,
+dropping column bands at the reference's side edges (they restated width slivers as "taller"),
+and the width profile.
+Reference comparison / viewport access not done: alignment is by bounding boxes, so one wrong
+part shifts the whole reference (the mirrored hint catches flips; a big stray part still skews
+the rest: crop or fix it first); no rotation or perspective matching (references must be
+straight-on; persp is only shown); the profile mixes every part in a band (a mug's handle widens
+its rows); scores are silhouettes only (no color, no inner detail: a hole you can't see through
+doesn't count); thin features under a pixel of the tile vanish from the model mask; one
+reference per view (no multi-image averaging); posed or animated models aren't compared (rest
+pose); part boxes come from each part's silhouette, so a hidden part has none. Viewport access:
+coordinates are points from screenshots, so an agent must re-screenshot after anything that
+changes the layout (selecting a lathe or extrude opens the profile panel and shortens the view);
+no ui tool for orbiting by angle (right / middle drag works, `ui.drag {button: "right"}`); scroll
+is raw wheel units (about 1% zoom each); popped-out builder windows aren't reachable (dock them).
+Fixed on the way: clicking a part in the Mesh Builder view that had never been selected from the
+form selected nothing (its entity had no id, so picking cleared the selection); the tab now gives
+every part an id when it rebuilds. The Mesh Builder's camera can't
+frame a small model tightly (framing has a 0.25 m minimum radius): zoom with ui.scroll.
 Shape options (importer version 15; MeshBuildCurveOptions.swift, MeshBuildProfileOptions.swift;
 every key optional, and files without them build byte-identically: a test digests the old
 fixtures' and the 15 older examples' geometry): a loft `path` is a curved spine (smooth

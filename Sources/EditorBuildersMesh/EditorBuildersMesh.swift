@@ -26,12 +26,17 @@ package enum EditorBuildersMesh {
                     context.note("A model built from \(parts) shape\(parts == 1 ? "" : "s"). The Mesh Builder shows it in a view of its own, with gizmos, the parts list and live animation.")]
         }) { app in
             let workspace = MeshBuilderWorkspace(session: app.session)
-            return .viewport(workspace, app: app) { [unowned app, unowned workspace] in
+            var tab = EditorBuilderTab.viewport(workspace, app: app) { [unowned app, unowned workspace] in
                 app.session.onOpenMeshBuild = { [unowned app, unowned workspace] id in
                     guard workspace.open(id) else { return }
                     app.showBuilderPanel(EditorLayout.meshBuilder)
                 }
             }
+            // Esc cancels a handle or gizmo drag in the view (the part goes back).
+            tab.handleKeys = { [unowned workspace] keys, _ in
+                if keys.contains(where: { $0.key == .escape }) { workspace.cancelDrag() }
+            }
+            return tab
         }
     }
 
