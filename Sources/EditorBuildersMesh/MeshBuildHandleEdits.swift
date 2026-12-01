@@ -18,9 +18,13 @@ enum MeshBuildHandleEdits {
     /// The fewest points a path keeps.
     static let minimumPathPoints = 2
 
-    /// The part's editable path (a sweep's or ribbon's `path`), nil when it has none.
+    /// The part's editable path (a sweep's or ribbon's `path`, or a loft's spine), nil when it has none.
     static func pathPoints(of part: MeshBuildPart) -> [Vec3]? {
-        part.shape == .sweep ? (part.path ?? []) : nil
+        switch part.shape {
+        case .sweep: part.path ?? []
+        case .loft: part.path
+        default: nil
+        }
     }
 
     /// Whether the path joins its end back to its start.
@@ -31,10 +35,13 @@ enum MeshBuildHandleEdits {
 
     /// Writes `points` back as the part's path (and keeps `radii` the same length when it has them).
     static func setPathPoints(_ points: [Vec3], radii: [Float]? = nil, in part: inout MeshBuildPart) {
-        guard part.shape == .sweep else { return }
+        guard part.shape == .sweep || (part.shape == .loft && part.path != nil) else { return }
         part.path = points
-        if let radii { part.radii = radii.allSatisfy { $0 == 1 } ? nil : radii }
+        if let radii, part.shape == .sweep { part.radii = radii.allSatisfy { $0 == 1 } ? nil : radii }
     }
+
+    /// Whether the path is drawn straight: a sweep's `straight`; a loft's spine is always a smooth curve.
+    static func pathCurveIsStraight(_ part: MeshBuildPart) -> Bool { part.shape == .sweep && pathIsStraight(part) }
 
     /// The per-point section sizes, one per point (missing ones are 1).
     static func pathRadii(of part: MeshBuildPart, count: Int) -> [Float] {
@@ -64,7 +71,7 @@ enum MeshBuildHandleEdits {
             k = radii[n - 1]
         } else {
             let j = (i + 1) % n
-            point = pathIsStraight(part) ? (points[i] + points[j]) / 2 : curvePoint(points, span: i, t: 0.5, closed: closed)
+            point = pathCurveIsStraight(part) ? (points[i] + points[j]) / 2 : curvePoint(points, span: i, t: 0.5, closed: closed)
             k = (radii[i] + radii[j]) / 2
         }
         points.insert(point, at: i + 1)
@@ -152,7 +159,11 @@ enum MeshBuildHandleEdits {
     /// The loft's axis.
     static func loftAxis(_ part: MeshBuildPart) -> MeshBuildAxis { part.axis ?? .y }
 
-    /// A section's center in the part's space (meters as written).
+    /// Every section's place in the part's space (meters as written): on the loft's axis or along
+    /// its spine (`path`, where `at` is a fraction of its length), turned by `rotate` and `twist`.
+    static func sectionFrames(of part: MeshBuildPart) -> [MeshBuildSectionFrame] { part.loftSectionFrames }
+
+    /// A section's center in the part's space (meters as written), on a straight loft.
     static func sectionCenter(_ section: MeshBuildSection, axis: MeshBuildAxis) -> Vec3 {
         let (along, offset) = section.at.split(axis)
         let (u, v) = axis.sectionAxes

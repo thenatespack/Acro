@@ -49,7 +49,7 @@ private func call(_ session: EditorSession, _ command: CommandID, _ arguments: [
                             "Vase": ["bevel": 0.1]],
             "addParts": [["name": "Crate", "shape": "box", "bevel": 0.05, "position": [1.5, 0.5, 0]]],
         ])
-        #expect((edited["warnings"] as? [String]) == ["part 'Vase': bevel only rounds box and cylinder parts; this lathe ignores it"])
+        #expect((edited["warnings"] as? [String]) == ["part 'Vase': bevel only rounds box, cylinder and extrude parts; this lathe ignores it"])
         let build = try #require(session.assets?.meshBuild(of: id))
         #expect(build.parts.first { $0.name == "Sign" }?.profile?.count == 6)
         #expect(build.parts.first { $0.name == "Crate" }?.bevel == 0.05)

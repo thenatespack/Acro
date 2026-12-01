@@ -19,6 +19,7 @@ public enum MeshBuildExamples {
     public static var all: [MeshBuildExample] {
         let examples = [streetLamp, cart, turret, crate, bench, armchair, stoneArch, teapot, mossyStone, sailboat, gnarledTree, deskLamp]
             + plants  // MeshBuildExamples+Plants.swift
+            + shapeOptionExamples  // MeshBuildExamples+ShapeOptions.swift
         return examples.map { example in
             var example = example
             if example.build.ao == nil { example.build.ao = true }
