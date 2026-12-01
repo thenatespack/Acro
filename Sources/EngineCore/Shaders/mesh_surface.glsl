@@ -99,6 +99,7 @@ layout(set = 2, binding = 2, std140) uniform MaterialData {
     vec4 surface;    // x: metallic, y: perceptual roughness, z: normal scale, w: occlusion strength
     vec4 emissive;   // rgb: emissive color x strength (linear), w: 1 PBR, 0 Blinn-Phong
     vec4 flags;      // x: alpha cutoff (mask), y: 1 when there is a normal map, z: its layout (below), w: 1 when the occlusion slot holds the planar reflection
+    vec4 triplanar;  // x: tiles per meter (0: the mesh's UVs), y: grain axis, zw: offset in tiles (see triplanarSetup)
 } material;
 
 // Point and spot lights, must match `LightClusters.GPUData` (uniform buffers 3-7).
@@ -140,7 +141,11 @@ layout(location = 6) in vec4 vCurrentClip;
 layout(location = 7) in vec4 vPreviousClip;
 layout(location = 8) in vec4 vTangent;
 #ifndef MATERIAL_GRAPH
-layout(location = 4) in vec3 vObjectPos;  // the vertex position before the model transform (edge wear's noise)
+layout(location = 4) in vec3 vObjectPos;  // the vertex position before the model transform (edge wear's noise, triplanar looks)
+// The model matrix's columns (mesh_vertex.glsl), for triplanar looks' object-space normals.
+layout(location = 11) in vec3 vModel0;
+layout(location = 12) in vec3 vModel1;
+layout(location = 13) in vec3 vModel2;
 #endif
 #ifdef VERTEX_PAINT
 // Vertex paint (mesh_paint(_mask).frag, `VertexPaint`): factors on the material's values.
@@ -341,6 +346,113 @@ float edgeWearMask(out vec3 edgeColor, out vec2 edgeSurface) {
     float t = e - 0.45 + (n - 0.5) * mix(0.8, 2.2, crisp);
     return smoothstep(-width, width, t);
 }
+
+// Triplanar looks (`TriplanarMapping` in Material.swift; mesh builds set it on box-projected
+// looks: bevels, extrusions, sculpts, sweeps, lofts). Instead of the mesh's UVs, every texture is
+// projected along the object's three axes from the object-space position (meters x
+// material.triplanar.x tiles per meter, plus the offset in zw) and the three are blended by the
+// object-space normal, so curved surfaces have no seam where one projection meets the next.
+// Each projection's axes match `MeshGeometry.lookProjected`'s box projection (U along the grain
+// axis y, V down the Y axis on walls), so flat faces look exactly as they did with the mesh's UVs.
+// Weights: |n| minus a threshold, squared (only directions within ~15° of halfway between two
+// axes blend; elsewhere one projection, one texture fetch). Fetches use
+// textureGrad with the position's screen derivatives, taken before any per-pixel branch, so
+// skipped projections don't break mip selection. Normal maps: each projection's tangent-space
+// normal is combined with the surface normal seen in that projection's frame by Reoriented Normal
+// Mapping (Ben Golus, "Normal Mapping for a Triplanar Shader"), then blended and transformed by
+// the model's cofactor matrix.
+const float TRIPLANAR_THRESHOLD = 0.5;
+vec3 triW;           // projection weights along object X, Y, Z (sum 1)
+vec3 triN;           // the object-space surface normal (unit)
+vec2 triUV0, triUV1, triUV2;
+vec4 triGrad0, triGrad1, triGrad2;  // xy: d/dx, zw: d/dy
+
+// Projection along axis 0, 1, 2 of object-space point p (see MeshGeometry.lookProjected's boxUV).
+vec2 triplanarUV0(vec3 p, float grain) { return grain > 0.5 && grain < 1.5 ? p.yz : vec2(p.z, -p.y); }
+vec2 triplanarUV1(vec3 p, float grain) { return grain > 1.5 ? p.zx : p.xz; }
+vec2 triplanarUV2(vec3 p, float grain) { return grain > 0.5 && grain < 1.5 ? p.yx : vec2(p.x, -p.y); }
+
+void triplanarSetup() {
+    float scale = material.triplanar.x;
+    float grain = material.triplanar.y;
+    // vNormal is cofactor(M) x n (mesh_vertex.glsl); M^T cofactor(M) = det(M), so M^T vNormal points along n.
+    mat3 model = mat3(vModel0, vModel1, vModel2);
+    triN = normalize(transpose(model) * normalize(vNormal));
+    vec3 a = max(abs(triN) - TRIPLANAR_THRESHOLD, 0.0);
+    a *= a;
+    triW = a / max(a.x + a.y + a.z, 1e-8);
+    vec3 p = vObjectPos * scale;
+    vec3 dx = dFdx(vObjectPos) * scale;
+    vec3 dy = dFdy(vObjectPos) * scale;
+    vec2 offset = material.triplanar.zw;
+    triUV0 = triplanarUV0(p, grain) + offset;
+    triUV1 = triplanarUV1(p, grain) + offset;
+    triUV2 = triplanarUV2(p, grain) + offset;
+    triGrad0 = vec4(triplanarUV0(dx, grain), triplanarUV0(dy, grain));
+    triGrad1 = vec4(triplanarUV1(dx, grain), triplanarUV1(dy, grain));
+    triGrad2 = vec4(triplanarUV2(dx, grain), triplanarUV2(dy, grain));
+}
+
+vec4 triplanarTexture(texture2D map) {
+    vec4 c = vec4(0.0);
+    if (triW.x > 0.0) c += triW.x * textureGrad(sampler2D(map, materialSampler), triUV0, triGrad0.xy, triGrad0.zw);
+    if (triW.y > 0.0) c += triW.y * textureGrad(sampler2D(map, materialSampler), triUV1, triGrad1.xy, triGrad1.zw);
+    if (triW.z > 0.0) c += triW.z * textureGrad(sampler2D(map, materialSampler), triUV2, triGrad2.xy, triGrad2.zw);
+    return c;
+}
+
+// A normal map texel in tangent space (flags.z layouts, see main), X and Y scaled by surface.z.
+vec3 decodeNormalTexel(vec4 s) {
+    vec3 m;
+    if (material.flags.z > 0.5) {
+        vec2 xy = (material.flags.z > 1.5 ? s.ra : s.rg) * 2.0 - 1.0;
+        m = vec3(xy, sqrt(clamp(1.0 - dot(xy, xy), 0.0, 1.0)));
+    } else {
+        m = s.xyz * 2.0 - 1.0;
+    }
+    m.xy *= material.surface.z;
+    return m;
+}
+
+// One projection's normal in object space: `t` and `b` the object axes of increasing U and
+// decreasing V (the engine's bitangent convention), `z` the projection axis toward the surface.
+// Reoriented Normal Mapping of the map's normal onto the surface normal seen in that frame.
+vec3 triplanarNormal(vec2 uv, vec4 grad, vec3 t, vec3 b, vec3 z) {
+    vec3 m = decodeNormalTexel(textureGrad(sampler2D(normalMap, materialSampler), uv, grad.xy, grad.zw));
+    vec3 base = vec3(dot(triN, t), dot(triN, b), dot(triN, z)) + vec3(0.0, 0.0, 1.0);
+    vec3 detail = m * vec3(-1.0, -1.0, 1.0);
+    vec3 r = base * dot(base, detail) / base.z - detail;
+    return t * r.x + b * r.y + z * r.z;
+}
+
+// The surface normal in world space with the look's normal map projected three ways.
+vec3 triplanarSurfaceNormal() {
+    float grain = material.triplanar.y;
+    bool grainY = grain > 0.5 && grain < 1.5;
+    vec3 s = sign(triN + vec3(1e-6));
+    vec3 n = vec3(0.0);
+    if (triW.x > 0.0) {
+        // U along Y (grain y) or Z; V along Z or down Y.
+        vec3 t = grainY ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+        vec3 b = grainY ? vec3(0.0, 0.0, -1.0) : vec3(0.0, 1.0, 0.0);
+        n += triW.x * triplanarNormal(triUV0, triGrad0, t, b, vec3(s.x, 0.0, 0.0));
+    }
+    if (triW.y > 0.0) {
+        vec3 t = grain > 1.5 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+        vec3 b = grain > 1.5 ? vec3(-1.0, 0.0, 0.0) : vec3(0.0, 0.0, -1.0);
+        n += triW.y * triplanarNormal(triUV1, triGrad1, t, b, vec3(0.0, s.y, 0.0));
+    }
+    if (triW.z > 0.0) {
+        vec3 t = grainY ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        vec3 b = grainY ? vec3(-1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+        n += triW.z * triplanarNormal(triUV2, triGrad2, t, b, vec3(0.0, 0.0, s.z));
+    }
+    // Object space to world: the cofactor matrix, as for vNormal (mesh_vertex.glsl).
+    vec3 a = vModel0, b = vModel1, c = vModel2;
+    mat3 cofactor = mat3(cross(b, c), cross(c, a), cross(a, b));
+    float handedness = dot(cross(a, b), c) < 0.0 ? -1.0 : 1.0;
+    return normalize(cofactor * n * handedness);
+}
 #endif
 
 // The radiance arriving from point / spot light `i`, and the unit direction toward it in `l`.
@@ -443,7 +555,15 @@ void main() {
     }
 #else
     vec2 uv = vec2(dot(material.uvRow0.xy, vUV) + material.uvRow0.z, dot(material.uvRow1.xy, vUV) + material.uvRow1.z);
-    vec4 texel = texture(sampler2D(baseColorMap, materialSampler), uv);
+    // Triplanar looks project every texture from the object-space position instead (triplanarSetup).
+    bool triplanar = material.triplanar.x > 0.0;
+    vec4 texel;
+    if (triplanar) {
+        triplanarSetup();
+        texel = triplanarTexture(baseColorMap);
+    } else {
+        texel = texture(sampler2D(baseColorMap, materialSampler), uv);
+    }
     vec3 albedo = vColor.rgb * material.baseColor.rgb * texel.rgb;
     float opacity = vColor.a * material.baseColor.a * texel.a;
 #ifdef ALPHA_MASK
@@ -480,7 +600,9 @@ void main() {
         n = normalize(gt * m.x + gb * m.y + n * m.z);
     }
 #else
-    if (material.flags.y > 0.5) {
+    if (material.flags.y > 0.5 && triplanar) {
+        n = triplanarSurfaceNormal();
+    } else if (material.flags.y > 0.5) {
         // Tangent frame from the interpolated vertex tangent, re-orthogonalized.
         vec3 t = vTangent.xyz - n * dot(n, vTangent.xyz);
         if (dot(t, t) > 1e-12) {
@@ -525,7 +647,7 @@ void main() {
     float ao = clamp(gOcclusion, 0.0, 1.0);
 #else
     float ao = material.flags.w > 0.5 ? 1.0
-        : 1.0 + material.surface.w * (texture(sampler2D(occlusionMap, materialSampler), uv).r - 1.0);
+        : 1.0 + material.surface.w * ((triplanar ? triplanarTexture(occlusionMap) : texture(sampler2D(occlusionMap, materialSampler), uv)).r - 1.0);
 #endif
     // Baked vertex occlusion (mesh builds, MeshBuildAO.swift): |tangent.w| below 1. Other meshes
     // have |w| = 1 (or 0 without tangents), which leaves ao as it is.
@@ -568,7 +690,7 @@ void main() {
         float metallic = clamp(gMetallic, 0.0, 1.0);
         float roughness = clamp(gRoughness, 0.045, 1.0);
 #else
-        vec4 mr = texture(sampler2D(metallicRoughnessMap, materialSampler), uv);
+        vec4 mr = triplanar ? triplanarTexture(metallicRoughnessMap) : texture(sampler2D(metallicRoughnessMap, materialSampler), uv);
 #ifdef VERTEX_PAINT
         float metallic = clamp(material.surface.x * mr.b * vPaintSurface.y, 0.0, 1.0);
         float roughness = clamp(material.surface.y * mr.g * vPaintSurface.x, 0.045, 1.0);

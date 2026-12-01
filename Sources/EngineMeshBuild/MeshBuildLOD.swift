@@ -333,6 +333,8 @@ extension MeshBuildImporter {
             var keys: [(MaterialAsset?, AssetReference?)] = []
             for i in meshed {
                 var key = materials[i]
+                // Triplanar looks differ per part only by their offset; merged, they take the first part's.
+                key?.triplanar?.offset = .zero
                 if var wind = key?.wind {
                     wind.origin = .zero
                     wind.up = Vec3(0, 1, 0)

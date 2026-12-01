@@ -89,6 +89,10 @@ public struct Material {
     /// Worn convex edges (see `EdgeWear`): nil draws none. Needs a mesh with edge coordinates in
     /// its tangents (`EdgeWear.encode`); not used by material graphs.
     public var edgeWear: EdgeWear?
+    /// Projects the textures from the object-space position along three axes instead of the
+    /// mesh's UVs (see `TriplanarMapping`): nil (the default) uses the UVs. Not used by material
+    /// graphs, terrain splats or the alpha-tested shadow pass.
+    public var triplanar: TriplanarMapping?
     /// Sways in the scene's wind (`SceneEnvironment.wind`, see Wind.swift): drawn with the wind
     /// vertex shaders in every pass. nil (the default) draws as before; not used by material graphs.
     public var wind: MaterialWind?
@@ -173,6 +177,38 @@ public struct Material {
         // offset + [c s; -s c] * (scale * uv), the KHR_texture_transform matrix.
         if uvRotation == 0 { return (Vec4(uvScale.x, 0, uvOffset.x, 0), Vec4(0, uvScale.y, uvOffset.y, 0)) }
         return (Vec4(c * uvScale.x, s * uvScale.y, uvOffset.x, 0), Vec4(-s * uvScale.x, c * uvScale.y, uvOffset.y, 0))
+    }
+}
+
+/// Triplanar texture mapping (mesh builds set it on looks whose UVs would be box projected):
+/// the lit shader (mesh_surface.glsl, `triplanarSetup`) projects every texture of the material
+/// along the object's X, Y and Z axes from the vertex position before the model transform, in
+/// tiles of `scale` meters, and blends the three by the object-space normal (only within about
+/// 15° of halfway between two axes; elsewhere one projection, one fetch per texture). Normal maps
+/// are reoriented onto the surface per projection (Reoriented Normal Mapping) before blending. The
+/// mesh's UVs and the material's UV transform are ignored, so curved surfaces have no seams.
+///
+/// Each projection's U runs along `grain` (except on the faces it points out of, where U stays
+/// level) and V down the Y axis on walls, as `MeshGeometry.lookProjected` box projects, so flat
+/// faces look the same either way. Reaches the shader as `MaterialUniforms.triplanar` (`packed`).
+public struct TriplanarMapping: Equatable, Sendable, Codable {
+    /// Meters per texture tile (> 0).
+    public var scale: Float
+    /// The object axis (0 X, 1 Y, 2 Z) the texture's U axis (wood grain, planks, brushing) runs along.
+    public var grain: Int
+    /// Added to every projection's coordinates, in tiles (keeps neighboring parts from showing the same patch).
+    public var offset: Vec2
+
+    public init(scale: Float, grain: Int, offset: Vec2 = .zero) {
+        self.scale = scale
+        self.grain = grain
+        self.offset = offset
+    }
+
+    /// x: tiles per meter, y: grain axis, zw: offset (mesh_surface.glsl's `material.triplanar`).
+    public var packed: Vec4 {
+        let s = scale.isFinite && scale > 1e-4 ? scale : 1
+        return Vec4(1 / s, Float(min(max(grain, 0), 2)), offset.x, offset.y)
     }
 }
 

@@ -18,8 +18,11 @@ import EngineAssets
 //   looking mostly up or down (caps, poles, a torus's top) are projected flat from above.
 // - Every other shape gets a box projection: each triangle is projected along the axis its face
 //   points most along. Vertices are split where neighboring triangles project differently, so no
-//   triangle smears the texture across a projection change (the cost of real triplanar mapping
-//   without its extra shader work).
+//   triangle smears the texture across a projection change.
+// - Most parts are then drawn triplanar (`triplanarMapping`, `TriplanarMapping` in Material.swift):
+//   the shader projects the textures itself with the same axes, scale and offset and blends the
+//   projections across curved surfaces, so the box projection's seams (and a sphere's cap line)
+//   don't show. The UVs stay in the mesh for everything else that reads them.
 //
 // The texture's U axis (grain, brushing, planks) runs along the part's `grain` axis: by default Y
 // for round shapes (a post, a log) and the longest side for the others (a plank, a beam). A
@@ -67,11 +70,38 @@ extension MeshBuildPart {
         return scale.isFinite && scale > 0.001 ? scale : resolvedLook?.defaultScale ?? 1
     }
 
-    /// The look's texture coordinates on `geometry` (the part's mesh, in its space).
-    func applyingLookUVs(to geometry: MeshGeometry) -> MeshGeometry {
+    /// The per-part offset of the look's texture, in tiles.
+    var lookOffset: Vec2 {
         // truncatingIfNeeded: Int(_:) traps on wasm32 for hashes over Int32.max (Hash32 uses the low 32 bits either way).
         let seed = Int(truncatingIfNeeded: Self.nameHash(name))
-        let offset = Vec2(TileNoise.hash01(seed, 1), TileNoise.hash01(seed, 2))
+        return Vec2(TileNoise.hash01(seed, 1), TileNoise.hash01(seed, 2))
+    }
+
+    /// Whether the look is drawn triplanar (`TriplanarMapping`, projected in the shader) instead of
+    /// with the mesh's UVs: every look part whose UVs are box projected (boxes, bevels, extrusions,
+    /// sculpts and their look pieces, sweeps, lofts, wedges, deformed parts) and the round shapes
+    /// whose caps are projected from above where they meet the sides on a curve (spheres,
+    /// hemispheres, capsules, tori, bevelled cylinders). Plain cylinders, cones, tubes and lathes keep
+    /// their wrapped UVs: their sides wrap with no seam (triplanar would cross-fade two projections
+    /// around them) and mostly meet the caps at a hard edge.
+    var drawsLookTriplanar: Bool {
+        guard resolvedLook != nil, material.trimmingCharacters(in: .whitespaces).isEmpty, shape != .foliage else { return false }
+        switch shape {
+        case .cylinder, .cone, .tube, .lathe: return (bevel ?? 0) > 0 || !(deform ?? []).isEmpty
+        default: return true
+        }
+    }
+
+    /// The look's triplanar mapping (nil when `drawsLookTriplanar` is false): the same scale, grain
+    /// and offset as the box-projected UVs, so flat faces look the same either way.
+    public var triplanarMapping: TriplanarMapping? {
+        guard drawsLookTriplanar else { return nil }
+        return TriplanarMapping(scale: effectiveLookScale, grain: lookGrainAxis, offset: lookOffset)
+    }
+
+    /// The look's texture coordinates on `geometry` (the part's mesh, in its space).
+    func applyingLookUVs(to geometry: MeshGeometry) -> MeshGeometry {
+        let offset = lookOffset
         if isRoundShape {
             let b = geometry.bounds
             var radius: Float = 0

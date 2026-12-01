@@ -1,7 +1,7 @@
 #version 300 es
 // Generated from mesh_paint.vert by Scripts/compile-shaders.sh — do not edit.
 // Edit the GLSL and rerun the script (needs glslc and spirv-cross).
-// spirv-fnv1a64: e5c14131eac519c0
+// spirv-fnv1a64: 67c8cf8064e90c22
 // glsl-fnv1a64: b6f2324cb671e9d1
 // acro-ubo acro_vs_u0_0 0 0
 
@@ -43,10 +43,13 @@ out vec4 acro_v7;
 out vec4 acro_v8;
 layout(location = 13) in vec4 _214;
 out vec3 acro_v4;
+out vec3 acro_v11;
+out vec3 acro_v12;
+out vec3 acro_v13;
 out vec4 acro_v9;
-layout(location = 14) in vec4 _231;
+layout(location = 14) in vec4 _237;
 out vec4 acro_v10;
-layout(location = 15) in vec4 _234;
+layout(location = 15) in vec4 _240;
 
 void main()
 {
@@ -65,8 +68,11 @@ void main()
     acro_v7 = _149._m3 * (mat4(_44, _46, _48, _50) * _83);
     acro_v8 = vec4(mat3(vec3(_12.xyz), vec3(_14.xyz), vec3(_16.xyz)) * _214.xyz, _214.w * _138);
     acro_v4 = _78;
-    acro_v9 = _231;
-    acro_v10 = _234;
+    acro_v11 = _12.xyz;
+    acro_v12 = _14.xyz;
+    acro_v13 = _16.xyz;
+    acro_v9 = _237;
+    acro_v10 = _240;
     gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
 }
 
