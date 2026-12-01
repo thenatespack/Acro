@@ -381,7 +381,7 @@ struct HumanBodyBuilder {
         let simplified = Date()
         mesher.finish(&surface)
         if ProcessInfo.processInfo.environment["HUMAN_TIMING"] == "1" {
-            print(String(format: "Human: %@ piece %.0f ms + simplify %.0f ms + finish %.0f ms, %d -> %d triangles", "\(piece.kind)",
+            print("Human: \(piece.kind)" + String(format: " piece %.0f ms + simplify %.0f ms + finish %.0f ms, %d -> %d triangles",
                          meshed.timeIntervalSince(start) * 1000, simplified.timeIntervalSince(meshed) * 1000,
                          Date().timeIntervalSince(simplified) * 1000, before, surface.triangles.count))
         }

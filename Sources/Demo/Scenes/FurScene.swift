@@ -85,8 +85,8 @@ final class FurScene: DemoScene {
         let scalpMesh = humanoid.humanScalp ?? Self.scalpMesh()
         if env["FUR_TIMING"] == "1" {
             let parts = humanoid.bodyParts()
-            print(String(format: "Fur: human body built in %.0f ms: %@", humanoid.humanBuildSeconds * 1000,
-                         parts.map { "\($0.name) \($0.geometry.indices.count / 3)" }.joined(separator: ", ")))
+            print(String(format: "Fur: human body built in %.0f ms: ", humanoid.humanBuildSeconds * 1000)
+                  + parts.map { "\($0.name) \($0.geometry.indices.count / 3)" }.joined(separator: ", "))
         }
         _ = try sceneRenderer.registerMesh(scalpMesh, key: "fur.scalp")
         if env["FUR_TIMING"] == "1" {
@@ -258,10 +258,11 @@ final class FurScene: DemoScene {
             if sceneRenderer.stats.prepareTime * 1000 > slowestPrep.ms { slowestPrep = (sceneRenderer.stats.prepareTime * 1000, frameIndex) }
             if frameIndex == 200 { print(String(format: "Fur: slowest render prep %.2f ms (frame %d)", slowestPrep.ms, slowestPrep.frame)) }
             if frameIndex <= 6 || sceneRenderer.furBuildSeconds > 0 && frameIndex % 100 == 0 {
-                print(String(format: "Fur: frame %d render prep %.2f ms (hair simulation %.3f ms, last fur build %.1f ms%@)", frameIndex,
+                print(String(format: "Fur: frame %d render prep %.2f ms (hair simulation %.3f ms, last fur build %.1f ms", frameIndex,
                              sceneRenderer.stats.prepareTime * 1000, sceneRenderer.hairSimulationSeconds * 1000,
-                             sceneRenderer.furBuildSeconds * 1000, frameIndex % 100 == 0
-                                 ? String(format: ", simulation mean %.3f ms", simulationTotal / Double(frameIndex) * 1000) : ""))
+                             sceneRenderer.furBuildSeconds * 1000)
+                      + (frameIndex % 100 == 0
+                         ? String(format: ", simulation mean %.3f ms", simulationTotal / Double(frameIndex) * 1000) : "") + ")")
             }
         }
     }
