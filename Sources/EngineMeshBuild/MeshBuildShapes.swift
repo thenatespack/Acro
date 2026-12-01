@@ -30,7 +30,15 @@ extension MeshBuildPart {
         hard edge; segments = steps around. A vase: [[0,0],[0.2,0],[0.26,0.3],[0.12,0.6],[0.16,0.7]]. `extrude` pushes \
         the outline `profile` [[x, y], ...] (either winding, concave is fine, must not cross itself) along Z, size.z m \
         deep and centered in Z; corners sharper than 40° stay hard. An L: [[0,0],[0.6,0],[0.6,0.2],[0.2,0.2],[0.2,1],[0,1]] \
-        with size [1,1,0.1]. A bad profile (too few points, no area, crossing itself) builds nothing and gives a warning.
+        with size [1,1,0.1]. A bad profile (too few points, no area, crossing itself) builds nothing and gives a warning. \
+        Extrude options: `holes` [[[x,y],...],...] outlines cut through (inside the profile, not touching it or each \
+        other; windows, gear bores, washers, letters O/A/B); `bevel` m rounds the front and back edges (holes' too; \
+        `chamfer`:true cuts them flat at 45°). Window frame: {"shape":"extrude","profile":[[-0.5,0],[0.5,0],[0.5,1.2],\
+        [-0.5,1.2]],"holes":[[[-0.42,0.08],[0.42,0.08],[0.42,1.12],[-0.42,1.12]]],"size":[1,1,0.08],"bevel":0.01}. \
+        Lathe options: `angle` degrees turns only part way (from +Z toward +X; the cut faces are capped: a cutaway, a \
+        half pipe, a quarter-round molding); `wall` m makes a shell that thick inside the profile (cups, bowls, pots, \
+        bells, lampshades: the profile is the outside, open ends get a rim, a profile ending on the axis a floor). Cup: \
+        {"shape":"lathe","profile":[[0,0],[0.04,0],[0.045,0.1]],"wall":0.004}.
         """
 
     /// Problems with the fields that shape the mesh (the importer reports them as warnings),
@@ -45,14 +53,15 @@ extension MeshBuildPart {
     /// Cheap checks of fields a shape ignores.
     var fieldWarnings: [String] {
         var warnings: [String] = []
-        if let bevel, bevel != 0, shape != .box && shape != .cylinder {
-            warnings.append("bevel only rounds box and cylinder parts; this \(shape.rawValue) ignores it")
+        if let bevel, bevel != 0, shape != .box && shape != .cylinder && shape != .extrude {
+            warnings.append("bevel only rounds box, cylinder and extrude parts; this \(shape.rawValue) ignores it")
         }
         if let bevel, !bevel.isFinite || bevel < 0 { warnings.append("bevel must be a number of meters ≥ 0") }
         if let profile, !profile.isEmpty, shape != .lathe && shape != .extrude && shape != .sweep {
             warnings.append("profile is only used by lathe, extrude and sweep parts; this \(shape.rawValue) ignores it")
         }
         warnings += lookWarnings  // MeshBuildLookMapping.swift
+        warnings += profileOptionWarnings  // MeshBuildProfileOptions.swift
         return warnings + sculptFieldWarnings + curveFieldWarnings + foliageFieldWarnings
     }
 

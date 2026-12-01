@@ -147,6 +147,9 @@ extension MeshBuildPart {
             + (needsMeshField ? "\(String(describing: path))|\(String(describing: radius))|\(String(describing: radii))|"
                 + "\(String(describing: closed))|\(String(describing: straight))|\(String(describing: sections))|"
                 + "\(String(describing: axis))|\(String(describing: deform))|\(String(describing: subdivide))" : "")
+            + (up != nil || twist != nil || holes != nil || chamfer != nil || angle != nil || wall != nil
+                ? "|\(String(describing: up))|\(String(describing: twist))|\(String(describing: holes))|\(String(describing: chamfer))|"
+                    + "\(String(describing: angle))|\(String(describing: wall))" : "")
     }
 
     /// Whether the part, as a sculpt child, is a field of its mesh (MeshBuildMeshSDF.swift): sweeps,
@@ -155,6 +158,8 @@ extension MeshBuildPart {
         switch shape {
         case .group, .sculpt, .plane, .foliage: false
         case .sweep, .loft: true
+        // Holes, an extrude's bevel and a lathe's angle or wall have no exact formula here either.
+        case .lathe, .extrude: usesProfileOptions || !(deform ?? []).isEmpty
         default: !(deform ?? []).isEmpty
         }
     }
