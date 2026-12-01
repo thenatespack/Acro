@@ -1,6 +1,6 @@
 // Generated from mesh_wind.vert by Scripts/compile-shaders.sh — do not edit.
 // Edit the GLSL and rerun the script (needs glslc and spirv-cross).
-// spirv-fnv1a64: 1604910177fb01d7
+// spirv-fnv1a64: 6ab3a7b168fe0117
 // glsl-fnv1a64: b94c27ee91d897e9
 
 #pragma clang diagnostic ignored "-Wmissing-prototypes"
@@ -107,6 +107,9 @@ struct vertex_main_out
     float4 m_481 [[user(locn6)]];
     float4 m_486 [[user(locn7)]];
     float4 m_491 [[user(locn8)]];
+    float3 m_523 [[user(locn11)]];
+    float3 m_525 [[user(locn12)]];
+    float3 m_527 [[user(locn13)]];
     float4 gl_Position [[position]];
 };
 
@@ -133,47 +136,47 @@ vertex vertex_main_out vertex_main(vertex_main_in in [[stage_in]], constant _32&
     vertex_main_out out = {};
     float4x4 _331 = float4x4(in.m_303, in.m_305, in.m_307, in.m_309);
     float4x4 _361 = float4x4(in.m_333, in.m_335, in.m_337, in.m_339);
-    float4 _538 = float4(_34._m1.xyz, 1.0);
-    float3x3 _563 = float3x3(float3(in.m_303.xyz), float3(in.m_305.xyz), float3(in.m_307.xyz));
-    float _597 = fast::max(dot(_34._m2.xyz, spvFSub(in.m_364, _34._m1.xyz)), 0.0);
-    float2 _604 = (_331 * _538).xz;
-    float _612 = spvFAdd(spvFMul(dot(_604, _34._m3.xy), 0.3499999940395355224609375), spvFMul(dot(_604, float2(0.829999983310699462890625, -0.569999992847442626953125)), 1.7000000476837158203125));
-    float _633 = spvFAdd(1.0, spvFMul(_34._m3.w, spvFSub(spvFMul(spvFAdd(0.5, spvFMul(spvFMul(0.5, sin(spvFAdd(spvFMul(_34._m4.x, 0.61000001430511474609375), _612))), sin(spvFAdd(spvFMul(_34._m4.x, 0.23000000417232513427734375), spvFMul(_612, 0.699999988079071044921875))))), 1.60000002384185791015625), 0.60000002384185791015625)));
-    float _654 = spvFMul(spvFMul(spvFMul(spvFMul(spvFMul(spvFMul(_34._m3.z, _633), spvFAdd(0.75, spvFMul(0.25, sin(spvFAdd(spvFMul(_34._m4.x, 1.7000000476837158203125), spvFMul(_612, 1.2999999523162841796875)))))), 0.0599999986588954925537109375), _597), _597), _34._m2.w);
-    float3 _661 = float3(_34._m3.x, 0.0, _34._m3.y);
-    float3 _662 = spvFMulMatrixVector(transpose(_563), _661);
-    float _665 = dot(_662, _662);
-    float3 _973;
-    if (_665 > 9.9999999600419720025001879548654e-13)
+    float4 _544 = float4(_34._m1.xyz, 1.0);
+    float3x3 _569 = float3x3(float3(in.m_303.xyz), float3(in.m_305.xyz), float3(in.m_307.xyz));
+    float _603 = fast::max(dot(_34._m2.xyz, spvFSub(in.m_364, _34._m1.xyz)), 0.0);
+    float2 _610 = (_331 * _544).xz;
+    float _618 = spvFAdd(spvFMul(dot(_610, _34._m3.xy), 0.3499999940395355224609375), spvFMul(dot(_610, float2(0.829999983310699462890625, -0.569999992847442626953125)), 1.7000000476837158203125));
+    float _639 = spvFAdd(1.0, spvFMul(_34._m3.w, spvFSub(spvFMul(spvFAdd(0.5, spvFMul(spvFMul(0.5, sin(spvFAdd(spvFMul(_34._m4.x, 0.61000001430511474609375), _618))), sin(spvFAdd(spvFMul(_34._m4.x, 0.23000000417232513427734375), spvFMul(_618, 0.699999988079071044921875))))), 1.60000002384185791015625), 0.60000002384185791015625)));
+    float _660 = spvFMul(spvFMul(spvFMul(spvFMul(spvFMul(spvFMul(_34._m3.z, _639), spvFAdd(0.75, spvFMul(0.25, sin(spvFAdd(spvFMul(_34._m4.x, 1.7000000476837158203125), spvFMul(_618, 1.2999999523162841796875)))))), 0.0599999986588954925537109375), _603), _603), _34._m2.w);
+    float3 _667 = float3(_34._m3.x, 0.0, _34._m3.y);
+    float3 _668 = spvFMulMatrixVector(transpose(_569), _667);
+    float _671 = dot(_668, _668);
+    float3 _979;
+    if (_671 > 9.9999999600419720025001879548654e-13)
     {
-        _973 = _662 * rsqrt(_665);
+        _979 = _668 * rsqrt(_671);
     }
     else
     {
-        _973 = float3(0.0);
+        _979 = float3(0.0);
     }
-    float _687 = fast::max(_597, 0.001000000047497451305389404296875);
-    float _692 = dot(in.m_364, float3(3.099999904632568359375, 2.2999999523162841796875, 2.7000000476837158203125));
-    float _703 = spvFMul(_692, 1.7000000476837158203125);
-    float _714 = spvFMul(_34._m1.w, _34._m3.z);
-    float _721 = fast::clamp(spvFMul(_597, 3.0), 0.0, 1.0);
-    float3 _738 = float3(sin(spvFAdd(spvFMul(_692, 1.2999999523162841796875), 1.0)), cos(spvFMul(_692, 0.89999997615814208984375)), sin(spvFAdd(_703, 2.0)));
-    float2 _824 = (_361 * _538).xz;
-    float _832 = spvFAdd(spvFMul(dot(_824, _34._m3.xy), 0.3499999940395355224609375), spvFMul(dot(_824, float2(0.829999983310699462890625, -0.569999992847442626953125)), 1.7000000476837158203125));
-    float _853 = spvFAdd(1.0, spvFMul(_34._m3.w, spvFSub(spvFMul(spvFAdd(0.5, spvFMul(spvFMul(0.5, sin(spvFAdd(spvFMul(_34._m4.y, 0.61000001430511474609375), _832))), sin(spvFAdd(spvFMul(_34._m4.y, 0.23000000417232513427734375), spvFMul(_832, 0.699999988079071044921875))))), 1.60000002384185791015625), 0.60000002384185791015625)));
-    float _874 = spvFMul(spvFMul(spvFMul(spvFMul(spvFMul(spvFMul(_34._m3.z, _853), spvFAdd(0.75, spvFMul(0.25, sin(spvFAdd(spvFMul(_34._m4.y, 1.7000000476837158203125), spvFMul(_832, 1.2999999523162841796875)))))), 0.0599999986588954925537109375), _597), _597), _34._m2.w);
-    float3 _882 = spvFMulMatrixVector(transpose(float3x3(float3(in.m_333.xyz), float3(in.m_335.xyz), float3(in.m_337.xyz))), _661);
-    float _885 = dot(_882, _882);
-    float3 _974;
-    if (_885 > 9.9999999600419720025001879548654e-13)
+    float _693 = fast::max(_603, 0.001000000047497451305389404296875);
+    float _698 = dot(in.m_364, float3(3.099999904632568359375, 2.2999999523162841796875, 2.7000000476837158203125));
+    float _709 = spvFMul(_698, 1.7000000476837158203125);
+    float _720 = spvFMul(_34._m1.w, _34._m3.z);
+    float _727 = fast::clamp(spvFMul(_603, 3.0), 0.0, 1.0);
+    float3 _744 = float3(sin(spvFAdd(spvFMul(_698, 1.2999999523162841796875), 1.0)), cos(spvFMul(_698, 0.89999997615814208984375)), sin(spvFAdd(_709, 2.0)));
+    float2 _830 = (_361 * _544).xz;
+    float _838 = spvFAdd(spvFMul(dot(_830, _34._m3.xy), 0.3499999940395355224609375), spvFMul(dot(_830, float2(0.829999983310699462890625, -0.569999992847442626953125)), 1.7000000476837158203125));
+    float _859 = spvFAdd(1.0, spvFMul(_34._m3.w, spvFSub(spvFMul(spvFAdd(0.5, spvFMul(spvFMul(0.5, sin(spvFAdd(spvFMul(_34._m4.y, 0.61000001430511474609375), _838))), sin(spvFAdd(spvFMul(_34._m4.y, 0.23000000417232513427734375), spvFMul(_838, 0.699999988079071044921875))))), 1.60000002384185791015625), 0.60000002384185791015625)));
+    float _880 = spvFMul(spvFMul(spvFMul(spvFMul(spvFMul(spvFMul(_34._m3.z, _859), spvFAdd(0.75, spvFMul(0.25, sin(spvFAdd(spvFMul(_34._m4.y, 1.7000000476837158203125), spvFMul(_838, 1.2999999523162841796875)))))), 0.0599999986588954925537109375), _603), _603), _34._m2.w);
+    float3 _888 = spvFMulMatrixVector(transpose(float3x3(float3(in.m_333.xyz), float3(in.m_335.xyz), float3(in.m_337.xyz))), _667);
+    float _891 = dot(_888, _888);
+    float3 _980;
+    if (_891 > 9.9999999600419720025001879548654e-13)
     {
-        _974 = _882 * rsqrt(_885);
+        _980 = _888 * rsqrt(_891);
     }
     else
     {
-        _974 = float3(0.0);
+        _980 = float3(0.0);
     }
-    float4 _390 = spvFMulMatrixVector(_331, float4(spvFAdd(in.m_364, spvFAdd(spvFSub(_973 * _654, _34._m2.xyz * (spvFMul(spvFMul(0.5, _654), _654) / _687)), _738 * spvFMul(spvFMul(spvFMul(spvFMul(_714, spvFAdd(0.60000002384185791015625, spvFMul(0.4000000059604644775390625, _633))), _721), 0.0199999995529651641845703125), spvFAdd(sin(spvFAdd(spvFAdd(spvFMul(_34._m4.x, 7.30000019073486328125), _692), _612)), spvFMul(0.5, sin(spvFAdd(spvFAdd(spvFMul(_34._m4.x, 11.1000003814697265625), _703), spvFMul(_612, 2.099999904632568359375)))))))), 1.0));
+    float4 _390 = spvFMulMatrixVector(_331, float4(spvFAdd(in.m_364, spvFAdd(spvFSub(_979 * _660, _34._m2.xyz * (spvFMul(spvFMul(0.5, _660), _660) / _693)), _744 * spvFMul(spvFMul(spvFMul(spvFMul(_720, spvFAdd(0.60000002384185791015625, spvFMul(0.4000000059604644775390625, _639))), _727), 0.0199999995529651641845703125), spvFAdd(sin(spvFAdd(spvFAdd(spvFMul(_34._m4.x, 7.30000019073486328125), _698), _618)), spvFMul(0.5, sin(spvFAdd(spvFAdd(spvFMul(_34._m4.x, 11.1000003814697265625), _709), spvFMul(_618, 2.099999904632568359375)))))))), 1.0));
     float3 _417 = cross(in.m_303.xyz, in.m_305.xyz);
     float _439 = (dot(_417, in.m_307.xyz) < 0.0) ? (-1.0) : 1.0;
     out.gl_Position = _446._m0 * _390;
@@ -184,9 +187,12 @@ vertex vertex_main_out vertex_main(vertex_main_in in [[stage_in]], constant _32&
     out.m_475 = in.m_476;
     out.m_478 = in.m_479;
     out.m_481 = _446._m2 * _390;
-    out.m_486 = _446._m3 * spvFMulMatrixVector(_361, float4(spvFAdd(in.m_364, spvFAdd(spvFSub(_974 * _874, _34._m2.xyz * (spvFMul(spvFMul(0.5, _874), _874) / _687)), _738 * spvFMul(spvFMul(spvFMul(spvFMul(_714, spvFAdd(0.60000002384185791015625, spvFMul(0.4000000059604644775390625, _853))), _721), 0.0199999995529651641845703125), spvFAdd(sin(spvFAdd(spvFAdd(spvFMul(_34._m4.y, 7.30000019073486328125), _692), _832)), spvFMul(0.5, sin(spvFAdd(spvFAdd(spvFMul(_34._m4.y, 11.1000003814697265625), _703), spvFMul(_832, 2.099999904632568359375)))))))), 1.0));
-    out.m_491 = float4(_563 * in.m_508.xyz, in.m_508.w * _439);
+    out.m_486 = _446._m3 * spvFMulMatrixVector(_361, float4(spvFAdd(in.m_364, spvFAdd(spvFSub(_980 * _880, _34._m2.xyz * (spvFMul(spvFMul(0.5, _880), _880) / _693)), _744 * spvFMul(spvFMul(spvFMul(spvFMul(_720, spvFAdd(0.60000002384185791015625, spvFMul(0.4000000059604644775390625, _859))), _727), 0.0199999995529651641845703125), spvFAdd(sin(spvFAdd(spvFAdd(spvFMul(_34._m4.y, 7.30000019073486328125), _698), _838)), spvFMul(0.5, sin(spvFAdd(spvFAdd(spvFMul(_34._m4.y, 11.1000003814697265625), _709), spvFMul(_838, 2.099999904632568359375)))))))), 1.0));
+    out.m_491 = float4(_569 * in.m_508.xyz, in.m_508.w * _439);
     out.m_521 = in.m_364;
+    out.m_523 = in.m_303.xyz;
+    out.m_525 = in.m_305.xyz;
+    out.m_527 = in.m_307.xyz;
     out.gl_Position.y = -(out.gl_Position.y);    // Invert Y-axis for Metal
     return out;
 }

@@ -1,7 +1,7 @@
 // Generated from mesh_skinned.vert by Scripts/compile-shaders.sh — do not edit.
 // Edit the GLSL and rerun the script (needs glslc and spirv-cross).
-// spirv-fnv1a64: acd4e7dc470d319a
-// glsl-fnv1a64: d5e47112554e85b0
+// spirv-fnv1a64: 96bebd0e8a53cf51
+// glsl-fnv1a64: 55ed281294f81810
 
 #pragma clang diagnostic ignored "-Wmissing-prototypes"
 
@@ -92,6 +92,9 @@ struct vertex_main_out
     float4 m_378 [[user(locn6)]];
     float4 m_380 [[user(locn7)]];
     float4 m_382 [[user(locn8)]];
+    float3 m_414 [[user(locn11)]];
+    float3 m_416 [[user(locn12)]];
+    float3 m_418 [[user(locn13)]];
     float4 gl_Position [[position]];
 };
 
@@ -118,35 +121,35 @@ struct vertex_main_in
 vertex vertex_main_out vertex_main(vertex_main_in in [[stage_in]], constant _49& _51 [[buffer(2)]], constant _324& _326 [[buffer(15)]])
 {
     vertex_main_out out = {};
-    float4 _568;
-    float4 _569;
-    float4 _570;
-    _570 = float4(0.0);
-    _569 = float4(0.0);
-    _568 = float4(0.0);
-    for (int _567 = 0; _567 < 4; )
+    float4 _574;
+    float4 _575;
+    float4 _576;
+    _576 = float4(0.0);
+    _575 = float4(0.0);
+    _574 = float4(0.0);
+    for (int _573 = 0; _573 < 4; )
     {
-        int _430 = int(in.m_35[_567]) * 3;
-        _570 = spvFAdd(_570, _51._m1[_430 + 2] * in.m_57[_567]);
-        _569 = spvFAdd(_569, _51._m1[_430 + 1] * in.m_57[_567]);
-        _568 = spvFAdd(_568, _51._m1[_430] * in.m_57[_567]);
-        _567++;
+        int _436 = int(in.m_35[_573]) * 3;
+        _576 = spvFAdd(_576, _51._m1[_436 + 2] * in.m_57[_573]);
+        _575 = spvFAdd(_575, _51._m1[_436 + 1] * in.m_57[_573]);
+        _574 = spvFAdd(_574, _51._m1[_436] * in.m_57[_573]);
+        _573++;
         continue;
     }
-    float4x4 _223 = spvFMulMatrixMatrix(float4x4(in.m_193, in.m_195, in.m_197, in.m_199), transpose(float4x4(_568, _569, _570, float4(0.0, 0.0, 0.0, 1.0))));
-    float4 _572;
-    float4 _573;
-    float4 _574;
-    _574 = float4(0.0);
-    _573 = float4(0.0);
-    _572 = float4(0.0);
-    for (int _571 = 0; _571 < 4; )
+    float4x4 _223 = spvFMulMatrixMatrix(float4x4(in.m_193, in.m_195, in.m_197, in.m_199), transpose(float4x4(_574, _575, _576, float4(0.0, 0.0, 0.0, 1.0))));
+    float4 _578;
+    float4 _579;
+    float4 _580;
+    _580 = float4(0.0);
+    _579 = float4(0.0);
+    _578 = float4(0.0);
+    for (int _577 = 0; _577 < 4; )
     {
-        int _505 = int(in.m_35[_571]) * 3;
-        _574 = spvFAdd(_574, _51._m2[_505 + 2] * in.m_57[_571]);
-        _573 = spvFAdd(_573, _51._m2[_505 + 1] * in.m_57[_571]);
-        _572 = spvFAdd(_572, _51._m2[_505] * in.m_57[_571]);
-        _571++;
+        int _511 = int(in.m_35[_577]) * 3;
+        _580 = spvFAdd(_580, _51._m2[_511 + 2] * in.m_57[_577]);
+        _579 = spvFAdd(_579, _51._m2[_511 + 1] * in.m_57[_577]);
+        _578 = spvFAdd(_578, _51._m2[_511] * in.m_57[_577]);
+        _577++;
         continue;
     }
     float4 _265 = float4(in.m_260, 1.0);
@@ -167,9 +170,12 @@ vertex vertex_main_out vertex_main(vertex_main_in in [[stage_in]], constant _49&
     out.m_362 = in.m_363;
     out.m_365 = in.m_366;
     out.m_378 = spvFMulMatrixVector(_326._m2, _266);
-    out.m_380 = spvFMulMatrixVector(_326._m3, spvFMulMatrixVector(spvFMulMatrixMatrix(float4x4(in.m_225, in.m_227, in.m_229, in.m_231), transpose(float4x4(_572, _573, _574, float4(0.0, 0.0, 0.0, 1.0)))), _265));
+    out.m_380 = spvFMulMatrixVector(_326._m3, spvFMulMatrixVector(spvFMulMatrixMatrix(float4x4(in.m_225, in.m_227, in.m_229, in.m_231), transpose(float4x4(_578, _579, _580, float4(0.0, 0.0, 0.0, 1.0)))), _265));
     out.m_382 = float4(float3x3(float3(_278.xyz), float3(_282.xyz), float3(_286.xyz)) * in.m_399.xyz, in.m_399.w * _322);
     out.m_412 = in.m_260;
+    out.m_414 = _279;
+    out.m_416 = _283;
+    out.m_418 = _287;
     out.gl_Position.y = -(out.gl_Position.y);    // Invert Y-axis for Metal
     return out;
 }

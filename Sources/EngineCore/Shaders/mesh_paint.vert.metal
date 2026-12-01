@@ -1,6 +1,6 @@
 // Generated from mesh_paint.vert by Scripts/compile-shaders.sh — do not edit.
 // Edit the GLSL and rerun the script (needs glslc and spirv-cross).
-// spirv-fnv1a64: e5c14131eac519c0
+// spirv-fnv1a64: 67c8cf8064e90c22
 // glsl-fnv1a64: b6f2324cb671e9d1
 
 #include <metal_stdlib>
@@ -34,8 +34,11 @@ struct vertex_main_out
     float4 m_185 [[user(locn6)]];
     float4 m_191 [[user(locn7)]];
     float4 m_197 [[user(locn8)]];
-    float4 m_230 [[user(locn9)]];
-    float4 m_233 [[user(locn10)]];
+    float4 m_236 [[user(locn9)]];
+    float4 m_239 [[user(locn10)]];
+    float3 m_230 [[user(locn11)]];
+    float3 m_232 [[user(locn12)]];
+    float3 m_234 [[user(locn13)]];
     float4 gl_Position [[position]];
 };
 
@@ -55,8 +58,8 @@ struct vertex_main_in
     float4 m_180 [[attribute(11)]];
     float4 m_183 [[attribute(12)]];
     float4 m_214 [[attribute(13)]];
-    float4 m_231 [[attribute(14)]];
-    float4 m_234 [[attribute(15)]];
+    float4 m_237 [[attribute(14)]];
+    float4 m_240 [[attribute(15)]];
 };
 
 vertex vertex_main_out vertex_main(vertex_main_in in [[stage_in]], constant _147& _149 [[buffer(15)]])
@@ -77,8 +80,11 @@ vertex vertex_main_out vertex_main(vertex_main_in in [[stage_in]], constant _147
     out.m_191 = _149._m3 * (float4x4(in.m_44, in.m_46, in.m_48, in.m_50) * _83);
     out.m_197 = float4(float3x3(float3(in.m_12.xyz), float3(in.m_14.xyz), float3(in.m_16.xyz)) * in.m_214.xyz, in.m_214.w * _138);
     out.m_228 = in.m_78;
-    out.m_230 = in.m_231;
-    out.m_233 = in.m_234;
+    out.m_230 = in.m_12.xyz;
+    out.m_232 = in.m_14.xyz;
+    out.m_234 = in.m_16.xyz;
+    out.m_236 = in.m_237;
+    out.m_239 = in.m_240;
     out.gl_Position.y = -(out.gl_Position.y);    // Invert Y-axis for Metal
     return out;
 }

@@ -160,6 +160,8 @@ public struct MaterialAsset: Equatable, Sendable, Codable {
     public var terrain: TerrainSplat?
     /// Worn convex edges (see `EdgeWear`; mesh builds set it).
     public var edgeWear: EdgeWear?
+    /// Triplanar texture mapping (see `TriplanarMapping`; mesh builds set it). Not written when nil.
+    public var triplanar: TriplanarMapping?
     /// Sways in the scene's wind (see `MaterialWind`; mesh build plants set it). Not written when nil.
     public var wind: MaterialWind?
     /// Draws fur (see `MaterialFur`; the `.groom` importer sets it). Not written when nil.
@@ -236,6 +238,7 @@ public struct MaterialAsset: Equatable, Sendable, Codable {
             emissiveColor: emissiveColor, emissiveTexture: try resolve(emissiveTexture), emissiveStrength: emissiveStrength,
             alphaMode: alphaMode, alphaCutoff: alphaCutoff, doubleSided: doubleSided)
         material.edgeWear = edgeWear
+        material.triplanar = triplanar
         material.wind = wind
         material.fur = fur
         material.subsurface = subsurface
@@ -274,7 +277,7 @@ public struct MaterialAsset: Equatable, Sendable, Codable {
         case shading, baseColor, texture, filter, mipFilter, addressMode, uvScale, uvOffset, uvRotation, checker, emissive
         case specular, shininess, metallic, roughness, metallicRoughnessTexture, normalTexture, normalScale
         case occlusionTexture, occlusionStrength, emissiveColor, emissiveTexture, emissiveStrength, alphaMode, alphaCutoff
-        case doubleSided, isTransparent, graph, terrain, edgeWear, translucency, wind, fur
+        case doubleSided, isTransparent, graph, terrain, edgeWear, triplanar, translucency, wind, fur
         case subsurface, specularLobes, detailNormal, eye
     }
 
@@ -321,6 +324,7 @@ public struct MaterialAsset: Equatable, Sendable, Codable {
         graph = try c.decodeIfPresent(MaterialGraph.self, forKey: .graph)
         terrain = try c.decodeIfPresent(TerrainSplat.self, forKey: .terrain)
         edgeWear = try c.decodeIfPresent(EdgeWear.self, forKey: .edgeWear)
+        triplanar = try c.decodeIfPresent(TriplanarMapping.self, forKey: .triplanar)
         wind = try c.decodeIfPresent(MaterialWind.self, forKey: .wind)
         fur = try c.decodeIfPresent(MaterialFur.self, forKey: .fur)
         subsurface = try c.decodeIfPresent(MaterialSubsurface.self, forKey: .subsurface)
@@ -364,6 +368,7 @@ public struct MaterialAsset: Equatable, Sendable, Codable {
         try c.encodeIfPresent(graph, forKey: .graph)
         try c.encodeIfPresent(terrain, forKey: .terrain)
         try c.encodeIfPresent(edgeWear, forKey: .edgeWear)
+        try c.encodeIfPresent(triplanar, forKey: .triplanar)
         try c.encodeIfPresent(wind, forKey: .wind)
         try c.encodeIfPresent(fur, forKey: .fur)
         try c.encodeIfPresent(subsurface, forKey: .subsurface)

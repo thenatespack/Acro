@@ -392,6 +392,8 @@ public final class SceneRenderer {
         /// x: alpha cutoff, y: has a normal map, z: its layout (0 XYZ in RGB; two channels, Z
         /// rebuilt: 1 XY in RG (BC5), 2 XY in RA (two-channel ASTC))
         var flags: Vec4
+        /// `TriplanarMapping.packed`: x tiles per meter (0: the mesh's UVs), y grain axis, zw offset.
+        var triplanar: Vec4
 
         /// `reflected`: the occlusion slot holds the planar reflection (`flags.w`).
         @MainActor init(_ material: Material, reflected: Bool = false) {
@@ -409,6 +411,7 @@ public final class SceneRenderer {
             default: 0
             }
             flags = Vec4(material.alphaCutoff, material.normalTexture != nil ? 1 : 0, normalLayout, reflected ? 1 : 0)
+            triplanar = material.graph == nil ? material.triplanar?.packed ?? .zero : .zero
         }
     }
 

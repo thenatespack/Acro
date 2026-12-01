@@ -1,6 +1,6 @@
 // Generated from mesh_graph.frag by Scripts/compile-shaders.sh — do not edit.
 // Edit the GLSL and rerun the script (needs glslc and spirv-cross).
-// spirv-fnv1a64: 62bc8e7f643170fb
+// spirv-fnv1a64: 8d38af813abafc70
 // glsl-fnv1a64: c60a0588c23b5f97
 
 #pragma clang diagnostic ignored "-Wmissing-prototypes"
@@ -164,6 +164,7 @@ struct MaterialData
     float4 surface;
     float4 emissive;
     float4 flags;
+    float4 triplanar;
 };
 
 struct ProbeData

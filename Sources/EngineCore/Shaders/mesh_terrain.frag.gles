@@ -1,7 +1,7 @@
 #version 300 es
 // Generated from mesh_terrain.frag by Scripts/compile-shaders.sh — do not edit.
 // Edit the GLSL and rerun the script (needs glslc and spirv-cross).
-// spirv-fnv1a64: 3bcdea22e7cd956f
+// spirv-fnv1a64: e2f406ae48f4e614
 // glsl-fnv1a64: a99dffffb0ba0ac6
 // acro-ubo acro_fs_u2_24 2 24
 // acro-ubo acro_fs_u0_0 0 0
@@ -106,6 +106,7 @@ layout(std140) uniform acro_fs_u2_2
     vec4 _m4;
     vec4 _m5;
     vec4 _m6;
+    vec4 _m7;
 } _2239;
 
 layout(std140) uniform acro_fs_push

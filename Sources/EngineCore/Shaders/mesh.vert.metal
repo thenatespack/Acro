@@ -1,6 +1,6 @@
 // Generated from mesh.vert by Scripts/compile-shaders.sh — do not edit.
 // Edit the GLSL and rerun the script (needs glslc and spirv-cross).
-// spirv-fnv1a64: 3b56a08836e44d27
+// spirv-fnv1a64: ff0ff50285cecd95
 // glsl-fnv1a64: bacf28d0113fec6f
 
 #include <metal_stdlib>
@@ -34,6 +34,9 @@ struct vertex_main_out
     float4 m_185 [[user(locn6)]];
     float4 m_191 [[user(locn7)]];
     float4 m_197 [[user(locn8)]];
+    float3 m_230 [[user(locn11)]];
+    float3 m_232 [[user(locn12)]];
+    float3 m_234 [[user(locn13)]];
     float4 gl_Position [[position]];
 };
 
@@ -73,6 +76,9 @@ vertex vertex_main_out vertex_main(vertex_main_in in [[stage_in]], constant _147
     out.m_191 = _149._m3 * (float4x4(in.m_44, in.m_46, in.m_48, in.m_50) * _83);
     out.m_197 = float4(float3x3(float3(in.m_12.xyz), float3(in.m_14.xyz), float3(in.m_16.xyz)) * in.m_214.xyz, in.m_214.w * _138);
     out.m_228 = in.m_78;
+    out.m_230 = in.m_12.xyz;
+    out.m_232 = in.m_14.xyz;
+    out.m_234 = in.m_16.xyz;
     out.gl_Position.y = -(out.gl_Position.y);    // Invert Y-axis for Metal
     return out;
 }
