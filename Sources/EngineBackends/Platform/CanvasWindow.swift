@@ -301,7 +301,9 @@ package final class CanvasWindow: PlatformWindow {
             this.events.append(.button(Int(event.button.number ?? 0), down: true,
                                        clientX: Float(event.clientX.number ?? 0), clientY: Float(event.clientY.number ?? 0)))
         }
-        listen(window, "mouseup") { this, event in
+        listen(window, "mouseup", passive: false) { this, event in
+            // The side buttons would navigate the tab's history (back / forward).
+            if WebInputMapping.preventsDefault(mouseButton: Int(event.button.number ?? 0)) { _ = event.preventDefault!() }
             this.events.append(.button(Int(event.button.number ?? 0), down: false,
                                        clientX: Float(event.clientX.number ?? 0), clientY: Float(event.clientY.number ?? 0)))
         }
@@ -315,6 +317,9 @@ package final class CanvasWindow: PlatformWindow {
                                       mode: Int(event.deltaMode.number ?? 0)))
         }
         listen(canvas, "contextmenu", passive: false) { _, event in _ = event.preventDefault!() }
+        listen(canvas, "auxclick", passive: false) { _, event in
+            if WebInputMapping.preventsDefault(mouseButton: Int(event.button.number ?? 0)) { _ = event.preventDefault!() }
+        }
         listen(window, "focus") { this, _ in this.events.append(.focus(true)) }
         listen(window, "blur") { this, _ in this.events.append(.focus(false)) }
         listen(document, "visibilitychange") { this, _ in

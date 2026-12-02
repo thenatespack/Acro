@@ -210,7 +210,8 @@ import NetZoneKit
         for _ in 0..<5 { server.step() }
         let health = server.health()
         let profile = try #require(health.profile)
-        #expect(profile.slowestSystemsMs["game.tick"] != nil, "\(profile)")
+        // The five slowest (the gameplay services' systems run too); /profile lists every one.
+        #expect(!profile.slowestSystemsMs.isEmpty && profile.slowestSystemsMs.count <= 5, "\(profile)")
         let response = server.response(method: "GET", path: "/profile")
         #expect(response.status == 200)
         let report = try JSONDecoder().decode(ServerProfileReport.self, from: Data(response.body.utf8))

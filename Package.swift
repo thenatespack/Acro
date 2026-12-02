@@ -150,6 +150,7 @@ engineSwiftSettings += wasmFoundationSettings
 // (SourcePackages/checkouts) put dependencies in a folder named "checkouts". See README "Building".
 let isDependencyCheckout = URL(fileURLWithPath: Context.packageDirectory).deletingLastPathComponent().lastPathComponent == "checkouts"
 let textureCodecCFlags: [CSetting] = isDependencyCheckout ? [] : [.unsafeFlags(["-O2"], .when(configuration: .debug))]
+let argon2CFlags: [CSetting] = isDependencyCheckout ? [] : [.unsafeFlags(["-O2"], .when(configuration: .debug))]
 let textureCodecCXXFlags: [CXXSetting] = isDependencyCheckout ? [] : [.unsafeFlags(["-O2"], .when(configuration: .debug))]
     // Newer MSVC STLs (14.52+) refuse any clang older than 22 with error STL1000; the clang in
     // Swift's Windows toolchain lags behind, and the STL headers astc-encoder uses work with it.
@@ -196,6 +197,45 @@ let webPackages: [Package.Dependency] = wasmBuild
 // secure servers over wss:// instead (TLS, and the connect token).
 let cryptoPackages: [Package.Dependency] = wasmBuild ? [] : [.package(url: "https://github.com/apple/swift-crypto.git", "3.0.0"..<"6.0.0")]
 let cryptoDependencies: [Target.Dependency] = wasmBuild ? [] : [.product(name: "Crypto", package: "swift-crypto")]
+// EngineDB: PostgreSQL persistence for dedicated servers (docs/Server.md "Database"), over
+// PostgresNIO (vapor/postgres-nio, MIT; swift-nio, swift-nio-ssl, swift-log...). Only server-side
+// targets link it (GameRunner, the DBChaos harness; exported servers through the EngineDB
+// product), never Engine itself: not in WebAssembly builds (browsers never talk to the database),
+// and not on Windows, where DedicatedServer doesn't run yet.
+#if os(Windows)
+let databaseEnabled = false
+#else
+let databaseEnabled = !wasmBuild
+#endif
+let databasePackages: [Package.Dependency] = databaseEnabled ? [
+    .package(url: "https://github.com/vapor/postgres-nio.git", from: "1.21.0"),
+    // Already in the graph through postgres-nio; named here for the account service's HTTP server.
+    .package(url: "https://github.com/apple/swift-nio.git", from: "2.65.0"),
+    .package(url: "https://github.com/apple/swift-nio-ssl.git", from: "2.27.0"),
+] : []
+let databaseDependencies: [Target.Dependency] = databaseEnabled ? ["EngineDB"] : []
+let databaseProducts: [Product] = databaseEnabled ? [.library(name: "EngineDB", targets: ["EngineDB"]), .library(name: "AcroAuth", targets: ["AcroAuth"]),
+                                                      .executable(name: "AcroLoginServer", targets: ["AcroLoginServer"])] : []
+let databaseTargets: [Target] = databaseEnabled ? [
+    .target(name: "EngineDB", dependencies: ["Engine", .product(name: "PostgresNIO", package: "postgres-nio")]),
+    // The kill -9 chaos harness for the database stores (Scripts/db-chaos.sh).
+    .executableTarget(name: "DBChaos", dependencies: ["EngineDB", "Engine"]),
+    .testTarget(name: "EngineDBTests", dependencies: ["EngineDB", "Engine"]),
+    // The account service (docs/Accounts.md, ACRO_NEEDS 15): accounts, sessions, characters, bans,
+    // realms and connect tokens over an HTTPS JSON API. A separate server process
+    // (AcroLoginServer); never linked into the engine, game clients or web builds.
+    // Argon2id password hashing: the reference implementation (P-H-C/phc-winner-argon2 20190702,
+    // CC0 / Apache-2.0), vendored, portable C (ref.c, no SIMD), optimized in debug builds too.
+    .target(name: "CArgon2", exclude: ["LICENSE"], cSettings: [.headerSearchPath("src")] + argon2CFlags),
+    .target(name: "AcroAuth", dependencies: [
+        "EngineDB", "Engine", "CArgon2",
+        .product(name: "PostgresNIO", package: "postgres-nio"),
+        .product(name: "NIOCore", package: "swift-nio"), .product(name: "NIOPosix", package: "swift-nio"),
+        .product(name: "NIOHTTP1", package: "swift-nio"), .product(name: "NIOSSL", package: "swift-nio-ssl"),
+    ] + cryptoDependencies),
+    .executableTarget(name: "AcroLoginServer", dependencies: ["AcroAuth"]),
+    .testTarget(name: "AcroAuthTests", dependencies: ["AcroAuth", "EngineDB", "Engine", .product(name: "PostgresNIO", package: "postgres-nio")]),
+] : []
 // CQuic: QUIC for the WebTransport server and native client (docs/Networking.md "WebTransport"),
 // a small C layer over ngtcp2 + ngtcp2_crypto_ossl loaded at run time (vendored headers only), so
 // nothing links them. Not in WebAssembly builds (browsers have WebTransport built in).
@@ -240,10 +280,10 @@ let package = Package(
         .executable(name: "Demo", targets: ["Demo"]),
         .executable(name: "Editor", targets: ["Editor"]),
         .executable(name: "GameRunner", targets: ["GameRunner"]),
-    ],
-    dependencies: webPackages + cryptoPackages,
+    ] + databaseProducts,
+    dependencies: webPackages + cryptoPackages + databasePackages,
     // `as [Target]`: without it Swift 6.0's type checker gives up on this expression.
-    targets: vulkanTargets + wasmSpikeTargets + wasmCheckTargets + netZoneTargets + wasiFoundationTargets + quicTargets + ([
+    targets: vulkanTargets + databaseTargets + wasmSpikeTargets + wasmCheckTargets + netZoneTargets + wasiFoundationTargets + quicTargets + ([
         zlibModule,
         // Vendored stb_truetype (public domain): font parsing, kerning and SDF glyph rasterization.
         .target(name: "CStbTrueType"),
@@ -342,7 +382,7 @@ let package = Package(
         .target(name: "NetZoneKit", dependencies: ["EngineNet"] + wasiFoundationDependency, swiftSettings: wasmFoundationSettings,
                 linkerSettings: windowsLinkerSettings),
         // Runs a game module standalone: `swift run GameRunner SampleGame [scene.json]`.
-        .executableTarget(name: "GameRunner", dependencies: ["Engine"], linkerSettings: windowsLinkerSettings + exportsSymbols),
+        .executableTarget(name: "GameRunner", dependencies: ["Engine"] + databaseDependencies, linkerSettings: windowsLinkerSettings + exportsSymbols),
         // A changed version of SampleGame for GameModuleTests' reload test (linked like it).
         .target(name: "GameModuleTestFixture", dependencies: ["Engine"], path: "Tests/GameModuleTestFixture"),
         // A game made of two targets for GameModuleReloadTests: the game target and a library target it uses.

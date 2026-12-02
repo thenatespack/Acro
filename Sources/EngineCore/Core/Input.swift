@@ -16,6 +16,8 @@ public enum Key: String, Hashable, Sendable, CaseIterable, Codable {
 
 public enum MouseButton: String, Hashable, Sendable, CaseIterable, Codable {
     case left, right, middle
+    /// The side buttons (4 and 5): back and forward in browsers, often bound in games.
+    case back, forward
 }
 
 /// The mouse cursor's look over the window (`Input.cursor`).

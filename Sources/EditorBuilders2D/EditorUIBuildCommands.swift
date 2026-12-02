@@ -20,7 +20,9 @@ public enum EditorUIBuildCommands {
         "#RRGGBB[AA]"; names: \(UIBuild.themeColorNames.joined(separator: ", "))), `fontSize`, `safeArea` (points kept clear \
         of the screen edges), `size` (design screen size [w, h]), `scaleMode` (none|fit|fill|width|height: how \
         the whole layout scales with the screen from `size`; default none), `values` (sample values by key for the preview) and \
-        `widgets`, a flat list. Each widget: `id` (unique), `type` (panel|vstack|hstack|label|image|button|bar|spacer|slider|toggle|textField), \
+        `widgets`, a flat list. Each widget: `id` (unique), `type` (panel|vstack|hstack|label|image|button|bar|spacer|slider|toggle|textField, or an MMO HUD widget: \
+        actionBar|castBar|unitFrame|unitGrid|auraRow|itemGrid|list|combatText|nameplates|dialog|rollFrame, or the keybind \
+        screen's keybindList), \
         `parent` (a container id; "" is the screen). The screen and panels place children by `anchor` (topLeft|top|topRight|left|\
         center|right|bottomLeft|bottom|bottomRight|fill) and `offset` [x, y] points in from the anchored edges; stacks line \
         them up (`spacing`, `align` auto|start|center|end|stretch, `justify` start|center|end|spaceBetween, children's `grow`). \
@@ -37,7 +39,22 @@ public enum EditorUIBuildCommands {
         fields on Enter, with the new value. `bind` ties a widget to a value key (bar fill = value / max; label/button \
         text; image path; slider / toggle / text field value, written back as the player changes it) and `visibleWhen` \
         shows it only while a key is truthy ("!key": falsy). In a game, a UILayoutPlayer component (uiLayout.place) shows \
-        a layout with no code; game code uses world.gameUI: set("health", 64), on("pause") { event, entity in ... }.
+        a layout with no code; game code uses world.gameUI: set("health", 64), on("pause") { event, entity in ... }. \
+        MMO HUD widgets show structured gameplay values their `bind` names (dotted paths reach inside: target.cast, \
+        loot.items), which the gameplay HUD fills every frame from the world (offline or as a network client): units \
+        \(UIBuildHUD.unitKeys.joined(separator: ", ")); party, raid (lists of units); actionBar1…actionBar5; spellbook, \
+        bags, equipment, stats, quests, questTracker, combatLog, combatText, nameplates, rolls (lists); loot, vendor, \
+        dialog, questSelected (objects); money, moneyText, uiScale, errorText. Their fields: slots, columns, cellSize \
+        (icon / cell / row size), variant (unit looks: player|target|small|party|raid), filter (aura rows: \
+        buffs|debuffs|mine|all; lists: "field:a,b" tokens and words, {key} placeholders), keybinds (preview labels \
+        of an action bar, space separated; in a game the labels and key presses come from the keymap: input.bindings.*), tableColumns ([{key, title, width, align}], key "icon" draws the row's icon), \
+        follow (a list keeps its newest row in view), and a bar's maxBind (a key for its max). They send their event \
+        with an object value {action: use|alternate|drop|dropOutside|confirm|cancel|need|greed|pass, bind, index, \
+        …the cell's fields}. Presets mmoHud (the whole HUD), mmoBags, mmoCharacter, mmoQuestLog, mmoVendor, mmoLoot, \
+        mmoCombatLog, mmoSpellbook are the default layout and its windows; settings (UI scale, volumes, quality, mouse, \
+        invert Y, click-to-move, subtitles) and keybinds (categories, search, conflicts, keyboard and gamepad tabs) are \
+        the settings screens (world.gameUI?.showSettings() / showKeybinds() in code). Warnings flag HUD widgets with no binding, \
+        bindings the gameplay HUD doesn't set and that have no sample value, and sample values of the wrong shape.
         """
 }
 
@@ -147,7 +164,7 @@ public enum UINewCommand: EditorCommand {
         public var folder: String?
         /// Default "New UI" (the file gets ".ui").
         public var name: String?
-        /// What to start from: hud (default: health bar, score, pause button), menu (title and Play / Options / Quit), dialogue (a dialogue box for DialoguePlayer.uiLayout) or empty.
+        /// What to start from: hud (default: health bar, score, pause button), menu (title and Play / Options / Quit), dialogue (a dialogue box for DialoguePlayer.uiLayout), empty, the MMO HUD presets, or the settings screens settings / keybinds.
         public var preset: String?
         /// Widgets to add after the preset's (same fields as in the file).
         public var widgets: [UIBuildWidget]?
@@ -163,7 +180,7 @@ public enum UINewCommand: EditorCommand {
 
     public static let id: CommandID = "uiLayout.new"
     public static let title = "New UI Layout"
-    public static let doc = "Writes a .ui file (a game menu or HUD) in `folder` (default: the Assets root) from a `preset` (hud, menu, dialogue, empty) plus optional `widgets`, and imports it. Returns the widget ids, value keys, events and warnings. Change it with uiLayout.edit (add/update/move/remove widgets, bindings, sample values) or uiLayout.set. " + EditorUIBuildCommands.formatDoc
+    public static let doc = "Writes a .ui file (a game menu or HUD) in `folder` (default: the Assets root) from a `preset` (hud, menu, dialogue, empty; the MMO HUD: mmoHud, mmoBags, mmoCharacter, mmoQuestLog, mmoVendor, mmoLoot, mmoCombatLog, mmoSpellbook; the settings screens: settings, keybinds) plus optional `widgets`, and imports it. Returns the widget ids, value keys, events and warnings. Change it with uiLayout.edit (add/update/move/remove widgets, bindings, sample values) or uiLayout.set. " + EditorUIBuildCommands.formatDoc
     public static func isAvailable(in session: EditorSession) -> Bool { hasProject(session) }
     public static func unavailableReason(in session: EditorSession) -> String? { noProjectReason }
     public static func run(_ arguments: Arguments, in session: EditorSession) throws -> UIBuildResult {

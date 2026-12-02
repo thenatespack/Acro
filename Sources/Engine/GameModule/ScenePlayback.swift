@@ -152,6 +152,12 @@ public final class ScenePlayback {
         let dialogues = world.addDialogueSystem(assets: assets)
         gameUI = world.addGameUI(assets: assets, in: uiRoot)
         gameUI?.images = uiImages
+        gameUI?.input = context.input
+        if let gameUI, !module.name.isEmpty {
+            // The player's keybinds and settings live in this device's user data folder.
+            gameUI.persistKeybinds(app: module.name)
+            gameUI.settingsStore = SettingsStore<GameSettings>(app: module.name, file: "game-settings.json")
+        }
         if let dialoguePresenter {
             dialogues.presenter = dialoguePresenter
         } else if uiRoot != nil, let gameUI {

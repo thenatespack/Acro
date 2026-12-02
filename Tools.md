@@ -1977,13 +1977,16 @@ gameplay messages". Tests: `NetMessagesTests` (round trip, 48 KB chunked under l
 mismatch, rate limit, 100k-frame fuzz).
 Since item 1 (dedicated server): game modules register handlers with `GameModule.netMessages`
 (ABI 1.6), used by `GameRunner --server`, exported servers and GameRunner clients.
-Not done: editor network play doesn't set up message handlers for a module; no Visual Script nodes; no
+~~Editor network play doesn't set up message handlers for a module~~ Done: `net.start` makes
+`NetServerMessages` / `NetClientMessages` with the loaded module's version and handlers, and the
+gameplay services (GameplayNet.swift). Not done: no Visual Script nodes; no
 auto-registration scan (one line per type); one reliable channel, so a large chunked message
 holds up later ones and throughput is about one 1000-byte frame per update; no unreliable typed
 messages or payload compression; the protocol version is a single number the game must bump (no
 schema hash); the compact encoding needs `init(from:)` to read in `encode(to:)` order (types
 that don't set `netEncoding = .keyed`); typed-message counts aren't in `net.stats` or the overlay;
-no playtest coverage (nothing networked is in playtests yet).
+~~no playtest coverage~~ playtests drive editor network play with `tool` steps
+(`EditorNetPlayTests.aPlaytestDrivesNetworkPlayWithToolSteps`); none is committed to a project yet.
 ### Network transports: Windows, Web, IPv6 (ACRO_NEEDS item 4)
 
 Not a content builder (no asset, importer, MCP tools or editor tab: transports are engine code
@@ -2179,8 +2182,9 @@ snapshot; per-client snapshot work runs on the job system since item 6 (29 ms pe
 15 ms on 10, for 300 clients and 2,000 NPCs; 64 ms on one core before), but the capture is serial;
 filtering is per component, not per field; distance bands are global (no per-entity rate);
 clients with a copy of the scene lose scene entities the server doesn't send them and get them
-back with only their replicated components, so streamed worlds need prefabs (item 19); nothing
-feeds `relevantTo` (groups, item 18) yet; per-player phasing (`world.isVisible`) is applied, but
+back with only their replicated components, so streamed worlds need prefabs (item 19);
+~~nothing feeds `relevantTo` (groups, item 18) yet~~ Done: `NetSocialServer` (item 18) feeds it
+with each client's group members on the same server; per-player phasing (`world.isVisible`) is applied, but
 asked per client for every phased entity each snapshot (no caching by quest-record revision), and
 without `relevance` typed events about a phased entity still go to everyone; events about an
 entity a client doesn't have yet are skipped until the catch-up (`enterNotificationDelay` after
@@ -2263,8 +2267,9 @@ relays (rest of 8B); Windows servers (the transports are on Winsock, the server 
 WebSocket port wasn't run in Docker for this change (the Dockerfile's EXPOSE and the README are unit-checked); scene switching on a running server;
 textures are still cooked into the server pack (as imported, never loaded); no Prometheus metrics,
 no TLS or auth on the health endpoint; avatars are a stock cube character (GameRunner clients
-don't predict them); editor network play doesn't use `DedicatedServer` or the module's message
-handlers; no Acro playtest covers the server (playtests are single-client); the amd64 image was
+don't predict them); editor network play doesn't use `DedicatedServer` (~~or the module's message
+handlers~~ it does use them now, and the gameplay services); no Acro playtest covers the dedicated
+server (playtest `tool` steps drive editor network play only); the amd64 image was
 only checked under emulation on the Mac (built, ran the same client test, healthy), not natively.
 ### Abilities, casting and auras (`.ability`, ACRO_NEEDS item 8)
 
@@ -2330,15 +2335,17 @@ Not done:
   `CooldownEvent` a round trip later, so a second press inside that window is predicted and then
   rolled back. The client's cast bar starts half a round trip before the server's and isn't
   re-timed; range is checked against the server's positions with no lag compensation. Clients
-  need the same ability files (they read them to check and predict). No game-module or
-  `GameRunner --server` hook creates `NetAbilityServer` (as for typed messages, item 5).
+  need the same ability files (they read them to check and predict). ~~No game-module or
+  `GameRunner --server` hook creates `NetAbilityServer`~~ Done: every host makes it in a
+  `NetGameplayServer` / `NetGameplayClient` (GameplayNet.swift; the stock clients don't check casts
+  locally, `checksCastsLocally`).
 - The Ability tab's form doesn't edit ranks, pet settings or `breakOnDamage` (use `ability.edit`
   / the JSON), has no icon or prefab picker, and its preview is a simulated log, not a 3D view.
 - The agent playtest is made by a test (`AbilityToolsTests.agentPlaytestCastsFrostBoltThroughAVisualScript`:
   a visual script casts Frost Bolt on an input action; the playtest presses it, asserts the
   damage and the slowed `moveSpeed`, saves and replays) rather than committed to SampleGame, which
-  has no casters. Playtests don't record `ability.cast` calls, so a recorded playtest drives
-  abilities through input actions and visual scripts.
+  has no casters. Playtests record `ability.cast` only with `client` in network play (a `tool`
+  step); otherwise a recorded playtest drives abilities through input actions and visual scripts.
 
 ### Targeting, threat and combat state (ACRO_NEEDS item 9)
 
@@ -2398,8 +2405,8 @@ Not done:
   item 2)~~ done in item 2: they go to the clients the unit is relevant to, with a catch-up when a
   unit enters a client's relevance; threat tables are sent whole (no deltas); the client's tab picks from its mirror, so a
   candidate the server's world disagrees about (a unit just out of sight there) is refused and
-  rolled back. No game-module or `GameRunner --server` hook creates `NetTargetServer` (as for
-  abilities). Fixate time on clients is the remaining at the last table update, not counted down.
+  rolled back. ~~No game-module or `GameRunner --server` hook creates `NetTargetServer`~~ Done
+  (`NetGameplayServer`). Fixate time on clients is the remaining at the last table update, not counted down.
 - No `Threat` / `Target` inspector affordances beyond the default fields; `target.*` mutating
   tools only work while playing (they change the live world, not undo steps).
 
@@ -2435,10 +2442,12 @@ and duplication, including ~300 replays and ~200 garbage requests: items conserv
 instance ids unique, mirror == server == store), `InventoryToolsTests`.
 
 Not done:
-- Crafting (5B), trading and mail between players (item 18: a multi-inventory `commit` is
-  there, no API uses it yet), several currencies (item 11 added one `Inventory.money`), a bank.
-- The database store is item 14 (`InventoryStore` is the seam). `SaveGameInventoryStore` rewrites
-  the whole slot on each commit, fine for one player or a small server, not for many. Items on the
+- Crafting (5B), ~~mail between players~~ (done, item 18: mail moves items and money in one
+  transaction with the letter) and a trade window (`world.tradeItems`, item 14, is the atomic
+  exchange it will end in), several currencies (item 11 added one `Inventory.money`), a personal
+  bank (item 18 added the guild bank).
+- `SaveGameInventoryStore` rewrites the whole slot on each commit, fine for one player or a small
+  server, not for many: online servers use the database store (item 14, `PostgresGameStore`). Items on the
   ground (`Loot`) are only in the world: they aren't stored, so a server restart loses drops.
   A use's ability effect happens before the consumption is committed: if the store fails right
   then, the effect happened and the item stays.
@@ -2457,6 +2466,11 @@ Not done:
   replicate to everyone with their contents~~ with `NetServer.relevance` ground loot goes only to
   clients near it, still with its contents (a `Loot` component is public).
   No game-module or `GameRunner --server` hook creates `NetInventoryServer` (like abilities).
+
+  latency); the mirror is sent by typed messages to the owner because per-client snapshot
+  filtering (item 2) doesn't exist; ground loot entities replicate to everyone with their contents.
+  ~~No game-module or `GameRunner --server` hook creates `NetInventoryServer`~~ Done
+  (`NetGameplayServer`; a dedicated server's store is `<save-slot>.inventories`).
   Requests carry numbers that must increase, so a client that reconnects starts a new sequence on
   a new connection (the server forgets a client's last number when it disconnects).
 - The interaction system's `Pickup` and `Container` still add names to `Interactor.items`; they
@@ -2571,8 +2585,10 @@ Not done:
 - No editing form or tab: the Inspector shows a summary, entries, warnings and a preview; edits go
   through `loot.edit` / `vendor.edit` or the JSON. No loot window, roll popup or vendor `.ui` for
   players (the HUD kit is item 27), no Visual Script nodes.
-- Groups are the minimal `LootGroup` set by code or `loot.group`; invites, leaders, raids and
-  cross-process groups are item 18. Group members far away (another zone, dead, out of range) still
+- ~~Groups are the minimal `LootGroup` set by code or `loot.group`; invites, leaders, raids and
+  cross-process groups are item 18~~ Done: the social group (item 18: invites, leader, loot mode
+  and threshold, raids) drives each zone server's `LootGroup`; cross-process groups wait for item
+  16's bus. Group members far away (another zone, dead, out of range) still
   get rolls and money shares: there is no "in range of the corpse" rule. Round robin and master
   looter are per group, not per raid subgroup; there is no "disenchant" choice or loot council.
 - Tagging: mobs use the mobs system's tapper (reset on evade); other units are tagged by the first
@@ -2583,16 +2599,17 @@ Not done:
   server's `world.loot.random`, not shown as verifiable rolls.
 - Quest drops use the `world.loot.hasQuest` hook, which quests (item 12) fill when the game hasn't.
 - One currency (`Inventory.money`, the smallest coin; display as gold / silver / copper is the
-  game's). Vendor stock and buyback lists live in memory (`world.vendors`): a server restart
-  restocks everything and forgets buyback; item 14 will persist them. Money split among a group is
+  game's). Vendor stock and buyback lists persist only with a records store (item 14: buyback in
+  the sale's transaction on the database, vendor stock with the periodic save, so a crash can
+  restock up to one save interval of purchases; vendors without an `EntityID` aren't saved). Money split among a group is
   one stored edit per member, not one multi-inventory commit, so a store failure midway leaves the
   rest of the money on the corpse.
 - Corpse `Loot` should not be replicated (it carries every player's personal items); clients see it
   through `LootWindow`s. Per-client snapshot filtering (item 2) would allow a public part.
 - Vendors from a data table (rather than a `.vendor` file) aren't supported; vendor reputation
   discounts, faction requirements and "sold out for you" per-player stock aren't modelled.
-- No game-module or `GameRunner --server` hook creates `NetLootServer` / `NetVendorServer` (as with
-  inventories and abilities); games construct them next to `NetInventoryServer`.
+- ~~No game-module or `GameRunner --server` hook creates `NetLootServer` / `NetVendorServer`~~ Done:
+  `NetGameplayServer` makes them, chained to its `NetInventoryServer`.
 
 ### Quests, objectives and per-player phasing (`.quest`, `Phase`, ACRO_NEEDS item 12)
 
@@ -2631,28 +2648,268 @@ Not done:
   preview); edits go through `quest.edit` or JSON. No quest log, tracker, quest markers ("!" / "?"
   over NPCs) or reward-choice `.ui` for players (HUD kit, item 27); no Visual Script nodes (code
   calls `world.questEvent`).
-- No agent playtest of the networked chain: playtest files can't call tools or drive editor network
-  play, which has no typed messages; the chain runs as `QuestToolsTests` instead, and agents can use
-  `quest.state` in a play session.
+- ~~No agent playtest of the networked chain: playtest files can't call tools or drive editor network
+  play~~ Done: playtest `tool` steps run `net.start` and `quest.state {client}` (a typed
+  `QuestRequest` to the editor server's `NetQuestServer`) and check the results; editor only (not
+  `GameRunner --playtest`), and no recorded chain is committed to a project yet (the chain itself
+  still runs as `QuestToolsTests`).
 - Interactions aren't networked on their own: clients credit interact / gather / deliver objectives
   with `QuestRequest` op `interact` (range and phase checked), and doors or containers used over the
   network don't credit anything.
 - Escort moves nothing: the game (a behavior tree, a `PathFollower`) walks the NPC; the quest only
   watches it. No timed quests, no failure for other reasons, no "fail when you leave the area".
-- Group credit and sharing use the minimal `LootGroup` (item 18 owns groups). Kill credit goes to
+- ~~Group credit and sharing use the minimal `LootGroup` (item 18 owns groups)~~ Done: the
+  `LootGroup` is derived from the social group (item 18). Kill credit goes to
   group members near the corpse even if dead; a raid's credit rules aren't modelled.
 - XP is a number on a pool or base stat: no levels or level-up. Reputation is a placeholder base
-  stat per faction: no standings, discounts or gating beyond `requires`. Attribute changes aren't
-  in the quest store (item 14 persists characters).
-- Turn-in commits the quest store and the inventory store separately (dry run, record, edit,
-  rollback on failure): a crash between the two can leave a quest turned in without its rewards.
-  One database transaction (item 14) fixes it.
+  stat per faction: no standings, discounts or gating beyond `requires`.
+- With one transactional store (the database, `MemoryGameStore`) a turn-in is one transaction
+  (quest record, inventory, character xp and reputation; item 14). With separate stores (save game
+  slots) it still commits the quest store and the inventory store separately (dry run, record, edit,
+  rollback on failure), so a crash between the two can leave a quest turned in without its rewards,
+  and xp waits for the next character save.
 - Matching NPCs by name or tag is a scan of `Name` / `Tag` components (no index; fine for a zone,
   slow for a continent). Kill objectives match spawner prefabs only for mobs the "mobs" system runs.
 - Quest NPC validation (item 33) checks the open scene and project prefabs in `quest.preview`, not
   every scene; quest hubs aren't validated as a set.
 - Area effects (AoE abilities, chained effects) still hit out-of-phase units; only unit-targeted
   casts check phase. Vendors don't check phase.
+
+### Database persistence (`EngineDB`, `PostgresGameStore`, ACRO_NEEDS item 14)
+
+docs/Server.md "Database", docs/Gameplay.md "Characters and one transaction across stores".
+PostgreSQL through PostgresNIO in a module only server executables link (GameRunner, exported
+servers via `EngineDB.install()`; not Engine, not wasm, not Windows). `DedicatedServer` picks its
+stores from `--database` / `ACRO_DATABASE_URL`, else save game slots beside `--save-slot`, else
+memory (`GameplayStores`); migrations run at start under an advisory lock; `GameRunner db migrate |
+status` and `<server> db …`; `/healthz` `database`. Every request is one SQL transaction with
+revision checks; an instance-id index (primary key) refuses an item in two places; turn-ins, sales
+and trades commit all their stores together (`GameplayTransactionStore`). Characters
+(`CharacterRecord`) save periodically, on `saveCharacter(_:now:)`, on logout and at shutdown.
+Tests: `GameplayPersistenceTests` (no database), `EngineDBTests` (skipped without
+`ACRO_TEST_DATABASE_URL`). Chaos: `Scripts/db-chaos.sh` (200 SIGKILLs mid-request, 200/200 verifies passed: items conserved, ids unique, xp = turn-ins).
+
+Not done:
+- One connection per server, used synchronously on the tick: every commit blocks the tick for its
+  round trips (~1 ms locally; a slow or distant database slows the zone). No pool, no async or
+  batched commits, no retry of a request after a reconnect (it is refused and the client retries).
+- The chaos test runs an in-process harness (`DBChaos`, the World API on the database stores), not a
+  `DedicatedServer` with network clients doing trades: there is no trade request over the network
+  yet (item 18).
+- The default wiring loads `--avatars` characters on connect and saves them on disconnect, keyed by
+  the connection's owner name (`player-<token client id>`, else `client-<n>`, which isn't stable
+  across reconnects without tokens). Games with their own player entities call
+  `world.loadCharacter` / `logoutCharacter` themselves; no account or character select yet (item 15).
+- Character saves are a policy, not transactions per change: a crash loses up to
+  `--character-save` seconds of position, pools and stat changes (but never turn-in xp/reputation,
+  which ride in the turn-in's transaction). Auras, talents and pets aren't in the record; the game's
+  `values` map is where to put such state for now.
+- Items on the ground and corpse loot aren't stored. Group money splits are still one commit per
+  member. ~~Mail, auction house and guild bank (item 18) don't exist yet~~ Mail and the guild bank
+  are stored (`acro_social`, migration 2) in the same transactions; there is no auction house.
+- Migrations go forward only; no down migrations or schema diffing. `sslmode=require` verifies with
+  the system's trust roots only (no private CA, no client certificates). The audit table grows
+  forever. No Editor UI for the database (the commands are GameRunner's and the exported server's).
+
+### Accounts, login and character select (`AcroAuth`, `AcroLoginClient`, ACRO_NEEDS item 15)
+
+docs/Accounts.md. `AcroLoginServer` (a separate process: AcroAuth + EngineDB + swift-crypto + NIO) serves
+an HTTPS JSON API over `AccountService`: Argon2id passwords (vendored reference C, `CArgon2`), hashed
+opaque session tokens with rotating refresh tokens (reuse revokes), optional verification
+(`AccountMailer`, log-only default), address rate limits and account lockouts, bans (account, address,
+network; expiry, reason), realms (polled `/healthz` or signed heartbeats), characters (per-realm unique
+names), and connect tokens on select carrying `NetTokenIdentity`; DedicatedServer uses its owner key.
+Clients: `AcroLoginClient` (URLSession / sockets + NetTLS / fetch), `AcroLoginGame` screens,
+`--login` / `?login=`, the refresh token remembered per device. Tests: `AcroAuthTests` (needs
+`ACRO_TEST_DATABASE_URL`), including the two-device end-to-end with a DedicatedServer restart between
+the devices; checked by hand with processes (AcroLoginServer, GameRunner server, two headless
+`--login` clients) and screenshots of the screens.
+
+Not done:
+- The web login screen wasn't run in a browser (Playwright): the wasm build compiles the screens and
+  the fetch transport, but no exported web build was driven against a service.
+- Rate limits are in memory per service process; lockouts and bans are shared through the database.
+- No password reset, email change, session list / log out everywhere, account deletion, 2FA, CAPTCHA
+  or breached-password check. Registration says when an email is taken (enumeration trade-off).
+- Realms are one address list each (no gateway, item 16), no login queue when full; game servers don't
+  send heartbeats themselves (the service polls `/healthz`, which must be reachable from it).
+- Deleting a character leaves its game rows (inventory, quests, record) under the old owner key.
+- No key rotation for the token key; `AcroLoginGame` has no character preview or realm screen of its
+  own, and the GameRunner debug overlay shows over it.
+- Native clients on Linux / Windows need the system's OpenSSL for https:// (NetTLS, as for wss://).
+
+### Social services: chat, friends, groups, guilds, mail (ACRO_NEEDS item 18)
+
+docs/Gameplay.md "Social services". A social hub (`SocialHub`: presence, chat routing and
+moderation, friends and ignores, groups and raids, guild rosters and ranks, custom channels) and a
+zone node per world (`world.social`: hosted characters, say/yell audiences, group frames, the
+world's `LootGroup`s, mail and the guild bank) talk only through a `SocialBus` of Codable
+envelopes; `InProcessSocialBus` now, a cross-process bus with item 16. Chat: say 30 m, yell 150 m,
+emote, whisper by name on any zone server, party, raid, guild, officer, zone, trade, custom
+channels with passwords and moderators; the other faction hears say and yell as deterministic
+gibberish (from the faction table); server-side ignore, rate limit and repeat filter with an
+auto-mute, length limits, game master mutes; `ChatMessage` with opaque links. Groups: invite to
+ready check, leader, assistants, 8 × 5 raid subgroups, loot mode and threshold (the world's
+`LootGroup` is derived from the group, so rolls, round robin and quest credit follow), member
+frames, `relevantTo` fed. Guilds: unique names, 5 default ranks of 16 permissions, roster with
+online state, notes and officer notes, message of the day, a bank with tabs, per-rank daily item
+and money limits and a log. Mail: items, money, COD, postage, expiry and return. Persisted
+(`SocialStore`: memory, save game slot, Postgres migration 2), mail and bank items in one
+transaction with the inventory. Network: `NetSocialServer` / `NetSocialClient` in the default
+gameplay wiring. Tools `chat.send`, `chat.log`, `chat.mute`, `chat.channel`, `chat.friends`,
+`group.state`, `guild.state`, `guild.bank`, `mail.send`, `mail.state` (with `client` in network
+play). Tests: `SocialTests`, `SocialNetTests` (two zone servers in one process: a whisper crosses
+in 135 ms mean, 150 ms worst at 30 ms links, 20 Hz ticks; routing alone ~60-90 µs),
+`SocialToolsTests`, `PostgresSocialStoreTests`.
+
+Not done:
+- **Cross-process (item 16).** Only the in-process bus exists; the hub runs inside a zone server
+  (or beside several in one process). A Postgres LISTEN/NOTIFY or broker bus, a hub process (or
+  hub election), reconnects and replay after a bus outage, and a handoff that keeps a character's
+  group and channels while it moves are item 16's. The "done when" (a whisper to a player on
+  another zone server in under 200 ms) is measured in process only.
+- **Groups aren't persisted**: they live in the hub's memory (a hub restart disbands them).
+  Offline members stay in a group until it disbands; there is no "offline for 5 minutes: removed".
+  No role icons, no looking-for-group, no raid warnings, no cross-faction or cross-realm groups,
+  no in-range rule for loot or credit (item 11's gap stands). Members on another zone server show on
+  the HUD from their frames (health, power, level), without auras or target.
+- **Chat**: no profanity filter, no chat input or links in the UI (item 28), no "say" bubbles; the
+  zone and trade channels are per zone (trade isn't limited to cities); the spam filter is a token
+  bucket and an exact-repeat check (no similarity, caps or link-spam heuristics); whispers to an
+  offline character are refused (no offline messages); no AFK / DND; chat logs aren't stored (only
+  `hub.onChat` for an audit hook). Faction languages are by faction pair, not by known languages.
+- **Game masters** are a flag a game sets (`isGameMaster` hooks, `SocialPresence.gameMaster`); there
+  are no account roles (item 15 has no GM flag yet) and no GM commands beyond mute.
+- **Guilds**: no charter or creation cost, no guild levels, perks, tabard, events calendar,
+  rank-gated bank tabs (every tab is visible to members; limits are per tab), buying tabs, or bank
+  money log per day beyond the 200-line log; the roster is sent whole on every change (fine for
+  hundreds, deltas needed for thousands of members). A member demoted on the hub can still withdraw
+  on another zone server until the new rank arrives over the bus (milliseconds).
+- **Mail**: arrives at once (no delivery delay between characters or accounts), text only (no
+  stationery or item-linked letters from NPCs or the auction house, which doesn't exist), no
+  per-account mail between one's own characters shortcut; the expiry sweep runs on the hub every
+  60 s and returns at most 200 letters a sweep. The trade window (two-step accept) still doesn't
+  exist; `world.tradeItems` is the exchange it would end in.
+- **Persistence**: groups and presence aren't stored; the hub's caches assume it is the only writer
+  of characters' social records, guilds and channels (two hubs on one database would conflict:
+  refused, not merged). `SaveGameSocialStore` rewrites the slot on each commit (small servers only).
+- **Tools** need play mode; `chat.mute` acts as the server (no GM character needed).
+
+### MMO HUD and UI kit (`.ui` HUD widgets, `GameplayHUD`, ACRO_NEEDS item 27)
+
+Eleven `.ui` widget types (action bar, cast bar, unit frame, unit grid, aura row, item grid,
+virtualized list / table, combat text, nameplates, dialog, roll popups) that show structured values
+by `bind` (dotted paths), draw in one pass each, show rich tooltips and drag between every layout
+on screen. `GameplayHUD` fills the HUD keys from a world every frame (offline, or a network
+client's mirrors acting through `NetGameplayClient`) and answers the events: casting, targeting,
+inventory, loot, rolls, vendors, the quest and combat logs, windows, dialogs. The game UI layer
+makes one by itself; GameRunner `--connect`, `NetPlayerGame` and editor network play register their
+client (and the first two now show `.ui` layouts at all). Presets `mmoHud` + seven windows; UI tab
+palette group with icons, forms and a key menu; binding warnings; `uiLayout.*` docs. See
+docs/Builders.md "MMO HUD kit" and docs/Gameplay.md "HUD bindings". Tests `MMOHudTests`,
+`MMOHudToolsTests`. Demo scene `mmohud` (screenshots and numbers below).
+
+Measured (release `Demo --scene mmohud`, Metal, Apple M5, 1280x720 points at 2x = 2560x1440, 4x
+MSAA, screenshot runs of 300 frames; another agent's Docker build was running, so numbers are
+noisy). CPU per frame: the gameplay HUD's update (every key the layouts read, the nameplate pass
+included) 0.47-0.89 ms with 50 mobs (54 plates) and 0.77-1.34 ms with 200 mobs (134 plates in
+view of 205 units); the UI's layout 0.05-0.11 ms and paint 0.9-2.5 ms (50) / 1.4-2.5 ms (200) for
+the whole HUD with the bags open. GPU: the UI is drawn in the window ("scene") pass, so its cost is that pass with and
+without the UI (`MMOHUD_UI=0`): 6.68-6.94 vs 5.21-5.28 ms with 50 mobs (+1.4-1.7 ms), 7.03-7.29 vs
+5.42 ms with 200 mobs (+1.6-1.9 ms). Debug test build (`MMOHudTests`): the HUD update with 60
+plates 0.5-1.0 ms; a 1,000-row list draws 15 rows and as many draw items as a 20-row list.
+Its debug times are slow and say little: scrolling to new rows ~27 ms per frame (laying out new
+rows' text unoptimized), appending a row (setting and comparing the whole 1,000-row value) ~20 ms;
+there is no release number for the list on its own. Setting big list values every frame compares
+them whole (no diffing or append API yet).
+
+Not done:
+- **Screenshots come from the Demo app** (`Demo --scene mmohud`, Metal, 2x backing), not from the
+  editor or GameRunner: the scripted fight (a cast at the screenshot frame, the bags open, a pinned
+  tooltip) is code (`MMOHUDShowcase`); no SampleGame scene or project files (`.ability`, item table)
+  ship with the HUD, so GameRunner has nothing to show it with yet. The networked path is covered by
+  unit tests of the binder and the hosts compile with it, but no test runs the HUD against a live
+  `NetGameplayClient` end to end.
+- **What a network client sees is what is replicated:** avatars replicate `Health` and `Target`,
+  so other units' power bars and levels need `VisibleStats` in their `Replicated` list; the
+  player's own action bars fill from a replicated `Caster`, else the layout's sample slots that
+  name loadable abilities, else `setActionBar`. Action bar contents are in memory (not saved per
+  character).
+- **Keybinds** come from the layer's keymap since item 29 (below): labels and presses follow the
+  player's bindings; the layout's `keybinds` text is only the editor preview.
+- **Icons:** without an `icon` image a slot shows a colored tile with initials (the showcase has no
+  icon textures). No icon atlas or batching across textures.
+- **Layering:** a tooltip and a drag's ghost are drawn by the layout that owns the widget, so a
+  window shown above it can cover them. Windows can't be dragged or resized and their positions
+  aren't saved. One dialog at a time (a new one cancels the old).
+- **Nameplates** aren't occluded by walls (no line-of-sight test), don't push apart in dense packs
+  and don't show auras; units are found by scanning every `Health` each frame (fine at 200, an index
+  is needed for thousands).
+- **Combat text** has no crits yet (abilities don't roll crits; the HUD marks lines whose reason
+  is "crit"), no absorb / block / parry kinds, and only shows lines about the player.
+- **Party and raid** ~~are the minimal `LootGroup` (item 18 owns groups): no leader, subgroups~~
+  read the social group (item 18): leader, assistant, subgroup, online and zone fields, members on
+  another zone server from their frames. No role icons or range fading; raid frames show the
+  first 40 members.
+- **Quest log** abandons and shares; accepting and turning in (with reward choices) stay in
+  dialogues. No quest markers over NPCs. The tracker is a plain list.
+- **Combat log** lines are plain text: no colored spans, links or timestamps (item 28).
+- **UI scale** is the `uiScale` value / `GameplayHUD.uiScale`, and the `settings` preset's slider
+  since item 29. The default layout fits 1280x720 points at scale 1; at 1.25 on a 720p screen its
+  pieces collide (the buffs reach the target-of-target frame, the bags and buttons the action bars),
+  because anchored widgets don't reflow. The editor edits `tableColumns` as `key:Title:width>` text.
+- The minimap (item 30) and chat (item 28) are placeholder panels in the default layout.
+
+### Input remapping and keybinds (`KeybindMap`, `Keybinds`, `.input`, ACRO_NEEDS item 29)
+
+Bindable actions with a primary and secondary keyboard / mouse binding and two gamepad bindings,
+in contexts (gameplay, menus exclusive, vehicle overriding gameplay) and categories. Bindings are
+text: Shift / Ctrl / Alt / Cmd, keys, mouse buttons (new `MouseButton.back` / `forward`: AppKit,
+GLFW and the web map the side buttons), the wheel, pad buttons and stick / trigger directions, and
+order-independent chords (Left + Right Mouse, LB+X). Matching picks the most specific binding of
+the highest active context and latches it until released. Conflicts (same input, same context) with
+unbind-other / swap / keep-both; per-player overrides over the project's `.input` defaults saved per
+device (`KeybindStore`), reset all or one; runtime rebinding (`listen`: the opening key ignored,
+Esc / pad Menu / plain click cancel, timeout, conflict prompt, chord and lone-modifier capture);
+short and long labels with localizable names and Xbox / PlayStation / Nintendo button names. The
+`mmo` default map (67 actions, World of Doug style). The game UI layer owns a keymap
+(`GameUILayer.keybinds`, persisted by `ScenePlayback`), the gameplay HUD labels and casts the action
+bars from it (label parsing removed), `GameKeybindActions` answers targeting, HUD windows, toggle
+UI and the game menu. Screens: the `keybinds` preset (`keybindList` widget, `KeybindSettings`) and
+the `settings` preset (`GameSettings`, `GameSettingsScreen`). MCP `input.bindings.get/set/reset`,
+`uiLayout.new {preset: keybinds | settings}`. Web: browser-reserved shortcuts rejected and warned;
+bound Ctrl/Cmd shortcuts and F-keys get `preventDefault`; side buttons don't navigate. Docs:
+docs/Gameplay.md "Keybinds", docs/Builders.md "Settings and keybind screens". Tests
+`KeybindTests` (16), `KeybindToolsTests`, `WebInputMappingTests`; screenshots (Metal, `Demo --scene
+mmohud MMOHUD_KEYBINDS=… / MMOHUD_SETTINGS=1`) in docs/images/keybinds-screen.png and
+settings-screen.png.
+
+Not done:
+- **Movement, chat, camera, screenshot and the map are the game's:** the keymap reports them
+  (`keybinds.isDown("moveForward")`, `GameKeybindActions.onAction`) but no engine system moves a
+  character, opens chat (item 28), zooms a camera rig or takes a screenshot from them yet; the
+  `CameraRigSystem`, `InteractionSystem`, visual scripts' `actions` and `UINavigationInput` still use
+  their own `InputActions` maps. `clickToMove` is a stored flag (no click-to-move system exists);
+  `targetNearestFriend` and `actionBarNextPage` / `PreviousPage` have no built-in handler (no bar
+  paging in the HUD).
+- **No hold-or-toggle options, one-handed presets or timing settings** (Roadmap 5C), no
+  double-tap or sequence chords (Ctrl+K then S), and no axis remapping (sticks bound as directions
+  only; `InputActions` keeps the analog vectors).
+- **Account sync:** overrides are per device (`keybinds.json`); nothing uploads them.
+- **Settings screen:** quality, mouse sensitivity, invert Y and subtitles are stored and reported
+  (`onChange`) but the engine has no quality levels or subtitle system to apply them to; no
+  colorblind filter (no such post effect exists yet), no high-contrast toggle, no resolution /
+  window mode. The dims and panels are drawn with linear blending, so they look lighter than their
+  alpha suggests (the presets use near-opaque colors).
+- **Gamepad glyphs are text** ("A", "LB+X", "Cross"), not button images; PlayStation shapes aren't
+  drawn as symbols.
+- **Web:** which shortcuts a browser keeps varies (Chrome, Firefox, Safari); the reserved list is
+  the common set and wasn't checked in each browser. Keyboard Lock (full screen) isn't used.
+- **`KeybindPlatform.claimed`** is process-global (the last `Keybinds` whose map changed), fine for
+  one game per page.
+- The editor has no keymap tab (agents use `input.bindings.*`; people edit the `.input` JSON); the
+  keybind screen isn't shown in the editor's Game view unless the game opens it.
+- Screenshots come from the Demo app over the MMO HUD showcase, not GameRunner.
 
 ## Follow-ups
 

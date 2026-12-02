@@ -162,8 +162,12 @@ public final class UIBuildView: Widget {
 
     /// Sets several values at once.
     public func set(_ newValues: [String: JSONValue]) {
-        for (key, value) in newValues { values[key] = value }
-        applyValues()
+        var changed = false
+        for (key, value) in newValues where values[key] != value {
+            values[key] = value
+            changed = true
+        }
+        if changed { applyValues() }
     }
 
     /// Forgets a value set by code (the file's sample value shows again).
@@ -534,6 +538,8 @@ public final class UIBuildView: Widget {
         let fontSize: Float? = spec.fontSize > 0 ? spec.fontSize : nil
         let widget: Widget
         switch spec.type {
+        case .actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list, .combatText, .nameplates, .dialog, .rollFrame, .keybindList:
+            widget = HUDWidgets.make(spec, owner: self)
         case .panel:
             let panel = UIBuildPanel(name: spec.id)
             panel.isHitTestable = !spec.background.isEmpty
@@ -674,12 +680,14 @@ public final class UIBuildView: Widget {
                 (widget as? Button)?.title = Self.text(of: spec, values: values)
             case .bar:
                 guard let bar = widget as? ProgressBar else { continue }
-                let raw = spec.bind.isEmpty ? Double(spec.value) : UIBuild.number(values[spec.bind]) ?? 0
-                bar.value = spec.max > 0 ? Float(raw / Double(spec.max)) : 0
+                let raw = spec.bind.isEmpty ? Double(spec.value) : UIBuild.number(UIBuild.lookup(spec.bind, in: values)) ?? 0
+                var maximum = Double(spec.max)
+                if !spec.maxBind.isEmpty, let bound = UIBuild.number(UIBuild.lookup(spec.maxBind, in: values)), bound > 0 { maximum = bound }
+                bar.value = maximum > 0 ? Float(raw / maximum) : 0
                 bar.text = spec.text.isEmpty ? nil : UIBuild.fill(spec.text, values: values)
             case .image:
                 guard let image = widget as? UIBuildImage else { continue }
-                if !spec.bind.isEmpty, case .string(let path)? = values[spec.bind] { image.path = path } else { image.path = spec.image }
+                if !spec.bind.isEmpty, case .string(let path)? = UIBuild.lookup(spec.bind, in: values) { image.path = path } else { image.path = spec.image }
             case .slider:
                 if !spec.bind.isEmpty, let number = UIBuild.number(values[spec.bind]) { (widget as? Slider)?.setValue(Float(number)) }
             case .toggle:
@@ -690,11 +698,19 @@ public final class UIBuildView: Widget {
                 guard let field = widget as? TextField, !spec.bind.isEmpty, let value = values[spec.bind] else { continue }
                 let text = UIBuild.display(value)
                 if field.text != text { field.text = text }
+            case .actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list, .combatText, .nameplates, .dialog, .rollFrame, .keybindList:
+                (widget as? HUDWidget)?.update(data: spec.bind.isEmpty ? nil : UIBuild.lookup(spec.bind, in: values), values: values)
             default: break
             }
         }
         applyNavigation()
+        if userScale != appliedUserScale {
+            appliedUserScale = userScale
+            setNeedsLayout()
+        }
     }
+
+    private var appliedUserScale: Float = 1
 
     /// Links focusable widgets for the arrow keys / D-pad: the layout's `navigation` order
     /// (through the widgets showing now, wrapping), then each widget's own `navUp`… overrides.
@@ -727,7 +743,7 @@ public final class UIBuildView: Widget {
     /// A label's or button's text: its `{key}` placeholders filled, else the bound value, else the text as written.
     static func text(of spec: UIBuildWidget, values: [String: JSONValue]) -> String {
         if !UIBuild.placeholders(in: spec.text).isEmpty { return UIBuild.fill(spec.text, values: values) }
-        if !spec.bind.isEmpty { return values[spec.bind].map(UIBuild.display) ?? spec.text }
+        if !spec.bind.isEmpty { return UIBuild.lookup(spec.bind, in: values).map(UIBuild.display) ?? spec.text }
         return spec.text
     }
 
@@ -736,7 +752,7 @@ public final class UIBuildView: Widget {
     public override func measureContent(width: Float?) -> Vec2 { build.size }
 
     public override func layoutChildren() {
-        let factor = build.scaleMode.factor(screen: Vec2(frame.width, frame.height), design: build.size)
+        let factor = build.scaleMode.factor(screen: Vec2(frame.width, frame.height), design: build.size) * userScale
         let wanted = factor.isFinite && factor > 0 ? min(max(factor, 0.05), 20) : 1
         if abs(wanted - layoutScale) > 0.0005 {
             // Keep focus on the same layout widget across the rebuild (a menu while the window resizes).
@@ -746,6 +762,68 @@ public final class UIBuildView: Widget {
             if let focused, let widget = byID[focused], widget.acceptsFocus { context?.focus(widget, visible: true) }
         }
         super.layoutChildren()
+    }
+
+    /// The player's UI scale: the value `uiScale` (0.5…2; 1 when unset), on top of the layout's `scaleMode`.
+    public var userScale: Float {
+        guard let number = UIBuild.number(effectiveValues["uiScale"]), number.isFinite, number > 0 else { return 1 }
+        return Float(min(max(number, 0.5), 2))
+    }
+
+    // MARK: HUD widgets
+
+    /// A HUD widget's event (its value says what happened).
+    func sendHUD(_ spec: UIBuildWidget, value: JSONValue) {
+        let event = UIBuildEvent(name: spec.eventName, widget: spec.id, value: value)
+        for handler in handlers[event.name] ?? [] { handler() }
+        onEvent?(event)
+        layerHandler?(event)
+    }
+
+    /// The HUD widget cell whose tooltip shows without hovering (scripted tutorials, screenshots,
+    /// tests): a widget id and the cell's index. Nil: only hovered cells show one.
+    public var pinnedTooltip: (widget: String, index: Int)? { didSet { setNeedsDisplay() } }
+
+    private var pendingTooltip: (lines: [HUDTooltipLine], near: UIRect)?
+    private var pendingGhost: HUDDrag.State?
+
+    /// Shows a rich tooltip next to `rect` above everything in the layout this frame.
+    func showTooltip(_ lines: [HUDTooltipLine], near rect: UIRect) { pendingTooltip = (lines, rect) }
+
+    func showDragGhost(_ drag: HUDDrag.State) { pendingGhost = drag }
+
+    /// The rich tooltip drawn last frame (tests).
+    public private(set) var shownTooltip: [HUDTooltipLine] = []
+
+    public override func drawForeground(_ list: UIDrawList, theme: UITheme) {
+        super.drawForeground(list, theme: theme)
+        let theme = self.theme
+        shownTooltip = pendingTooltip?.lines ?? []
+        if let (lines, near) = pendingTooltip {
+            pendingTooltip = nil
+            let layout: (String, Float) -> TextLayout = { [weak self] text, size in
+                self?.context?.textLayout(text, size: size) ?? TextLayout(text, font: theme.font, size: size)
+            }
+            let size = HUDDraw.tooltipSize(lines, theme: theme, layout: layout)
+            let bounds = context?.viewport ?? frame
+            var x = near.maxX + 8
+            if x + size.x > bounds.maxX - 4 { x = near.x - size.x - 8 }
+            var y = near.y - size.y - 6
+            if y < bounds.y + 4 { y = near.maxY + 6 }
+            x = min(max(x, bounds.x + 4), bounds.maxX - size.x - 4)
+            y = min(max(y, bounds.y + 4), bounds.maxY - size.y - 4)
+            HUDDraw.tooltip(list, lines: lines, origin: Vec2(x, y), size: size, theme: theme, layout: layout)
+        }
+        if let ghost = pendingGhost {
+            pendingGhost = nil
+            let edge: Float = 36 * layoutScale
+            let rect = UIRect(x: ghost.position.x - edge / 2, y: ghost.position.y - edge / 2, width: edge, height: edge)
+            list.withOpacity(0.85) {
+                HUDIcon.draw(ghost.icon, in: rect, list: list, theme: theme, images: images,
+                             layout: { [weak self] text, size in self?.context?.textLayout(text, size: size) ?? TextLayout(text, font: theme.font, size: size) })
+            }
+            setNeedsDisplay()
+        }
     }
 
     public override func draw(_ list: UIDrawList, theme: UITheme) {
@@ -883,6 +961,8 @@ extension UIBuildWidget {
         w.spacing = spacing * factor
         w.cornerRadius = cornerRadius * factor
         w.fontSize = fontSize * factor
+        w.cellSize = cellSize * factor
+        w.tableColumns = tableColumns.map { var c = $0; c.width *= factor; return c }
         return w
     }
 }
