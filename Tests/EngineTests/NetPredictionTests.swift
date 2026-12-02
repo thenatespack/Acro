@@ -48,7 +48,7 @@ import Testing
         init(conditions: LinkConditions, clients count: Int, seed: UInt64 = 1) {
             network = LoopbackNetwork(conditions: conditions, seed: seed)
             let serverEnd = network.makeEndpoint()
-            server = NetServer(world: World(), transport: serverEnd, secret: 7)
+            server = NetServer(world: World(), transport: serverEnd, security: .insecureDevelopment, secret: 7)
             var next: UInt64 = 0
             server.world.entityIDGenerator = {
                 next += 1
@@ -56,7 +56,7 @@ import Testing
             }
             NetPredictionTests.buildLevel(serverPhysics)
             for i in 0..<count {
-                clients.append(NetClient(world: World(), transport: network.makeEndpoint(), server: serverEnd.id, salt: UInt64(i + 1)))
+                clients.append(NetClient(world: World(), transport: network.makeEndpoint(), server: serverEnd.id, security: .insecureDevelopment, salt: UInt64(i + 1)))
                 predictions.append(nil)
                 let physics = PhysicsWorld()
                 NetPredictionTests.buildLevel(physics)

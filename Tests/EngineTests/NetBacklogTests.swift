@@ -41,8 +41,8 @@ import Testing
         }
         let serverEnd = network.makeEndpoint()
         let clientEnd = network.makeEndpoint()
-        let server = NetServer(world: serverWorld, transport: serverEnd, secret: 3)
-        let client = NetClient(world: clientWorld, transport: clientEnd, server: serverEnd.id, salt: 8)
+        let server = NetServer(world: serverWorld, transport: serverEnd, security: .insecureDevelopment, secret: 3)
+        let client = NetClient(world: clientWorld, transport: clientEnd, server: serverEnd.id, security: .insecureDevelopment, salt: 8)
         return (server, client)
     }
 

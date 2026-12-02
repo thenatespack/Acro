@@ -166,6 +166,34 @@ A second SIGINT exits at once (status 130). Docker's default stop timeout (10 s)
   when its client leaves. Games with their own player logic leave `--avatars` off and spawn
   players in `onClientConnected` or a message handler.
 
+### Connect tokens
+
+A server requires connect tokens when it has a key, and only then (docs/Networking.md, "Encrypted,
+authenticated connections"):
+
+- **`ACRO_TOKEN_KEY=<64 hex digits>`** in the environment (preferred: the key stays off the command line
+  and out of `ps`; in Docker `-e ACRO_TOKEN_KEY=…` or `--env-file`), or **`--token-key <hex>`**. Make one
+  with `openssl rand -hex 32`. Only clients with a valid token, sealed with this key by the game's
+  login service, connect; UDP and ws:// packets are then encrypted (ChaCha20-Poly1305) and wss:// is
+  protected by TLS. `--token-protocol <id>` (default `0x454D4147_4F524341`, "ACROGAME") is the
+  protocol id the tokens must carry; `--token-address host:port` (repeatable) makes the server accept
+  only tokens that name one of its addresses.
+- **No key: insecure development mode.** There is no login service yet (ACRO_NEEDS 15), so a server
+  without a key still runs, as before, but plaintext: anyone who can reach the ports connects and
+  anyone on the path can read and forge packets. It logs `server.insecure` (a warning) at start;
+  `server.started` and `/healthz` say `connectTokens: false`. `--insecure-dev` asks for this
+  explicitly (and ignores `ACRO_TOKEN_KEY`). A malformed `ACRO_TOKEN_KEY` fails closed: an error is
+  logged and no client can connect until it is fixed.
+- `/healthz` reports `connectTokens` and `securityDropped` (packets the security layer dropped: bad
+  or expired tokens, forged, replayed, rate-limited handshakes).
+
+Clients pass the token they got from the login: `--token <hex>` (exported players, GameRunner
+`--connect`) or the `ACRO_CONNECT_TOKEN` environment variable, and `?token=<hex>` on a web build's
+page. Browsers have no packet encryption (the wasm build leaves swift-crypto out), so a web client
+joins a token server over **wss://** only. Until a login exists, `swift run NetZone token
+--token-key <hex> --server <url>` prints a token for testing (it needs the server key, which real
+clients never hold).
+
 ## Web and native game clients
 
 An exported game joins a dedicated server instead of playing alone when it is given a server:
@@ -176,8 +204,10 @@ An exported game joins a dedicated server instead of playing alone when it is gi
   `?bot=1` walks the avatar on its own. Browsers can't send UDP, so web builds need the server's
   WebSocket port.
 - **Native exported players**: `--connect ws://host:7778`, `wss://…` or `host:7777` (UDP), else the
-  same project setting; `--offline`, `--bot`, `--insecure` (self-signed wss:// certificates).
-- **GameRunner**: `--connect host:port | ws://… | wss://…` (`--insecure`), as above.
+  same project setting; `--offline`, `--bot`, `--insecure` (self-signed wss:// certificates),
+  `--token <hex>` for a server that requires connect tokens.
+- **GameRunner**: `--connect host:port | ws://… | wss://…` (`--insecure`, `--token <hex>`), as above.
+- Web builds take `?token=<hex>` (wss:// only, see "Connect tokens").
 
 The client (`NetPlayerGame`) loads the pack's start scene into a world numbered like the server's,
 so scene entities are matched by id, and shows the server's replicated state (no gameplay systems
@@ -265,7 +295,10 @@ docker save samplegame-server:amd64 | gzip | ssh root@<vps> 'gunzip | docker loa
 ufw allow 7777/udp && ufw allow 7778/tcp && ufw allow 8080/tcp   # 8080 only if the health check is polled from outside
 docker run -d --name samplegame-server --restart unless-stopped \
     -p 7777:7777/udp -p 7778:7778 -p 8080:8080 -v samplegame-data:/data \
+    -e ACRO_TOKEN_KEY="$(cat /etc/samplegame/token.key)" \
     samplegame-server:amd64 --avatars --save-slot world
+# (without ACRO_TOKEN_KEY the server runs in insecure development mode; clients then need
+#  --token <hex> from a login service, see "Connect tokens")
 # wss:// for web builds served over https: mount the certificate and pass it
 #   -v /etc/letsencrypt:/certs:ro ... --cert /certs/live/<host>/fullchain.pem --key /certs/live/<host>/privkey.pem
 docker logs -f samplegame-server                 # JSON lines
@@ -286,16 +319,17 @@ under systemd (`ExecStart=/srv/SampleGameServer/run.sh --avatars`, `KillSignal=S
 `Environment=ENGINE_USER_DATA_DIR=/var/lib/samplegame`, `Restart=on-failure`).
 
 Ports: 7777/udp (game, native clients), 7778/tcp (game over WebSocket: browsers), 8080/tcp (health).
-The server's UDP has no encryption yet (ACRO_NEEDS
-item 3): don't put anything secret on it.
+With `ACRO_TOKEN_KEY` set, UDP and ws:// traffic is encrypted and only token holders connect;
+without it the server is plaintext (see "Connect tokens").
 
 ## Not done yet
 
 - Lobbies, matchmaking, invites, host migration, NAT punch-through and relays (the rest of 8B).
 - Windows servers: the transports run on Winsock now, but `DedicatedServer` (the tick loop, signals,
   the health endpoint) is still POSIX-only.
-- WebSocket is TCP (head-of-line blocking under loss); WebTransport for browsers waits for the
-  encrypted transport.
+- WebSocket is TCP (head-of-line blocking under loss); WebTransport for browsers (QUIC) isn't built.
+- No login service to issue connect tokens (ACRO_NEEDS 15), so tokens are opt-in (a key turns
+  them on) rather than always required; key rotation (two keys at once) isn't supported.
 - Scene switching on a server: `context.loadScene` isn't applied (clients would need to follow).
 - Textures are still cooked into the server's pack (as imported, not compressed); the server
   just never loads them. A cook mode that leaves them out would make packs smaller.

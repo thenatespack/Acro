@@ -175,6 +175,7 @@ public final class LootState {
     public var eventCapacity = 1024
     var nextSequence = 1
     var lastHit = 0
+    var mobHookInstalled = false
     public internal(set) var stats = LootStats()
 
     public init() {}
@@ -300,21 +301,38 @@ extension World {
 
     // MARK: The "loot" system
 
-    /// Tags mobs from this frame's hits, fills the loot of `LootDropper`s that died, and ends
-    /// rolls that timed out. `World.addGameplay` runs it every frame (with `updateVendors`).
+    /// Tags mobs, fills the loot of `LootDropper`s that died, and ends rolls that timed out.
+    /// `World.addGameplay` runs it every frame (with `updateVendors`).
+    ///
+    /// Mobs run by the "mobs" system (`MobBehavior`, ACRO_NEEDS 13) take their tagger from its
+    /// tapper (the first unit on their threat table, cleared when they evade and reset) and roll
+    /// their loot from its `mobs.onDeath` hook, which this installs. Any other unit with
+    /// `LootDropper` and `Health` is tagged by the first player (or pet) that hits it and rolls
+    /// when its `Health` dies.
     public func updateLoot(dt: Float? = nil) {
         let state = loot
         state.time += Double(Swift.max(dt ?? time.delta, 0))
         guard state.isAuthority else { return }
+        installMobLootHook()
         let hits = Array(combat.events(after: state.lastHit))
         state.lastHit = combat.lastSequence
         for hit in hits {
-            guard let attacker = hit.attacker, isAlive(attacker), let victim = damageable(hit.victim), has(LootDropper.self, for: victim) else { continue }
+            guard let attacker = hit.attacker, isAlive(attacker), let victim = damageable(hit.victim), has(LootDropper.self, for: victim),
+                  mobs.units[victim] == nil else { continue }
             tagForLoot(victim, by: attacker)
         }
         var dead: [Entity] = []
+        var tracked: [(Entity, String)] = []
         query(LootDropper.self) { [unowned self] entity, dropper in
-            if !dropper.rolled, get(Health.self, for: entity)?.dead == true { dead.append(entity) }
+            guard !dropper.rolled else { return }
+            if let unit = mobs.units[entity] {
+                if get(Health.self, for: entity)?.dead != true { tracked.append((entity, lootOwner(of: unit.tapper) ?? "")) }
+            } else if get(Health.self, for: entity)?.dead == true {
+                dead.append(entity)
+            }
+        }
+        for (mob, owner) in tracked where get(LootDropper.self, for: mob)?.tagger != owner {
+            modify(LootDropper.self, for: mob) { $0.tagger = owner }
         }
         for corpse in dead { fillCorpseLoot(corpse) }
         for roll in state.rolls.values.sorted(by: { $0.id < $1.id }) where state.time >= roll.expires || !isAlive(roll.corpse) {
@@ -322,11 +340,34 @@ extension World {
         }
     }
 
+    /// The inventory owner behind `unit` (a player, or the player owning a pet), or nil.
+    func lootOwner(of unit: Entity?) -> String? {
+        guard let unit, isAlive(unit) else { return nil }
+        let source = petOwner(unit) ?? damageable(unit) ?? unit
+        guard let owner = get(Inventory.self, for: source)?.owner, !owner.isEmpty else { return nil }
+        return owner
+    }
+
+    /// Makes `mobs.onDeath` (the "mobs" system's death hook) roll the dead mob's loot with its
+    /// tapper, keeping any hook a game set before. Once per world; `updateLoot` calls it.
+    public func installMobLootHook() {
+        let state = loot
+        guard !state.mobHookInstalled else { return }
+        state.mobHookInstalled = true
+        let previous = mobs.onDeath
+        mobs.onDeath = { world, mob, tapper in
+            previous?(world, mob, tapper)
+            world.fillCorpseLoot(mob, tapper: tapper)
+        }
+    }
+
     /// Rolls `corpse`'s `LootDropper` table into its `Loot` now (the "loot" system does it at
     /// death): shared items and money for the tagger's group, per-player items for each member
-    /// whose conditions (quests) pass, then the group mode's rights, rolls and locks.
-    public func fillCorpseLoot(_ corpse: Entity) {
+    /// whose conditions (quests) pass, then the group mode's rights, rolls and locks. `tapper`
+    /// (the mobs system's) decides the tagger when it is a player or a player's pet.
+    public func fillCorpseLoot(_ corpse: Entity, tapper: Entity? = nil) {
         guard var dropper = get(LootDropper.self, for: corpse), !dropper.rolled else { return }
+        if let owner = lootOwner(of: tapper) { dropper.tagger = owner }
         dropper.rolled = true
         add(dropper, to: corpse)
         let state = loot

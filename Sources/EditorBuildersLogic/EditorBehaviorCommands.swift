@@ -167,7 +167,7 @@ public enum BehaviorNewCommand: EditorCommand {
 
     public static let id: CommandID = "behavior.new"
     public static let title = "New Behavior Tree"
-    public static let doc = "Writes a .behavior file in `folder` (default: the Assets root) from a `preset` (empty: a selector with a wait; patrol: walks a square; guard: patrols, chases and attacks the target it sees, flees when hurt; chaser; coward) and imports it. Returns the outline and warnings. Change it with behavior.edit; run it on an entity with behavior.assign. " + EditorBehaviorCommands.formatDoc
+    public static let doc = "Writes a .behavior file in `folder` (default: the Assets root) from a `preset` (empty: a selector with a wait; patrol: walks a square; guard: patrols, chases and attacks the target it sees, flees when hurt; chaser; coward; mmoMob: the stock MMO mob tree — leash and evade home, flee, fight the top of its threat table with an ability or melee swings, patrol its .path) and imports it. Returns the outline and warnings. Change it with behavior.edit; run it on an entity with behavior.assign. " + EditorBehaviorCommands.formatDoc
     public static func isAvailable(in session: EditorSession) -> Bool { hasProject(session) }
     public static func unavailableReason(in session: EditorSession) -> String? { noProjectReason }
     public static func run(_ arguments: Arguments, in session: EditorSession) throws -> BehaviorResult {

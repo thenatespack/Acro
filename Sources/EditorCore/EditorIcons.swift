@@ -86,6 +86,9 @@ public enum EditorIcons {
         Inventory.componentName: "package",
         EquipmentVisuals.componentName: "box",
         Loot.componentName: "package-open",
+        MobBehavior.componentName: "bot",
+        Spawner.componentName: "rotate-cw",
+        EncounterArea.componentName: "circle-dot",
         VisibleStats.componentName: "list",
         "Pulse": "gauge",
     ]

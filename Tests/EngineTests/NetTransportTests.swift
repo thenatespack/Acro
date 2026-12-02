@@ -224,8 +224,8 @@ import Testing
         #expect(serverSocket.isIPv6 && serverSocket.localAddress.host == "::1")
         let world = World()
         let entity = world.spawn(Transform(position: Vec3(1, 2, 3)), Replicated())
-        let server = NetServer(world: world, transport: serverSocket)
-        let client = NetClient(world: World(), transport: clientSocket, server: try clientSocket.peer(host: "::1", port: serverSocket.port))
+        let server = NetServer(world: world, transport: serverSocket, security: .insecureDevelopment)
+        let client = NetClient(world: World(), transport: clientSocket, server: try clientSocket.peer(host: "::1", port: serverSocket.port), security: .insecureDevelopment)
         client.interpolationDelay = 0
         world.modify(Transform.self, for: entity) { $0.position.x = 7 }
         pump(server, [client]) { replicaPosition(client) == Vec3(7, 2, 3) }
@@ -240,9 +240,9 @@ import Testing
         let v6 = try UDPTransport(host: "::1", port: 0)
         let world = World()
         world.spawn(Transform(position: Vec3(4, 5, 6)), Replicated())
-        let server = NetServer(world: world, transport: serverSocket)
-        let clients = [NetClient(world: World(), transport: v4, server: try v4.peer(host: "127.0.0.1", port: serverSocket.port)),
-                       NetClient(world: World(), transport: v6, server: try v6.peer(host: "::1", port: serverSocket.port))]
+        let server = NetServer(world: world, transport: serverSocket, security: .insecureDevelopment)
+        let clients = [NetClient(world: World(), transport: v4, server: try v4.peer(host: "127.0.0.1", port: serverSocket.port), security: .insecureDevelopment),
+                       NetClient(world: World(), transport: v6, server: try v6.peer(host: "::1", port: serverSocket.port), security: .insecureDevelopment)]
         for client in clients { client.interpolationDelay = 0 }
         pump(server, clients) { clients.allSatisfy { replicaPosition($0) == Vec3(4, 5, 6) } }
         #expect(clients.allSatisfy { replicaPosition($0) == Vec3(4, 5, 6) })
@@ -261,11 +261,11 @@ import Testing
         let web = try WebSocketServerTransport(host: "::", port: 0)
         let world = World()
         let entity = world.spawn(Transform(position: Vec3(1, 1, 1)), Replicated())
-        let server = NetServer(world: world, transport: MultiTransport([udp, web]))
+        let server = NetServer(world: world, transport: MultiTransport([udp, web]), security: .insecureDevelopment)
         let udpClientSocket = try UDPTransport(host: "127.0.0.1")
         let webClientSocket = try WebSocketClientTransport(url: "ws://[::1]:\(web.port)/")
-        let clients = [NetClient(world: World(), transport: udpClientSocket, server: try udpClientSocket.peer(host: "127.0.0.1", port: udp.port)),
-                       NetClient(world: World(), transport: webClientSocket, server: webClientSocket.server)]
+        let clients = [NetClient(world: World(), transport: udpClientSocket, server: try udpClientSocket.peer(host: "127.0.0.1", port: udp.port), security: .insecureDevelopment),
+                       NetClient(world: World(), transport: webClientSocket, server: webClientSocket.server, security: .insecureDevelopment)]
         for client in clients { client.interpolationDelay = 0 }
         var serverMessages: [NetClientID: [[UInt8]]] = [:]
         var clientMessages: [[[UInt8]]] = [[], []]
@@ -370,13 +370,19 @@ import Testing
         #expect(web.isSecure)
         let world = World()
         world.spawn(Transform(position: Vec3(9, 8, 7)), Replicated())
-        let server = NetServer(world: world, transport: web)
+        // With connect tokens: over wss:// the token is checked and TLS protects the packets.
+        let tokenKey = NetKey.random()
+        let server = NetServer(world: world, transport: web,
+                               security: .connectTokens(NetConnectTokenValidator(key: tokenKey, protocolID: 77)))
         let transport = try WebSocketClientTransport(url: "wss://localhost:\(web.port)/", verifyCertificate: false)
-        let client = NetClient(world: World(), transport: transport, server: transport.server)
+        #expect(transport.isChannelSecure(transport.server) && web.isChannelSecure(PeerID(1)))
+        let token = try NetConnectTokenIssuer(key: tokenKey, protocolID: 77).issue(clientID: 5, serverAddresses: ["localhost"])
+        let client = NetClient(world: World(), transport: transport, server: transport.server, security: .connectToken(token))
         client.interpolationDelay = 0
         pump(server, [client]) { replicaPosition(client) == Vec3(9, 8, 7) }
         #expect(transport.state == .open)
         #expect(replicaPosition(client) == Vec3(9, 8, 7))
+        #expect(server.clients.compactMap { server.connectToken(of: $0)?.clientID } == [5])
 
         // Checking the certificate: self-signed isn't trusted, so the connection fails.
         let checked = try WebSocketClientTransport(url: "wss://localhost:\(web.port)/", verifyCertificate: true)
@@ -416,11 +422,11 @@ import Testing
         let web = try WebSocketServerTransport(host: "::1", port: 0)
         let world = World()
         world.spawn(Transform(position: Vec3(1, 2, 3)), Replicated())
-        let server = NetServer(world: world, transport: web)
+        let server = NetServer(world: world, transport: web, security: .insecureDevelopment)
         server.timeout = 0.5
         func connect() throws -> (WebSocketClientTransport, NetClient) {
             let transport = try WebSocketClientTransport(url: "ws://[::1]:\(web.port)/")
-            let client = NetClient(world: World(), transport: transport, server: transport.server)
+            let client = NetClient(world: World(), transport: transport, server: transport.server, security: .insecureDevelopment)
             return (transport, client)
         }
         var time = 0.0
@@ -467,15 +473,26 @@ import Testing
         #expect(oldMessages.updateRequired != nil)
         #expect(oldSocket.closeCode == 4002 && oldSocket.closeReason == "update required")
         #expect(web.connectionCount == 0)
+
+        // Turned away (server full): the denial, then a close frame from the server (1013).
+        server.maxClients = 0
+        let closedBefore = web.stats.closedByServer
+        let (fullSocket, full) = try connect()
+        for _ in 0..<600 where fullSocket.closeCode == nil { step([full]) }
+        poll([web, fullSocket]) { web.connectionCount == 0 }
+        #expect(full.state == .disconnected(.serverFull))
+        #expect(fullSocket.closeCode == 1013 && fullSocket.closeReason == "server full")
+        #expect(web.stats.closedByServer == closedBefore + 1) // the server closed it, not only the client
+        #expect(web.connectionCount == 0)
     }
 
     /// A NetClient that disconnects (or gives up) closes its WebSocket with a close frame; the
     /// server answers it and frees the connection.
     @Test func clientDisconnectClosesTheWebSocket() throws {
         let web = try WebSocketServerTransport(host: "127.0.0.1", port: 0)
-        let server = NetServer(world: World(), transport: web)
+        let server = NetServer(world: World(), transport: web, security: .insecureDevelopment)
         let transport = try WebSocketClientTransport(url: "ws://127.0.0.1:\(web.port)/")
-        let client = NetClient(world: World(), transport: transport, server: transport.server)
+        let client = NetClient(world: World(), transport: transport, server: transport.server, security: .insecureDevelopment)
         pump(server, [client]) { client.clientID != nil }
         #expect(web.connectionCount == 1)
         client.disconnect()

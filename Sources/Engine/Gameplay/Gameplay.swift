@@ -43,12 +43,16 @@ public final class GameplaySystems {
     /// The "targeting" system: threat tables, NPC targets and combat state (EngineScene/Gameplay/Targeting).
     public static let targetingSystemName = "targeting"
 
+    /// The "mobs" system: MMO NPCs' aggro, social aggro, leash and evade, fleeing, spawners and
+    /// encounter areas (EngineScene/Gameplay/NPC).
+    public static let mobsSystemName = "mobs"
+
     /// The behavior tree leaf that points a tree at the top of its entity's threat table:
     /// `{"type": "custom", "leaf": "topThreatTarget"}` (optional `key`, default "target").
     public static let topThreatLeaf = "topThreatTarget"
 
     /// The system names `addGameplay` adds.
-    public static let systemNames = [attributesSystemName, abilitiesSystemName, targetingSystemName, itemsSystemName, lootSystemName,
+    public static let systemNames = [attributesSystemName, abilitiesSystemName, targetingSystemName, mobsSystemName, itemsSystemName, lootSystemName,
                                      InteractionSystem.systemName,
                                      InteractionSystem.devicesSystemName, CombatSystem.systemName, GameFeel.systemName]
 }
@@ -91,7 +95,8 @@ enum GameplayAttachment {
 }
 
 extension World {
-    /// Adds the gameplay systems: "attributes" (`.update`: recomputes changed stats, regenerates
+    /// Adds the gameplay systems: "mobs" (`.update`, after "targeting": MMO NPC aggro, leash,
+    /// evade, fleeing, spawners and encounter areas), "attributes" (`.update`: recomputes changed stats, regenerates
     /// resource pools, stat tables read from `assets`), "abilities" (`.update`: casts, cooldowns,
     /// projectiles, auras and pets; `.ability` / `.aura` files read from `assets`), "items" (`.update`:
     /// item tables read from `assets`, equipment stats and visuals), "interaction" and "interaction.devices" (`.update`: focus,
@@ -111,9 +116,11 @@ extension World {
         useAbilities(from: assets)
         useFactions(from: assets)
         useLineOfSight(physics)
+        useMobs(from: assets)
         GameplaySystems.registerThreatLeaf()
         useItemTables(from: assets)
         useLootTables(from: assets)
+        GameplaySystems.registerMobLeaves()
         abilities.petDrivenExternally = { pet, world in world.has(BehaviorTreeRunner.self, for: pet) }
         addSystem(GameplaySystems.attributesSystemName, stage: .update) { world in world.updateAttributes() }
         addSystem(GameplaySystems.abilitiesSystemName, stage: .update) { world in
@@ -124,6 +131,7 @@ extension World {
             world.updateTargeting()
             world.steerBehaviorTreesByThreat()
         }
+        addSystem(GameplaySystems.mobsSystemName, stage: .update) { world in world.updateMobs() }
         addSystem(GameplaySystems.itemsSystemName, stage: .update) { world in world.updateItems() }
         addSystem(GameplaySystems.lootSystemName, stage: .update) { world in
             world.updateLoot()

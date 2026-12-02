@@ -80,23 +80,29 @@ function start(name, args) {
 async function round({ secure, cert, key }) {
   const scheme = secure ? 'wss' : 'ws';
   say(`--- ${scheme}:// round`);
-  const server = start('server', ['server', '--udp', '0', '--ws', '0', '--duration', '60', ...(secure ? ['--cert', cert, '--key', key] : [])]);
+  // ws:// in insecure development mode; wss:// with connect tokens (the browser build has no packet
+  // encryption, so a secure server takes it over TLS only).
+  const server = start('server', ['server', '--udp', '0', '--ws', '0', '--duration', '60', ...(secure ? ['--cert', cert, '--key', key] : ['--insecure-dev'])]);
   const ready = await server.waitFor(/UDP \[.*\]:(\d+), WebSocket wss?:\/\/\[.*\]:(\d+)\//, 10000);
+  // The server made a random key and printed it; mint the browser's token with it (as a login would).
+  const tokenKey = server.output.join('\n').match(/--token-key ([0-9a-f]{64})/)?.[1];
+  check(!!tokenKey === secure, secure ? 'server requires connect tokens and printed its key' : 'server is in insecure development mode');
   check(!!ready, `server started (${ready?.[0] ?? server.output.join(' | ')})`);
   if (!ready) { server.child.kill(); return; }
   const [udpPort, wsPort] = [ready[1], ready[2]];
 
   // The browser: ws:// over IPv6 loopback, wss:// by name (the certificate is for localhost).
   const serverURL = secure ? `wss://localhost:${wsPort}/` : `ws://[::1]:${wsPort}/`;
+  const token = secure ? execFileSync(netZone, ['token', '--token-key', tokenKey, '--server', serverURL]).toString().trim() : null;
   const browser = await chromium.launch({ channel: 'chromium', args: secure ? ['--ignore-certificate-errors'] : [] });
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   const tab = await context.newPage();
   tab.on('console', (msg) => lines.push(`[browser] ${msg.text()}`));
   tab.on('pageerror', (error) => say(`[browser] page error: ${error}`));
-  await tab.goto(`http://127.0.0.1:${pagePort}/?server=${encodeURIComponent(serverURL)}&label=web`);
+  await tab.goto(`http://127.0.0.1:${pagePort}/?server=${encodeURIComponent(serverURL)}&label=web${token ? `&token=${token}` : ''}`);
 
   // The native client: UDP over IPv6 loopback.
-  const native = start('macOS', ['client', `udp://[::1]:${udpPort}`, '--label', os.platform() === 'darwin' ? 'macOS' : os.platform(), '--expect', '1', '--duration', '30']);
+  const native = start('macOS', ['client', `udp://[::1]:${udpPort}`, '--label', os.platform() === 'darwin' ? 'macOS' : os.platform(), '--expect', '1', '--duration', '30', ...(secure ? ['--token-key', tokenKey] : ['--insecure-dev'])]);
 
   let report = null;
   const deadline = Date.now() + 30000;

@@ -13,6 +13,7 @@ import Foundation
 //       SIGINT, one log line per event (text here by default; the exported server logs JSON).
 //       It takes WebSocket clients (browsers) on --ws-port (7778 by default; wss:// with --cert / --key).
 //   GameRunner SampleGame --connect 127.0.0.1:7777 | ws://127.0.0.1:7778 | wss://host:7778 [--insecure] [--headless] [--bot]
+//                         [--token <hex>]   (a connect token, for a server with --token-key / ACRO_TOKEN_KEY)
 //       a client: a window showing the replicated world, with the network stats in the debug
 //       overlay (` toggles it); --headless prints them instead; --bot (headless) walks the
 //       character the server gives it (`--avatars`) in a circle and reports how far it moved.
@@ -40,6 +41,8 @@ struct NetRunOptions {
     var bot = false
     /// Check a wss:// server's certificate (`--insecure` turns it off, for self-signed ones).
     var verifyCertificate = true
+    /// The client's connect token (`--token <hex>` or `ACRO_CONNECT_TOKEN`); nil: insecure development mode.
+    var token: NetConnectToken?
 }
 
 @MainActor
@@ -91,9 +94,10 @@ enum NetRun {
 
     // MARK: Client
 
-    static func makeClient(world: World, server address: NetServerAddress, verifyCertificate: Bool) throws -> NetClient {
+    static func makeClient(world: World, server address: NetServerAddress, verifyCertificate: Bool, token: NetConnectToken?) throws -> NetClient {
         let (transport, server) = try address.clientTransport(verifyCertificate: verifyCertificate)
-        let client = NetClient(world: world, transport: transport, server: server)
+        let client = NetClient(world: world, transport: transport, server: server,
+                               security: token.map { .connectToken($0) } ?? .insecureDevelopment)
         // Three snapshots at a dedicated server's 20 Hz (the 0.1 s default is three at 30 Hz).
         client.interpolationDelay = 0.15
         return client
@@ -111,7 +115,7 @@ enum NetRun {
     static func runHeadlessClient(module: GameModule, sceneURL: URL?, server: NetServerAddress, options: NetRunOptions) throws {
         let world = try makeWorld(module: module, sceneURL: sceneURL)
         _ = prepare(world, options.replication)
-        let client = try makeClient(world: world, server: server, verifyCertificate: options.verifyCertificate)
+        let client = try makeClient(world: world, server: server, verifyCertificate: options.verifyCertificate, token: options.token)
         let messages = makeMessages(client: client, module: module)
         log("Connecting to \(server) (headless\(options.bot ? ", bot" : ""))")
         let dt = 1.0 / 60.0
@@ -228,7 +232,7 @@ final class NetClientGame: Game {
                                       key: "checker")
         world = try NetRun.makeWorld(module: module, sceneURL: sceneURL)
         _ = NetRun.prepare(world, options.replication)
-        client = try NetRun.makeClient(world: world, server: server, verifyCertificate: options.verifyCertificate)
+        client = try NetRun.makeClient(world: world, server: server, verifyCertificate: options.verifyCertificate, token: options.token)
         messages = NetRun.makeMessages(client: client, module: module)
         // No systems: the client only shows what the server sends (the world still propagates
         // transforms and prepares rendering).

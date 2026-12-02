@@ -1,7 +1,7 @@
 # Networking and multiplayer (cards 624, 662, 671, 672)
 
 Research notes, a recommendation and a phased plan, plus the implementation that backs the measurements
-(`Sources/EngineNet/Net`; `NetworkingTests`, `NetConnectionTests`, `NetPredictionTests`, `NetHierarchyTests`, `NetBacklogTests`, `EditorNetPlayTests`;
+(`Sources/EngineNet/Net`; `NetworkingTests`, `NetConnectionTests`, `NetPredictionTests`, `NetHierarchyTests`, `NetBacklogTests`, `NetSecurityTests`, `EditorNetPlayTests`;
 the `net` and `netcharacter` demo scenes; editor network play; `GameRunner --server` / `--connect`).
 
 ## What the engine's games need
@@ -152,10 +152,10 @@ replication and the reliable message channel are unchanged on all of them.
 let udp = try UDPTransport.dualStack(port: 7777)
 let web = try WebSocketServerTransport(host: "::", port: 7778,
     certificate: NetTLSCertificate(certificateChainPath: "fullchain.pem", privateKeyPath: "privkey.pem")) // nil: ws://
-let server = NetServer(world: world, transport: MultiTransport([udp, web]))
+let server = NetServer(world: world, transport: MultiTransport([udp, web]), security: .connectTokens(validator))
 // browser (WebAssembly):
 let transport = try WebSocketClientTransport(url: "wss://zone.example.com:7778/")
-let client = NetClient(world: world, transport: transport, server: transport.server)
+let client = NetClient(world: world, transport: transport, server: transport.server, security: .connectToken(token))
 ```
 
 - **Addresses** (`NetAddress.swift`) are parsed, printed (RFC 5952) and turned into `sockaddr_in` /
@@ -209,9 +209,147 @@ let client = NetClient(world: world, transport: transport, server: transport.ser
   the same `--connect`, and web builds `?server=wss://host:7778` or the project's
   `runtime.network.serverURL` (`NetPlayerGame`). GameRunner's networked runs are still POSIX-only.
 
-Measured (macOS, loopback, debug builds): `NetZone check` converges in 0.6 s (each client sees the others
+Measured (macOS, loopback, debug builds; since item 3 every client uses a connect token): `NetZone check` converges in 0.6 s (each client sees the others
 walk 2 m); the browser and the native client see each other within about a second of connecting, over
 ws:// and wss://.
+
+### Encrypted, authenticated connections (ACRO_NEEDS item 3)
+
+`Sources/EngineNet/Net/NetSecurity.swift`, on top of the connection layer; any transport. Modelled
+on netcode.io's connect tokens. The cryptography is **swift-crypto** (apple/swift-crypto, Apache-2.0:
+CryptoKit on Apple platforms, its vendored BoringSSL elsewhere): ChaCha20-Poly1305, HKDF-SHA256,
+HMAC-SHA256. Nothing here implements a primitive.
+
+```swift
+// The login service (ACRO_NEEDS item 15) and every game server share one key:
+let key = NetKey(hex: environment["ACRO_TOKEN_KEY"]!)!     // 32 bytes, NetKey.random() to make one
+// Login service, after authenticating the player (sent to the client over HTTPS):
+let token = try NetConnectTokenIssuer(key: key, protocolID: gameProtocolID)
+    .issue(clientID: accountID, serverAddresses: ["zone1.example.com:7777"], userData: characterID, validFor: 45)
+let bytes = token.encoded()                               // ~830 bytes; NetConnectToken(decoding:) on the client
+// Game server: validates tokens itself, no call to the login service.
+let validator = NetConnectTokenValidator(key: key, protocolID: gameProtocolID, serverAddresses: ["zone1.example.com:7777"])
+let server = NetServer(world: world, transport: udp, security: .connectTokens(validator))
+server.connectToken(of: client)?.clientID / .userData     // who it is
+// Client:
+let client = NetClient(world: world, transport: udp, server: peer, security: .connectToken(token))
+// Local development and tests only (logs a warning once per process):
+NetServer(world: world, transport: t, security: .insecureDevelopment)
+```
+
+**Connect token.** Public part, readable by the client: `"ACROTOK1"`, protocol id, create and
+expire time (unix seconds), 1-8 server addresses, a client-to-server and a server-to-client key
+(32 bytes each, random per token). Private part, sealed with ChaCha20-Poly1305 under the shared key
+with a random 12-byte nonce and authenticated together with `"ACROTOK1"`, the protocol id and the
+expire time: client id (u64, the login's account or character id), the server addresses, both
+keys, up to 256 bytes of user data, zero-padded to 640 bytes (sealed: 668). A server accepts a
+token only if it opens with its key, has its protocol id, hasn't expired and (if the validator has
+`serverAddresses`) lists one of its addresses. The client never sees the shared key, so it can't
+change or mint tokens.
+
+**Handshake.** The server keeps no state until the client proved it receives at its address and
+holds the token's keys:
+
+| Packet | Size | Contents |
+|---|---|---|
+| `tokenRequest` client → server | 696 B | header, protocol id, expire time, a random salt, the sealed private part |
+| `tokenChallenge` server → client | 68 B | sealed with the token's server-to-client key: salt, a random 16-byte server nonce, mac = HMAC-SHA256(server's random key, peer, salt, server nonce, client id, token nonce, 10 s bucket) truncated to 16 bytes |
+| `tokenResponse` client → server | 752 B | the request's fields again, plus server nonce and mac sealed with the client-to-server key |
+| `accepted` server → client | | the first encrypted packet; the client now has a slot |
+
+The server opens the token again (stateless), checks the mac (this bucket or the one before, in
+constant time) and that the challenge wasn't used before (each admits one connection), and creates
+the client. A client id that is already connected is refused (`duplicateClients`); a full server
+answers `tokenDenied` sealed for the token's holder. Invalid, expired, forged or rate-limited
+requests get no answer at all.
+
+**Packets after the handshake.** `header (magic, version 4, kind) | sequence u64 | ciphertext | tag 16`,
+24 bytes over plaintext. The key is per connection and direction:
+`HKDF-SHA256(token key, salt: salt | server nonce, info: "acro-net c2s" / "s2c")`, so reconnecting with
+the same token never reuses a (key, nonce) pair; the nonce is the sequence; the header and the
+protocol id are authenticated data. The receiver keeps a 256-packet replay window and drops, without
+answering, packets that fail authentication (`forgedPackets`), repeat a sequence (`replayedPackets`)
+or are 256 or more behind the newest (`stalePackets`); `NetServer.securityStats` /
+`NetClient.securityStats` count them, plus `rejectedTokens`, `expiredTokens`, `rateLimited`,
+`rejectedChallenges`, `duplicateClients` and `unexpectedPackets` (the other mode's handshakes: a
+secure server logs the first plaintext request it ignores, so a misconfigured client is visible).
+Header room is reserved in both modes, so fragments carry 1070 bytes of snapshot instead of 1094.
+
+**TLS channels (wss://).** `NetTransport.isChannelSecure(peer)` (true for wss:// on
+`WebSocketServerTransport` and `WebSocketClientTransport`, passed through by `MultiTransport`): TLS
+already encrypts, authenticates and orders the bytes and TCP proves the address, so there a secure
+server answers a valid token request with `accepted` directly (no challenge) and packets go without
+the second encryption; the token is still required and checked the same way. Peers of the same
+server on UDP or ws:// still get the full protocol. A native client with `verifyCertificate: false`
+gives up TLS's protection against a man in the middle.
+
+**Platforms.** swift-crypto 5.2: macOS (CryptoKit) and Linux (BoringSSL; built and run, `NetZone
+check` and the fuzzer, in `swift:6.4-noble` on arm64). Windows: swift-crypto supports it (BoringSSL);
+first compiled by Windows CI after push. On Linux and Windows BoringSSL adds a C library build (under
+a minute on a warm Docker here, a few minutes cold). **WebAssembly doesn't link it:** swift-crypto
+builds and runs for wasm32-wasi, but its targets carry resource bundles (a privacy manifest added when
+the host is a Mac) whose generated accessors import Foundation, which brings ICU's data back into the
+module: the release `WasmPlayer` went from about 30 MB to 73.4 MB stripped (25.6 MB gzip, ICU linked),
+far over `Scripts/wasm-size.sh`'s budgets. So in wasm builds `NetCrypto.isAvailable` is false: tokens
+can be held, decoded and sent (`NetConnectToken(hex:)`), not issued or validated, and a browser client
+connects to a secure server over **wss://** (TLS plus the token). Over ws:// a browser can only reach an
+`.insecureDevelopment` server; a token client on a non-TLS channel without cryptography logs an error
+and times out. Checked: `Spikes/WebNetClient/check.mjs` (Chromium) runs a ws:// round against an
+insecure server and a wss:// round against a token server, the browser using a token from
+`NetZone token` and a native UDP client (encrypted) in the same zone.
+
+**Modes in the tree.** New servers choose: `NetZone server` requires tokens (it makes a random key
+and prints it unless given `--token-key hex`, or `--insecure-dev`); `NetZone token --token-key hex
+[--server url]` prints a token (hex) as a login would; `NetZone check` runs with tokens (UDP and ws://
+clients, all encrypted) and the WebNetClient check's wss:// round too. Dedicated servers (`GameRunner --server`, exported
+servers) require tokens when a key is configured (`ACRO_TOKEN_KEY` / `--token-key`) and otherwise
+run insecure with a loud warning (docs/Server.md, "Connect tokens"); their clients take `--token` /
+`?token=`. Insecure (development) mode: the `net` / `netcharacter` demo scenes, editor network play
+(in-process loopback), and the existing tests of replication, prediction, messages and gameplay
+networking (the security layer is tested on its own). A client denied for a full server gets a
+WebSocket close frame (1013) from the server after the denial.
+
+**Tests** (`NetSecurityTests`): token round trip and every rejection (wrong key, protocol, server,
+expired, extended expiry, each changed sealed byte, malformed encodings, issuer limits); three token
+clients under 10% loss, jitter and duplication exchanging messages and snapshots, with no plaintext
+on the wire; a client without a valid token can't connect (no token, wrong key, wrong protocol,
+expired, other server, tampered, someone else's sealed part with new keys); modified, replayed and
+stale packets dropped and counted exactly while every message still arrives once, in order,
+unchanged; no amplification (68-byte challenges for 696-byte requests, nothing for forged tokens)
+and the rate limit (20 of 100 answered, then 10 per second), a mac bound to the address, a challenge
+admitting once; one connection per client id, server full; TLS channels (token required, no
+challenge, no second encryption, other peers of the server still encrypted); and the fuzzer below.
+
+### Fuzzing
+
+`NetDecoderFuzzer` (`Sources/NetZoneKit/NetFuzz.swift`) runs four live server / client pairs over a
+lossy `LoopbackNetwork` with real traffic (12 moving replicated entities, inputs, reliable messages
+both ways): two with connect tokens, two in insecure development mode so the plaintext decoders
+behind the encryption (connection header, acks, reliable messages, client updates, snapshot
+fragments, snapshots, zlib) are reachable. Each step injects 200 packets per pair as if from its
+peer, a fifth of the server's from strangers: random bytes, or recorded packets mutated (bit
+flips, interesting bytes and 32-bit values, truncation, extension, insertion, deletion, another
+kind, splices, varint runs); every fourth step 64 mutated connect tokens go through the token
+decoder and validator. It fails if a secure pair disconnects (nothing unauthenticated may affect
+it), a mutated token validates, or the servers send strangers more bytes than they received; a
+crash or hang is the failure it is really after. Insecure pairs may be disconnected by a forged
+plaintext packet; they are rebuilt and counted.
+
+- In the test suite: `NetSecurityTests.fuzzOneMillionPackets` (1,000,000 packets and 19,968 tokens, about
+  10 s in a debug build).
+- Long runs: `Scripts/net-fuzz.sh [seconds] [seed]` (default 24 h) builds `NetZone` in release and runs
+  `NetZone fuzz --seconds n --seed n`, logging to `Build/net-fuzz-*.log`.
+
+Measured (MacBook, release, one core, 2026-12-02), no crash, no hang, every check held:
+
+| Run | Packets | Tokens | Secure servers dropped | Secure clients dropped | Insecure rejected | Secure disconnects | Strangers in / servers out |
+|---|---|---|---|---|---|---|---|
+| 30 min, seed 20261202 | 238.3 M | 4.77 M | 47.6 M (forged 6.3 M, replayed 32.9 M, stale 3.2 M, bad tokens 29 k + expired 138 k, other mode 4.9 M) | 38.8 M | 90.3 M (25,921 insecure pairs rebuilt) | 0 | 4.2 GB / 4.9 MB |
+| 30 min, seed 7 (after the TLS-channel change) | 480.0 M | 9.60 M | 95.8 M (forged 12.9 M, replayed 66.2 M, stale 6.6 M) | 78.1 M | 181.8 M | 0 | 8.5 GB / 9.8 MB |
+
+(The second run had the machine to itself.) Of the mutated tokens 1.2 M and 2.3 M still decoded; none
+validated. Linux (arm64, Docker, debug): 300 k packets, the same counts' shape, no crash. A 24-hour run
+hasn't been done yet: `Scripts/net-fuzz.sh` is the command for it.
 
 ## Serialization: snapshots from the ECS
 
@@ -329,15 +467,16 @@ budget's (several entities per snapshot, 5,990 B/s sent).
   are dropped, never crash (the prototype's `ByteReader` throws; `snapshotRoundTripAndMalformedInput`
   feeds every truncation). Fuzz the decoders.
 - **No amplification**: a server must not answer an unauthenticated datagram with more bytes than
-  it received (reflection DDoS). Done (phase 1): connection requests are padded to 64 bytes, the
-  server answers with a 20-byte challenge whose token is a keyed hash of the address, salt and a
-  10 s time bucket, and allocates a slot only when the token comes back from that address
-  (`handshakeRejectsBadTokensAndDoesNotAmplify`). The hash is SplitMix-style, not cryptographic:
-  it proves the address, not the client's identity. The UDP transport itself still adds a table
-  entry per sending address.
-- **Encryption and authentication**: per-session keys from a matchmaker (connect tokens, as in
-  yojimbo / netcode.io) or QUIC's TLS; without it, anyone on the path can read and spoof packets.
-- **Rate limits** per address for connection attempts; cap the number of clients.
+  it received (reflection DDoS). Done: a token request is 696 bytes and its challenge 68; nothing
+  without a valid token gets an answer; in insecure development mode requests are padded to 64
+  bytes and the challenge is 20 (`handshakeDoesNotAmplifyAndIsRateLimited`,
+  `handshakeRejectsBadTokensAndDoesNotAmplify`). The UDP transport itself still adds a table entry
+  per sending address.
+- **Encryption and authentication**: done (ACRO_NEEDS item 3): connect tokens and ChaCha20-Poly1305
+  on every packet, see "Encrypted, authenticated connections" below. On by default: `NetServer`
+  takes a `security:` and only `.insecureDevelopment` (logged as a warning) skips it.
+- **Rate limits** per address for connection attempts (`handshakeRateLimit`, 10 per second, bursts
+  of 20) and a client cap (`maxClients`): done.
 - **Don't send hidden state** (other players' inventories, enemies behind walls) when it matters:
   replication filtering per client.
 - Game modules are native code: servers should not load modules from clients.
@@ -475,7 +614,7 @@ management must send only to the owning client. `Attributes` (a player's full st
 modifiers) is `.owner`, `VisibleStats` (health and power others see) `.everyone`; see
 [Gameplay.md](Gameplay.md).
 
-Not done yet: encryption, sibling order in replicated hierarchies, client input in editor network play
+Not done yet: sibling order in replicated hierarchies, client input in editor network play
 and GameRunner clients (they only display; a game sends its own input commands),
 interest management (priority exists, distance-based priority is up to the game), clock sync
 beyond the interpolation clock, prediction of anything but a `CharacterController` (and of a
@@ -610,8 +749,10 @@ keeps the mirror and predicts nothing.
    their children under a budget; `Entity` fields mapped to the client's entities once their targets
    arrive; scene entities matched by id, unmatched replicated ones removed once a snapshot shows the server lacks them (card 672: also under a budget that always defers).
 5. **Net: Windows sockets and an encrypted transport** - Winsock in `UDPTransport`, IPv6 and WebSocket
-   for browsers **done (ACRO_NEEDS item 4)**; still to do: MsQuic datagrams or GameNetworkingSockets
-   behind `NetTransport`, connect tokens, WebTransport datagrams for browsers.
+   for browsers **done (ACRO_NEEDS item 4)**; connect tokens, per-session ChaCha20-Poly1305 on every
+   packet, replay protection, handshake rate limits **done (ACRO_NEEDS item 3)**; still to do:
+   WebTransport datagrams for browsers (MsQuic or quiche), and the login service that issues tokens
+   (item 15).
 6. **Net: editor and tooling** - **done (card 671)**: play with N clients in the editor (`net.start`, Game View
    on the server or any client), a stats overlay in the editor and `Engine.debugOverlayLines` for games,
    `net.setConditions` / `net.stats` MCP tools, `GameRunner --server` headless over UDP and `--connect`

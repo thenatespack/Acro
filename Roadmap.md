@@ -190,7 +190,9 @@ Lane: NPC AI. Touches the behavior system and a new `.brain` tab in `EditorBuild
 
 - **Perception:** sight cones with line-of-sight checks, hearing from sound events, and memory
   that fades over time. Exposed to Behavior Trees as conditions and blackboard values, with debug
-  cones in the Scene view.
+  cones in the Scene view. (MMO aggro from ACRO_NEEDS 13 is done separately: `MobBehavior`'s
+  level-scaled radius with a line-of-sight check, social packs, leash and evade, docs/Gameplay.md;
+  perception could later feed it.)
 - **Utility AI and GOAP:** scored-action and goal-planning brains as alternatives to behavior
   trees, which can call behavior tree subtrees. Uses a `.brain` file, a builder tab and a live
   debugger showing scores and plans.
