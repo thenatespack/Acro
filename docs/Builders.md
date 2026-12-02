@@ -12,6 +12,7 @@ Builder tools let people and AI agents author game content inside the Acro edito
 | [Mesh Builder](#mesh-builder) | `.meshbuild` | Models from primitive shapes, with materials and animation |
 | [VFX Builder](#vfx-builder) | `.vfx` | Effects made of stacked GPU particle emitters |
 | [Post-FX Builder](#post-fx-builder) | `.postfx` | Camera looks: tonemapping, bloom, grading, LUTs, depth of field, vignette, grain |
+| [Sky Builder](#sky-builder) | `.sky` | Physically based skies: atmosphere, volumetric clouds, sun, moon, stars, looks by time of day, zone tints |
 | [Terrain Builder](#terrain-builder) | `.terrain` | Sculpted, painted heightmap terrain with scattered props |
 | [Character Builder](#character-builder) | `.character` | Rigged, animated characters from body templates and parts |
 | [Sound Builder](#sound-builder) | `.sfx` | Synthesized sound effects |
@@ -259,6 +260,45 @@ The Scene view can show the look too: the View menu's Scene Post-FX items (or `v
 Tools: `postfx.new`, `postfx.get`, `postfx.set`, `postfx.edit`, `postfx.assign`, `postfx.open`, `view.scenePostFX`.
 
 The tab and the Scene view preview on an 8-bit image, so bloom and bokeh look weaker there than in the game. The split's left side is the scene before every effect (no depth of field or LUT).
+
+## Sky Builder
+
+A `.sky` file is a physically based sky: the air (Rayleigh and Mie scattering, ozone, ground albedo), the sun, moon and stars, a volumetric cloud layer, and looks by time of day. A scene draws it with `SceneEnvironment.sky = "atmosphere"` and `SceneEnvironment.skyProfile` (a path under `Assets/`, `asset:<id>`, or `preset:<name>`; empty is Earth with fair-weather clouds). The sky lights the scene like the other skies (image-based lighting, refreshed over three frames whenever the sun has moved about a quarter of a degree), sets the hemisphere ambient and fog color, adds aerial perspective (haze) to distant geometry, and its clouds cast shadows on the ground.
+
+| Noon | Sunset | Night |
+|---|---|---|
+| ![Noon](images/sky-noon.png) | ![Sunset](images/sky-sunset.png) | ![Night](images/sky-night.png) |
+| **Overcast** | **The Pale Reaches** (`pale`) | **The Blackglass Waste** (`red`) |
+| ![Overcast](images/sky-overcast.png) | ![Pale zone](images/sky-pale.png) | ![Red zone](images/sky-red.png) |
+
+Make one with the Assets panel's New Sky (or `sky.new {preset}`) and open it in the Sky tab: the sample plain under the profile, a **time-of-day scrubber** and **Play** (a day per minute), preset buttons, and the profile's keys as a form; each change is one undo step. `sky.preview` returns a PNG of the plain at dawn, noon, sunset and night (or `hours`).
+
+Presets: `earth`, `clear`, `overcast`, `stormy`, `pale` (the Pale Reaches: thin hazy washed-out air, cold light, low saturation), `red` (the Blackglass Waste: red dusty air, ash haze, orange sun), `golden`. `sky.examples {preset}` returns a preset's whole profile to start from.
+
+```json
+{"atmosphere": {"mieScattering": 12, "groundAlbedo": [0.4, 0.4, 0.45], "aerialPerspectiveScale": 6},
+ "clouds": {"coverage": 0.6, "type": 0.8, "windSpeed": 20, "bottom": 1200, "top": 4500},
+ "tints": [{"hour": 6, "sky": [1, 0.9, 0.8], "sun": [1, 0.85, 0.75], "exposure": 0.3},
+           {"hour": 12},
+           {"hour": 19, "sun": [1, 0.7, 0.5], "saturation": 1.1}],
+ "nightExposure": 2.5}
+```
+
+- `atmosphere`: `planetRadius` and `atmosphereHeight` (km), `rayleighScattering` [r, g, b] per megameter (Earth 5.802, 13.558, 33.1: a blue sky; swap the order for a red one), `rayleighScaleHeight` (km), `mieScattering` (haze: higher is paler and hazier), `mieAbsorption` (smog), `mieColor`, `mieScaleHeight`, `mieAnisotropy` (the glow around the sun), `ozoneAbsorption` (deepens dusk blue), `groundAlbedo`, `multipleScattering`, `sunIlluminance` (in light units: 3 is a bright day, and the directional light gets it through the air), `sunColor`, `sunDiameter` and `moonDiameter` (degrees; bigger looks stylized), `sunDiskIntensity`, `moonIlluminance` (the moonlight at night), `moonColor`, `starBrightness`, `nightSkyColor` (airglow, so nights are never black), `aerialPerspectiveScale` (multiplies world distance for the haze: game worlds are small, so 4 by default).
+- `clouds`: `enabled`, `coverage` (0 clear … 1 overcast), `type` (0 flat stratus … 1 towering cumulus), `density`, `bottom` / `top` (meters above the ground), `windDirection` [x, z] and `windSpeed` (m/s; the clouds drift), `weatherScale` (km per tile of the coverage pattern), `detail` (wispy edges), `color`, `shadowStrength`, `silverLining`, `seed`.
+- `tints`: keys by `hour`, interpolated around the clock (midnight wraps): multipliers on the `sky`, the `sun`'s light, `ambient`, `fog` and `clouds`, plus `exposure` (EV) and the post-processing grade (`saturation`, `contrast`, `gain`). `nightExposure` adds EV at full night, as an eye adapting to moonlight.
+
+**Time of day.** A `TimeOfDay` component (anywhere in the scene; the first one counts) holds `time` (hour 0-24), `dayLength` (real seconds per day at speed 1), `speed`, `startTime` (the hour play starts at; -1 keeps `time`), `latitude`, `dayOfYear` (the season: how high the sun climbs and how long days are), `northAngle`, `moonPhase` and `moonCycleDays`. The sun's direction is the real one for that place and date (hour angle and declination), the moon follows the phase (full moon opposite the sun; the disk's lit side is shaded from the sun, so the phase shows by itself), and the stars turn about the celestial pole. With `drivesLight` (default) the first `DirectionalLight` follows the sun by day and the moon by night, colored and dimmed by the air (it fades out a few degrees below the horizon before switching, so shadows don't jump). The renderer reads the component every frame, so scrubbing it in the editor (`sky.time {time}`, the Inspector) shows at once; the "timeOfDay" system advances it in play mode, built games and servers.
+
+**Zones.** A `SkyVolume` component (box or sphere, `blendDistance`, `priority`, `weight`, `isGlobal`; like `PostFXVolume`) blends its `profile` over the scene's while the camera is inside or near it: every number and color interpolates, tints mix hour by hour, a cloud layer fades by its coverage. `sky.assign {asset|preset, entity}` sets the scene's profile or a volume's.
+
+**Online.** The server owns the clock. With the default gameplay services (`NetGameplayServices.timeOfDay`), `NetTimeOfDayServer` sends a small `TimeOfDayMessage` to each client as it joins, every 5 seconds and at once when the clock jumps (an admin setting the hour or the speed); `NetTimeOfDayClient` keeps advancing the client's clock and eases it toward the server's (half the round trip included), so every player sees the same sky.
+
+**Quality.** Low: the sky and its lighting, no clouds or haze. Medium: quarter-resolution clouds (32 samples, no detail noise), cloud shadows, aerial perspective. High: 64 samples with detail noise. Ultra: half-resolution clouds, 96 samples. WebGL 2 has no clouds (and no cloud shadows, which ride on the compute contact-shadow pass). Measured costs are in Tools.md.
+
+Tools: `sky.new`, `sky.get`, `sky.set`, `sky.edit` (nested objects merge: `{"clouds": {"coverage": 0.7}}`), `sky.assign`, `sky.open {time}`, `sky.preview {hours, size}`, `sky.examples`, `sky.time`.
+
+The Sky tab and `renderView` views (the Scene and Game views, previews) show the sky, clouds and lighting but not aerial perspective, which is a post-processing pass of the game camera.
 
 ## Terrain Builder
 

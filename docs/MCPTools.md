@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 411 tools.
+named by its id (see README › Use the editor › AI control). 420 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -74,6 +74,7 @@ optional arguments.
 | `server` | [`server.profile`](#serverprofile) |
 | `settings` | [`settings.get`](#settingsget), [`settings.setEditor`](#settingsseteditor), [`settings.setProject`](#settingssetproject) |
 | `sfx` | [`sfx.edit`](#sfxedit), [`sfx.exportWav`](#sfxexportwav), [`sfx.get`](#sfxget), [`sfx.new`](#sfxnew), [`sfx.open`](#sfxopen), [`sfx.play`](#sfxplay), [`sfx.set`](#sfxset) |
+| `sky` | [`sky.assign`](#skyassign), [`sky.edit`](#skyedit), [`sky.examples`](#skyexamples), [`sky.get`](#skyget), [`sky.new`](#skynew), [`sky.open`](#skyopen), [`sky.preview`](#skypreview), [`sky.set`](#skyset), [`sky.time`](#skytime) |
 | `spawner` | [`spawner.get`](#spawnerget), [`spawner.new`](#spawnernew), [`spawner.preview`](#spawnerpreview), [`spawner.set`](#spawnerset) |
 | `sprite` | [`sprite.draw`](#spritedraw), [`sprite.edit`](#spriteedit), [`sprite.get`](#spriteget), [`sprite.importSheet`](#spriteimportsheet), [`sprite.new`](#spritenew), [`sprite.open`](#spriteopen), [`sprite.set`](#spriteset) |
 | `stats` | [`stats.get`](#statsget) |
@@ -6799,6 +6800,171 @@ Result:
 - `peaks`: [number]
 - `played?`: boolean
 - `warnings`: [string]
+
+## sky
+
+### `sky.assign`
+
+**Assign Sky** · _undoable_
+
+Uses a .sky profile (or `preset`) for the scene: sets SceneEnvironment.skyProfile and sky = atmosphere on the scene's environment entity (made when missing), or SkyVolume.profile when `entity` has a SkyVolume. Undoable. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `entity?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `path?`: string
+- `preset?`: string
+
+Result:
+
+- `path`: string
+
+### `sky.edit`
+
+**Edit Sky** · _undoable_
+
+Changes some keys of a .sky profile in one undoable step: optionally restart from a `preset`, then merge `changes` (nested objects merge; `tints` replaces the whole list). Returns the full contents and warnings. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `changes?`: any — Any JSON value.
+- `path?`: string
+- `preset?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `path`: string
+- `profile`: {atmosphere?: {aerialPerspectiveScale?: number, atmosphereHeight?: number, groundAlbedo?: number[3], mieAbsorption?: number, mieAnisotropy?: number, mieColor?: number[3], mieScaleHeight?: number, mieScattering?: number, moonColor?: number[3], moonDiameter?: number, moonIlluminance?: number, multipleScattering?: number, nightSkyColor?: number[3], ozoneAbsorption?: number[3], planetRadius?: number, rayleighScaleHeight?: number, rayleighScattering?: number[3], starBrightness?: number, sunColor?: number[3], sunDiameter?: number, sunDiskIntensity?: number, sunIlluminance?: number}, clouds?: {bottom?: number, color?: number[3], coverage?: number, density?: number, detail?: number, enabled?: boolean, seed?: integer, shadowStrength?: number, silverLining?: number, top?: number, type?: number, weatherScale?: number, windDirection?: number[2], windSpeed?: number}, nightExposure?: number, tints?: [object]}
+- `warnings`: [string]
+
+### `sky.examples`
+
+**Sky Examples** · _read-only_, _idempotent_
+
+Lists the sky presets (earth, clear, overcast, stormy, pale: the Pale Reaches, red: the Blackglass Waste, golden) with what each looks like; with `preset`, returns that preset's whole profile to copy into sky.new/sky.set.
+
+Arguments:
+
+- `preset?`: string
+
+### `sky.get`
+
+**Get Sky** · _read-only_, _idempotent_
+
+Reads a .sky profile: every key (defaults included) and warnings about out-of-range values.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `path`: string
+- `profile`: {atmosphere?: {aerialPerspectiveScale?: number, atmosphereHeight?: number, groundAlbedo?: number[3], mieAbsorption?: number, mieAnisotropy?: number, mieColor?: number[3], mieScaleHeight?: number, mieScattering?: number, moonColor?: number[3], moonDiameter?: number, moonIlluminance?: number, multipleScattering?: number, nightSkyColor?: number[3], ozoneAbsorption?: number[3], planetRadius?: number, rayleighScaleHeight?: number, rayleighScattering?: number[3], starBrightness?: number, sunColor?: number[3], sunDiameter?: number, sunDiskIntensity?: number, sunIlluminance?: number}, clouds?: {bottom?: number, color?: number[3], coverage?: number, density?: number, detail?: number, enabled?: boolean, seed?: integer, shadowStrength?: number, silverLining?: number, top?: number, type?: number, weatherScale?: number, windDirection?: number[2], windSpeed?: number}, nightExposure?: number, tints?: [object]}
+- `warnings`: [string]
+
+### `sky.new`
+
+**New Sky**
+
+Writes a .sky profile in `folder` (default: the Assets root) from a `preset` (default earth) with optional `settings` overrides (nested objects merge), and imports it. Returns the asset, its contents and warnings. Use it with sky.assign, tweak it with sky.edit. A .sky profile is the physically based sky of SceneEnvironment.sky = "atmosphere" (every key optional): atmosphere {planetRadius km (6360), atmosphereHeight km (100), rayleighScattering [r,g,b] per Mm (5.802, 13.558, 33.1: a blue sky; more red: a red sky), rayleighScaleHeight km (8), mieScattering per Mm (3.996; higher = hazier, paler), mieAbsorption (0.444; higher = smoggy), mieColor [r,g,b], mieScaleHeight km (1.2), mieAnisotropy (0.8: glow around the sun), ozoneAbsorption [r,g,b], groundAlbedo [r,g,b], multipleScattering (1), sunIlluminance (3 = a bright day, the light's intensity), sunColor, sunDiameter degrees (0.9), sunDiskIntensity, moonIlluminance (0.08), moonColor, moonDiameter degrees, starBrightness, nightSkyColor, aerialPerspectiveScale (4: haze over distant geometry, x world distance)}; clouds {enabled, coverage 0..1, type 0 stratus..1 cumulus, density, bottom/top meters (1500/4000), windDirection [x,z], windSpeed m/s, weatherScale km per weather tile, detail 0..1 (wispy edges), color, shadowStrength 0..1, silverLining, seed}; tints [{hour 0..24, sky, sun, ambient, fog, clouds (rgb multipliers), exposure EV, saturation, contrast, gain [r,g,b]}] interpolated by hour (wrapping at midnight); nightExposure EV (2.5) added at full night. Presets: earth (Earth's air, fair-weather cumulus, warm dawn and dusk grading); clear (Earth's air without clouds); overcast (a low grey stratus deck, soft light, no sun shadows to speak of); stormy (towering dark cumulus, strong wind, dim cold light); pale (the Pale Reaches: thin, hazy, washed-out sky, cold light, low saturation); red (the Blackglass Waste: red dusty air, ash haze, orange sun, red grading); golden (stylized golden hour: warm sun, saturated, soft haze). The scene uses it with SceneEnvironment.skyProfile (path, "asset:<id>" or "preset:<name>"); SkyVolume components (profile, shape box|sphere, size, radius, blendDistance, priority, weight, isGlobal) blend zone skies over it; a TimeOfDay component (time, dayLength s, speed, startTime, latitude, dayOfYear, northAngle, moonPhase, moonCycleDays, drivesLight) moves the sun and moon and drives the first DirectionalLight.
+
+Arguments:
+
+- `folder?`: string
+- `name?`: string
+- `preset?`: string
+- `settings?`: any — Any JSON value.
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `path`: string
+- `profile`: {atmosphere?: {aerialPerspectiveScale?: number, atmosphereHeight?: number, groundAlbedo?: number[3], mieAbsorption?: number, mieAnisotropy?: number, mieColor?: number[3], mieScaleHeight?: number, mieScattering?: number, moonColor?: number[3], moonDiameter?: number, moonIlluminance?: number, multipleScattering?: number, nightSkyColor?: number[3], ozoneAbsorption?: number[3], planetRadius?: number, rayleighScaleHeight?: number, rayleighScattering?: number[3], starBrightness?: number, sunColor?: number[3], sunDiameter?: number, sunDiskIntensity?: number, sunIlluminance?: number}, clouds?: {bottom?: number, color?: number[3], coverage?: number, density?: number, detail?: number, enabled?: boolean, seed?: integer, shadowStrength?: number, silverLining?: number, top?: number, type?: number, weatherScale?: number, windDirection?: number[2], windSpeed?: number}, nightExposure?: number, tints?: [object]}
+- `warnings`: [string]
+
+### `sky.open`
+
+**Open in Sky Builder** · _idempotent_
+
+Opens a .sky file in the editor's Sky tab (a sample plain under the profile, a time-of-day scrubber and Play, presets and the profile's keys) and brings the tab to the front; `time` sets the hour shown. view.screenshot {source: "panel", panel: "skyBuilder"} shows it.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+- `time?`: number
+
+Result:
+
+- `path`: string
+
+### `sky.preview`
+
+**Preview Sky** · _read-only_, _idempotent_, _deferred_
+
+Returns one PNG of a .sky profile (or `preset`) over a sample plain with spheres, pillars and distant mountains, one tile per hour (`hours`, default dawn 6, noon 12, sunset 18.5, night 23; `size` tile width, default 384). Clouds take a few frames to settle, so tiles are a little noisier than the game. Needs the editor window.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `hours?`: [number]
+- `path?`: string
+- `preset?`: string
+- `size?`: integer
+
+Result:
+
+- `image`: {data?: string, height: integer, mimeType: string, width: integer}
+- `summary`: string
+- `warnings`: [string]
+
+### `sky.set`
+
+**Set Sky** · _undoable_, _idempotent_
+
+Replaces a .sky profile's whole contents (`profile`, or a `preset`) and reimports it; scenes and volumes using it update. Undoable. For a few changes, sky.edit is shorter. A .sky profile is the physically based sky of SceneEnvironment.sky = "atmosphere" (every key optional): atmosphere {planetRadius km (6360), atmosphereHeight km (100), rayleighScattering [r,g,b] per Mm (5.802, 13.558, 33.1: a blue sky; more red: a red sky), rayleighScaleHeight km (8), mieScattering per Mm (3.996; higher = hazier, paler), mieAbsorption (0.444; higher = smoggy), mieColor [r,g,b], mieScaleHeight km (1.2), mieAnisotropy (0.8: glow around the sun), ozoneAbsorption [r,g,b], groundAlbedo [r,g,b], multipleScattering (1), sunIlluminance (3 = a bright day, the light's intensity), sunColor, sunDiameter degrees (0.9), sunDiskIntensity, moonIlluminance (0.08), moonColor, moonDiameter degrees, starBrightness, nightSkyColor, aerialPerspectiveScale (4: haze over distant geometry, x world distance)}; clouds {enabled, coverage 0..1, type 0 stratus..1 cumulus, density, bottom/top meters (1500/4000), windDirection [x,z], windSpeed m/s, weatherScale km per weather tile, detail 0..1 (wispy edges), color, shadowStrength 0..1, silverLining, seed}; tints [{hour 0..24, sky, sun, ambient, fog, clouds (rgb multipliers), exposure EV, saturation, contrast, gain [r,g,b]}] interpolated by hour (wrapping at midnight); nightExposure EV (2.5) added at full night. Presets: earth (Earth's air, fair-weather cumulus, warm dawn and dusk grading); clear (Earth's air without clouds); overcast (a low grey stratus deck, soft light, no sun shadows to speak of); stormy (towering dark cumulus, strong wind, dim cold light); pale (the Pale Reaches: thin, hazy, washed-out sky, cold light, low saturation); red (the Blackglass Waste: red dusty air, ash haze, orange sun, red grading); golden (stylized golden hour: warm sun, saturated, soft haze). The scene uses it with SceneEnvironment.skyProfile (path, "asset:<id>" or "preset:<name>"); SkyVolume components (profile, shape box|sphere, size, radius, blendDistance, priority, weight, isGlobal) blend zone skies over it; a TimeOfDay component (time, dayLength s, speed, startTime, latitude, dayOfYear, northAngle, moonPhase, moonCycleDays, drivesLight) moves the sun and moon and drives the first DirectionalLight. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+- `preset?`: string
+- `profile?`: {atmosphere?: {aerialPerspectiveScale?: number, atmosphereHeight?: number, groundAlbedo?: number[3], mieAbsorption?: number, mieAnisotropy?: number, mieColor?: number[3], mieScaleHeight?: number, mieScattering?: number, moonColor?: number[3], moonDiameter?: number, moonIlluminance?: number, multipleScattering?: number, nightSkyColor?: number[3], ozoneAbsorption?: number[3], planetRadius?: number, rayleighScaleHeight?: number, rayleighScattering?: number[3], starBrightness?: number, sunColor?: number[3], sunDiameter?: number, sunDiskIntensity?: number, sunIlluminance?: number}, clouds?: {bottom?: number, color?: number[3], coverage?: number, density?: number, detail?: number, enabled?: boolean, seed?: integer, shadowStrength?: number, silverLining?: number, top?: number, type?: number, weatherScale?: number, windDirection?: number[2], windSpeed?: number}, nightExposure?: number, tints?: [object]}
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `path`: string
+- `profile`: {atmosphere?: {aerialPerspectiveScale?: number, atmosphereHeight?: number, groundAlbedo?: number[3], mieAbsorption?: number, mieAnisotropy?: number, mieColor?: number[3], mieScaleHeight?: number, mieScattering?: number, moonColor?: number[3], moonDiameter?: number, moonIlluminance?: number, multipleScattering?: number, nightSkyColor?: number[3], ozoneAbsorption?: number[3], planetRadius?: number, rayleighScaleHeight?: number, rayleighScattering?: number[3], starBrightness?: number, sunColor?: number[3], sunDiameter?: number, sunDiskIntensity?: number, sunIlluminance?: number}, clouds?: {bottom?: number, color?: number[3], coverage?: number, density?: number, detail?: number, enabled?: boolean, seed?: integer, shadowStrength?: number, silverLining?: number, top?: number, type?: number, weatherScale?: number, windDirection?: number[2], windSpeed?: number}, nightExposure?: number, tints?: [object]}
+- `warnings`: [string]
+
+### `sky.time`
+
+**Set Time of Day** · _undoable_
+
+Reads or sets the scene's TimeOfDay (made on the environment entity when missing): time (hour 0-24), speed, dayLength (s), latitude, dayOfYear, moonPhase. Returns the clock and the sun's elevation and the sun and moon directions. With no arguments, only reads. Undoable. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `dayLength?`: number
+- `dayOfYear?`: integer
+- `latitude?`: number
+- `moonPhase?`: number
+- `speed?`: number
+- `time?`: number
+
+Result:
+
+- `clock`: {day?: integer, dayLength?: number, dayOfYear?: integer, drivesLight?: boolean, latitude?: number, moonCycleDays?: number, moonPhase?: number, northAngle?: number, speed?: number, startTime?: number, time?: number}
+- `moonDirection`: number[3] — [x, y, z]
+- `sunDirection`: number[3] — [x, y, z]
+- `sunElevation`: number
 
 ## spawner
 
