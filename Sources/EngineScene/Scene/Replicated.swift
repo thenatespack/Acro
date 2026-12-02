@@ -45,3 +45,28 @@ public enum NetTransformEncoding: String, Codable, Sendable {
     /// 41 bytes, bit-exact (what client-side prediction reconciles from).
     case exact
 }
+
+/// Who a replicated component is meant for. Today every client receives every component an
+/// entity's `Replicated` lists; per-client filtering (interest management) is still to come and
+/// will read this to send `.owner` components only to the client that owns the entity.
+public enum ReplicationAudience: String, Codable, Sendable {
+    /// Any client may see it (health bars, nameplates).
+    case everyone
+    /// Only the owning client should receive it (a player's full stat sheet and modifiers).
+    case owner
+}
+
+/// A component type that says who it is for when replicated (see `ReplicationAudience`).
+/// Types that don't conform are for everyone.
+public protocol ReplicationScoped: Component {
+    static var replicationAudience: ReplicationAudience { get }
+}
+
+extension Replicated {
+    /// The audience of the component registered as `name` (`.everyone` unless its type is
+    /// `ReplicationScoped`).
+    @MainActor
+    public static func audience(ofComponent name: String) -> ReplicationAudience {
+        (ComponentRegistry.type(named: name) as? any ReplicationScoped.Type)?.replicationAudience ?? .everyone
+    }
+}

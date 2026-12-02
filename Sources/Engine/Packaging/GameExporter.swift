@@ -112,6 +112,11 @@ public struct GameExportOptions: Equatable, Sendable, Codable {
     /// (`CookPlatform.defaultTextureFamilies`); one family gives a single `game.pack` of it, as
     /// before. Other platforms ship `cook.target.textureFamily` only.
     public var webTextureFamilies: [TextureFamily]?
+    /// A dedicated server instead of the game (`Editor --build-server`, `game.buildServer`;
+    /// docs/Server.md): the executable runs `GameServer.main` (no window, GPU or audio; the
+    /// engine built with `ENGINE_HEADLESS=1`, so it links no Vulkan, GLFW or X11), and a Linux
+    /// export also gets a Dockerfile. Always a folder, also on macOS.
+    public var server = false
 
     /// The cook target's platform: what the export builds.
     public var platform: CookPlatform { cook.target.platform }
@@ -401,18 +406,21 @@ public struct GameExporter: Sendable {
     /// Where the generated player package lives.
     /// (A Docker or Web build gets its own, so its products never mix with the host's.)
     public var playerPackage: URL {
-        let suffix = options.useDocker ? "-docker" : options.platform == .web ? "-web" : ""
+        let suffix = (options.server ? "-server" : "") + (options.useDocker ? "-docker" : options.platform == .web ? "-web" : "")
         return options.sceneOnly
             ? options.gamePackage.appendingPathComponent(options.gameTarget + suffix, isDirectory: true)
             : options.gamePackage.appendingPathComponent(".build/game-export\(suffix)/\(options.gameTarget)", isDirectory: true)
     }
 
     /// The executable target of the generated package.
-    var playerTarget: String { "\(options.gameTarget)Player" }
+    var playerTarget: String { "\(options.gameTarget)\(options.server ? "Server" : "Player")" }
+
+    /// Whether the export is laid out as a macOS app bundle (a server is a plain folder).
+    var makesAppBundle: Bool { options.cook.target.platform == .macos && !options.server }
 
     /// The app bundle (macOS) or folder (elsewhere) the export produces.
     public var outputURL: URL {
-        options.cook.target.platform == .macos ? options.output.appendingPathComponent("\(options.name).app", isDirectory: true)
+        makesAppBundle ? options.output.appendingPathComponent("\(options.name).app", isDirectory: true)
             : options.output.appendingPathComponent(options.name, isDirectory: true)
     }
 
@@ -553,7 +561,7 @@ public struct GameExporter: Sendable {
 
             \(entryDeclarations)
             MainActor.assumeIsolated {
-                GamePlayer.main(module: { GameModuleABI.callEntryPoints($0, main: \(callMain), scripts: \(callScripts)) })
+                \(options.server ? "GameServer" : "GamePlayer").main(module: { GameModuleABI.callEntryPoints($0, main: \(callMain), scripts: \(callScripts)) })
             }
 
             """
@@ -577,11 +585,13 @@ public struct GameExporter: Sendable {
     /// (`/opt/homebrew/...dylib`), which players' Macs don't have, and which exist for this
     /// machine's architecture only.
     var buildEnvironment: [String] {
+        // A server: no Vulkan, GLFW or window system anywhere (the null graphics backend).
+        let headless = options.server ? ["ENGINE_HEADLESS=1"] : []
         switch options.platform {
-        case .macos: ["ENGINE_DISABLE_VULKAN=1"]
+        case .macos: return ["ENGINE_DISABLE_VULKAN=1"] + headless
         // The engine's manifest leaves out what WASI lacks (docs/wasm-spike.md).
-        case .web: ["ENGINE_WASM=1"]
-        case .linux, .windows: []
+        case .web: return ["ENGINE_WASM=1"]
+        case .linux, .windows: return headless
         }
     }
 
@@ -645,7 +655,7 @@ public struct GameExporter: Sendable {
         try? fm.removeItem(at: app)
         let resources: URL
         let executableURL: URL
-        if options.cook.target.platform == .macos {
+        if makesAppBundle {
             let contents = app.appendingPathComponent("Contents", isDirectory: true)
             resources = contents.appendingPathComponent("Resources", isDirectory: true)
             executableURL = contents.appendingPathComponent("MacOS/\(options.name)")
@@ -661,7 +671,7 @@ public struct GameExporter: Sendable {
         for bundle in built.bundles { try fm.copyItem(at: bundle, to: resources.appendingPathComponent(bundle.lastPathComponent)) }
         let pack = resources.appendingPathComponent("\(options.name).pack")
         try fm.moveItem(at: URL(fileURLWithPath: cook.packPath), to: pack)
-        if options.cook.target.platform == .macos {
+        if makesAppBundle {
             // Ad-hoc signature over the whole bundle (the linker signed only the executable).
             _ = GameModuleBuilder.run(["codesign", "--force", "--sign", "-", app.path], in: options.output)
         } else if options.cook.target.platform == .windows {
@@ -696,6 +706,13 @@ public struct GameExporter: Sendable {
             let script = app.appendingPathComponent("run.sh")
             try Data(launcher.utf8).write(to: script)
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        }
+        if options.server {
+            // How to run it, and (Linux) the image to run it in.
+            try Data(serverReadme.utf8).write(to: app.appendingPathComponent("README.txt"))
+            if options.cook.target.platform == .linux {
+                try Data(serverDockerfile.utf8).write(to: app.appendingPathComponent("Dockerfile"))
+            }
         }
 
         var report = GameExportReport(outputPath: app.path, executablePath: executableURL.path, packPath: pack.path, cook: cook,
@@ -848,13 +865,88 @@ public struct GameExporter: Sendable {
     }
 
     var launcher: String {
-        """
+        let ports = options.server ? """
+            # Ports: UDP 7777 (native clients), TCP 7778 (WebSocket: browsers and ws:// / wss:// clients;
+            # --ws-port <n>, --cert chain.pem --key key.pem for wss://, --no-ws to turn it off), TCP 8080 (GET /healthz).
+
+            """ : ""
+        return """
         #!/bin/sh
         # Runs \(options.name) with its pack (generated by GameExporter).
-        here="$(cd "$(dirname "$0")" && pwd)"
+        \(ports)here="$(cd "$(dirname "$0")" && pwd)"
         exec "$here/\(options.name)" --pack "$here/\(options.name).pack" "$@"
 
         """
+    }
+
+    /// A Docker image tag for the server export ("samplegame-server").
+    var serverImageName: String {
+        String(GameServerExport.imageTag(name: options.name, architecture: options.architecture).split(separator: ":")[0])
+    }
+
+    /// The Dockerfile next to a Linux server export: a plain Ubuntu image (no GPU, X11 or Vulkan
+    /// libraries) running the server as an unprivileged user, saves in the /data volume, the
+    /// health check through `--check-health`.
+    var serverDockerfile: String {
+        let exe = "/srv/game/\(options.name)"
+        return """
+            # Generated by GameExporter: the dedicated server for \(options.name) (docs/Server.md). Rewritten on every export.
+            #   docker build -t \(serverImageName) .
+            #   docker run -d --name \(serverImageName) --restart unless-stopped -p 7777:7777/udp -p 7778:7778 -p 8080:8080 \\
+            #       -v \(serverImageName)-data:/data \(serverImageName)
+            # Extra server flags go after the image name (--tick-rate 30 --max-clients 32 --save-slot world ...).
+            FROM ubuntu:24.04
+            # The executable links the Swift runtime statically; it needs only libc, libstdc++, zlib and libcurl (Foundation's
+            # networking calls it) (no GPU, X11 or Vulkan libraries).
+            RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 zlib1g libcurl4t64 && rm -rf /var/lib/apt/lists/* \\
+             && useradd --system --home-dir /srv/game --shell /usr/sbin/nologin game && mkdir -p /data && chown game /data
+            COPY . /srv/game
+            USER game
+            WORKDIR /srv/game
+            ENV ENGINE_USER_DATA_DIR=/data
+            VOLUME /data
+            # Game traffic: UDP for native clients, WebSocket (TCP) for browsers (--ws-port; wss:// with --cert / --key,
+            # e.g. a mounted Let's Encrypt chain and key), and the health endpoint (GET /healthz).
+            EXPOSE 7777/udp 7778/tcp 8080/tcp
+            HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 CMD ["\(exe)", "--check-health"]
+            # SIGTERM (docker stop) shuts down gracefully: no new clients, saves, everyone disconnected.
+            STOPSIGNAL SIGTERM
+            ENTRYPOINT ["\(exe)", "--pack", "\(exe).pack"]
+            CMD []
+
+            """
+    }
+
+    /// README.txt of a server export.
+    var serverReadme: String {
+        let linux = options.cook.target.platform == .linux
+        return """
+            \(options.name): the dedicated server of \(options.gameTarget) (\(options.platform.rawValue) \(options.architecture.rawValue)),
+            built by Acro \(EngineVersion.current). No window, GPU or audio: the game module's systems over the cooked start
+            scene, at a fixed tick (20 Hz by default), served to clients over UDP and WebSocket (browsers) in the same world.
+            See docs/Server.md in the engine.
+
+              ./run.sh                                   serve on UDP 7777 and WebSocket 7778 (ws://), health on http://0.0.0.0:8080/healthz
+              ./run.sh --ws-port 7778 --cert fullchain.pem --key privkey.pem    wss:// for web builds served over https
+              ./run.sh --no-ws                           UDP only
+              ./run.sh --port 7777 --tick-rate 20 --max-clients 16 --health-port 8080 --log json|text
+              ./run.sh --avatars                         give each client a character it moves with NetCharacterInput
+              ./run.sh --save-slot world --autosave 300  restore, autosave and save on shutdown (ENGINE_USER_DATA_DIR)
+              ./\(options.name) --check-health               exit 0 when the local server's /healthz answers 200
+
+            Logs: one JSON object per line on standard output (server.started, client.connected, client.disconnected,
+            server.stats every minute, server.stopping, server.stopped). SIGTERM or Ctrl-C stops it gracefully.
+            \(linux ? """
+
+            Docker (this folder is the build context):
+              docker build -t \(serverImageName) .
+              docker run -d --name \(serverImageName) --restart unless-stopped -p 7777:7777/udp -p 7778:7778 -p 8080:8080 -v \(serverImageName)-data:/data \(serverImageName)
+              (wss://: add -v /etc/letsencrypt:/certs:ro and, after the image name, --cert /certs/live/<host>/fullchain.pem --key /certs/live/<host>/privkey.pem)
+            Web builds connect with ?server=ws://<host>:7778 (or wss://) on the page, or the project's Server URL setting.
+              docker logs -f \(serverImageName)        curl http://<host>:8080/healthz        docker stop \(serverImageName)
+
+            """ : "")
+            """
     }
 
     static func literal(_ string: String) -> String {

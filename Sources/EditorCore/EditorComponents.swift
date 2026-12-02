@@ -122,6 +122,19 @@ public enum EditorComponentCatalog {
         register(Lever.self) { Lever() }
         register(Container.self) { Container() }
         register(Pickup.self) { Pickup() }
+        // Stats, modifiers and resource pools (Attributes.swift); VisibleStats is kept up to date by the system.
+        register(Attributes.self) { Attributes(pools: [ResourcePool(name: "mana", regen: [ResourceRegen(amount: 5, when: .outOfCombat)])]) }
+        register(VisibleStats.self) { VisibleStats() }
+        // Abilities (Gameplay/Abilities): a caster's spellbook, a summoned pet.
+        register(Caster.self) { Caster() }
+        register(Pet.self) { Pet() }
+        // Targeting (Gameplay/Targeting): a unit's selected targets; an NPC's threat table.
+        register(Target.self) { Target() }
+        register(Threat.self) { Threat() }
+        // Items (Gameplay/Items): a character's bags and equipment, what others see of it, items to loot.
+        register(Inventory.self) { Inventory() }
+        register(EquipmentVisuals.self) { EquipmentVisuals() }
+        register(Loot.self) { Loot() }
         ComponentRegistry.register(VisualScript.self)
         register(VisualScript.self) { VisualScript() }
         // Visual scripts list component fields from the same defaults Add Component uses.

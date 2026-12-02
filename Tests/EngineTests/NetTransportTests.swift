@@ -370,13 +370,19 @@ import Testing
         #expect(web.isSecure)
         let world = World()
         world.spawn(Transform(position: Vec3(9, 8, 7)), Replicated())
-        let server = NetServer(world: world, transport: web, security: .insecureDevelopment)
+        // With connect tokens: over wss:// the token is checked and TLS protects the packets.
+        let tokenKey = NetKey.random()
+        let server = NetServer(world: world, transport: web,
+                               security: .connectTokens(NetConnectTokenValidator(key: tokenKey, protocolID: 77)))
         let transport = try WebSocketClientTransport(url: "wss://localhost:\(web.port)/", verifyCertificate: false)
-        let client = NetClient(world: World(), transport: transport, server: transport.server, security: .insecureDevelopment)
+        #expect(transport.isChannelSecure(transport.server) && web.isChannelSecure(PeerID(1)))
+        let token = try NetConnectTokenIssuer(key: tokenKey, protocolID: 77).issue(clientID: 5, serverAddresses: ["localhost"])
+        let client = NetClient(world: World(), transport: transport, server: transport.server, security: .connectToken(token))
         client.interpolationDelay = 0
         pump(server, [client]) { replicaPosition(client) == Vec3(9, 8, 7) }
         #expect(transport.state == .open)
         #expect(replicaPosition(client) == Vec3(9, 8, 7))
+        #expect(server.clients.compactMap { server.connectToken(of: $0)?.clientID } == [5])
 
         // Checking the certificate: self-signed isn't trusted, so the connection fails.
         let checked = try WebSocketClientTransport(url: "wss://localhost:\(web.port)/", verifyCertificate: true)
@@ -397,6 +403,168 @@ import Testing
             Thread.sleep(forTimeInterval: 0.005)
         }
         #expect(plain.state != .open)
+    }
+
+    // MARK: WebSocket housekeeping
+
+    /// Polls `transports` until `done` or `seconds`.
+    private func poll(_ transports: [any NetTransport], seconds: Double = 3, until done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline, !done() {
+            for transport in transports { _ = transport.receive() }
+            Thread.sleep(forTimeInterval: 0.003)
+        }
+    }
+
+    /// When NetServer drops a client (kick, timeout, version mismatch), the WebSocket server
+    /// sends a close frame with the reason's code, closes the connection and frees its state.
+    @Test func droppedClientsGetACloseFrame() throws {
+        let web = try WebSocketServerTransport(host: "::1", port: 0)
+        let world = World()
+        world.spawn(Transform(position: Vec3(1, 2, 3)), Replicated())
+        let server = NetServer(world: world, transport: web, security: .insecureDevelopment)
+        server.timeout = 0.5
+        func connect() throws -> (WebSocketClientTransport, NetClient) {
+            let transport = try WebSocketClientTransport(url: "ws://[::1]:\(web.port)/")
+            let client = NetClient(world: World(), transport: transport, server: transport.server, security: .insecureDevelopment)
+            return (transport, client)
+        }
+        var time = 0.0
+        func step(_ clients: [NetClient]) {
+            server.update(time: time)
+            for client in clients { client.update(dt: 1.0 / 60.0) }
+            time += 1.0 / 60.0
+            Thread.sleep(forTimeInterval: 0.002)
+        }
+
+        // Kicked: 4001.
+        let (kickedSocket, kicked) = try connect()
+        for _ in 0..<600 where kicked.clientID == nil { step([kicked]) }
+        let kickedID = try #require(kicked.clientID)
+        #expect(web.connectionCount == 1)
+        server.disconnect(kickedID)
+        poll([web, kickedSocket]) { web.connectionCount == 0 && kickedSocket.isSocketClosed }
+        #expect(kickedSocket.closeCode == 4001 && kickedSocket.closeReason == "kicked")
+        #expect(web.connectionCount == 0 && web.stats.closedByServer == 1)
+
+        // Timed out (the client stopped sending; its socket still reads): 4000.
+        let (silentSocket, silent) = try connect()
+        for _ in 0..<600 where silent.clientID == nil { step([silent]) }
+        #expect(silent.clientID != nil)
+        for _ in 0..<60 where !server.clients.isEmpty { time += 0.05; server.update(time: time); _ = silentSocket.receive() }
+        #expect(server.clients.isEmpty)
+        poll([web, silentSocket]) { web.connectionCount == 0 && silentSocket.isSocketClosed }
+        #expect(silentSocket.closeCode == 4000 && silentSocket.closeReason == "timed out")
+        #expect(web.connectionCount == 0)
+
+        // A typed-message protocol version the server doesn't have: 4002 "update required".
+        let messages = NetServerMessages(server: server, protocolVersion: 2)
+        let (oldSocket, old) = try connect()
+        let oldMessages = NetClientMessages(client: old, protocolVersion: 1)
+        for _ in 0..<900 where oldSocket.closeCode == nil {
+            server.update(time: time)
+            _ = messages.update(time: time)
+            old.update(dt: 1.0 / 60.0)
+            _ = oldMessages.update()
+            time += 1.0 / 60.0
+            Thread.sleep(forTimeInterval: 0.002)
+        }
+        poll([web, oldSocket]) { web.connectionCount == 0 }
+        #expect(oldMessages.updateRequired != nil)
+        #expect(oldSocket.closeCode == 4002 && oldSocket.closeReason == "update required")
+        #expect(web.connectionCount == 0)
+
+        // Turned away (server full): the denial, then a close frame from the server (1013).
+        server.maxClients = 0
+        let closedBefore = web.stats.closedByServer
+        let (fullSocket, full) = try connect()
+        for _ in 0..<600 where fullSocket.closeCode == nil { step([full]) }
+        poll([web, fullSocket]) { web.connectionCount == 0 }
+        #expect(full.state == .disconnected(.serverFull))
+        #expect(fullSocket.closeCode == 1013 && fullSocket.closeReason == "server full")
+        #expect(web.stats.closedByServer == closedBefore + 1) // the server closed it, not only the client
+        #expect(web.connectionCount == 0)
+    }
+
+    /// A NetClient that disconnects (or gives up) closes its WebSocket with a close frame; the
+    /// server answers it and frees the connection.
+    @Test func clientDisconnectClosesTheWebSocket() throws {
+        let web = try WebSocketServerTransport(host: "127.0.0.1", port: 0)
+        let server = NetServer(world: World(), transport: web, security: .insecureDevelopment)
+        let transport = try WebSocketClientTransport(url: "ws://127.0.0.1:\(web.port)/")
+        let client = NetClient(world: World(), transport: transport, server: transport.server, security: .insecureDevelopment)
+        pump(server, [client]) { client.clientID != nil }
+        #expect(web.connectionCount == 1)
+        client.disconnect()
+        #expect(transport.closeCode == 1000)
+        poll([web, transport]) { web.connectionCount == 0 && transport.isSocketClosed }
+        #expect(web.connectionCount == 0 && transport.isSocketClosed)
+        // closeAll + drain: every connection (handshaking ones too) closed before the server goes.
+        let a = try WebSocketClientTransport(url: "ws://127.0.0.1:\(web.port)/")
+        let b = try WebSocketClientTransport(url: "ws://127.0.0.1:\(web.port)/")
+        poll([web, a, b]) { a.state == .open && b.state == .open }
+        #expect(web.openPeers.count == 2)
+        web.closeAll(reason: .shutdown)
+        // The clients answer the close frames; the server then closes and frees the connections.
+        poll([web, a, b]) { web.connectionCount == 0 && a.isSocketClosed && b.isSocketClosed }
+        #expect(web.connectionCount == 0)
+        #expect(a.closeCode == 1001 && b.closeCode == 1001 && a.closeReason == "server shutting down")
+        // `drain` cuts off a client that never answers once its time is up.
+        let mute = try WebSocketClientTransport(url: "ws://127.0.0.1:\(web.port)/")
+        poll([web, mute]) { mute.state == .open }
+        web.closeAll(reason: .shutdown)
+        #expect(!web.drain(timeout: 0.2))
+        #expect(web.connectionCount == 0)
+    }
+
+    /// Keep-alive pings both ways: answered pings keep an idle connection open; a peer that
+    /// stops answering is closed with 4000 on the server and on the client.
+    @Test func keepAlivePingsAndIdleTimeouts() throws {
+        let web = try WebSocketServerTransport(host: "127.0.0.1", port: 0)
+        web.pingInterval = 0.05
+        web.idleTimeout = 0.4
+        let client = try WebSocketClientTransport(url: "ws://127.0.0.1:\(web.port)/")
+        client.pingInterval = 0.05
+        client.idleTimeout = 0.4
+        poll([web, client]) { client.state == .open }
+        // A second of silence (no datagrams): the pings and pongs keep both sides open.
+        poll([web, client], seconds: 1) { false }
+        #expect(client.state == .open && web.openPeers.count == 1)
+        #expect(web.stats.pingsSent >= 5 && web.stats.timedOut == 0)
+        // The client stops reading (a dead peer): the server times it out.
+        let start = Date()
+        while Date().timeIntervalSince(start) < 3, web.stats.timedOut == 0 {
+            _ = web.receive()
+            Thread.sleep(forTimeInterval: 0.005)
+        }
+        #expect(web.stats.timedOut == 1)
+        poll([web], seconds: 3) { web.connectionCount == 0 }
+        #expect(web.connectionCount == 0)
+
+        // The other way round: the server stops answering, the client times out.
+        let other = try WebSocketClientTransport(url: "ws://127.0.0.1:\(web.port)/")
+        other.pingInterval = 0.05
+        other.idleTimeout = 0.3
+        web.pingInterval = nil
+        web.idleTimeout = nil
+        poll([web, other]) { other.state == .open }
+        #expect(other.state == .open)
+        poll([other], seconds: 3) { other.state != .open }
+        if case .closed(let why) = other.state { #expect(why.contains("timed out")) } else { Issue.record("still \(other.state)") }
+        #expect(other.closeCode == 4000)
+    }
+
+    @Test func serverAddresses() {
+        #expect(NetServerAddress("127.0.0.1:7777") == .udp(host: "127.0.0.1", port: 7777))
+        #expect(NetServerAddress("udp://[::1]:7777") == .udp(host: "::1", port: 7777))
+        #expect(NetServerAddress("play.example.com:7777")?.description == "play.example.com:7777")
+        #expect(NetServerAddress("ws://[::1]:7778")?.description == "ws://[::1]:7778/")
+        #expect(NetServerAddress("wss://play.example.com:7778/zone") == .webSocket(WebSocketURL(secure: true, host: "play.example.com", port: 7778, path: "/zone")))
+        #expect(NetServerAddress("wss://play.example.com:7778")?.isWebSocket == true)
+        #expect(NetServerAddress("::1:7777") == nil)
+        #expect(NetServerAddress("nohost") == nil)
+        #expect(NetServerAddress(":7777") == nil)
+        #expect(NetCloseReason(.timedOut) == .timedOut && NetCloseReason(.kicked).code == 4001 && NetCloseReason(.requested).code == 1000)
     }
     #endif
 }
