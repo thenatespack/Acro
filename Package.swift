@@ -196,6 +196,25 @@ let webPackages: [Package.Dependency] = wasmBuild
 // secure servers over wss:// instead (TLS, and the connect token).
 let cryptoPackages: [Package.Dependency] = wasmBuild ? [] : [.package(url: "https://github.com/apple/swift-crypto.git", "3.0.0"..<"6.0.0")]
 let cryptoDependencies: [Target.Dependency] = wasmBuild ? [] : [.product(name: "Crypto", package: "swift-crypto")]
+// EngineDB: PostgreSQL persistence for dedicated servers (docs/Server.md "Database"), over
+// PostgresNIO (vapor/postgres-nio, MIT; swift-nio, swift-nio-ssl, swift-log...). Only server-side
+// targets link it (GameRunner, the DBChaos harness; exported servers through the EngineDB
+// product), never Engine itself: not in WebAssembly builds (browsers never talk to the database),
+// and not on Windows, where DedicatedServer doesn't run yet.
+#if os(Windows)
+let databaseEnabled = false
+#else
+let databaseEnabled = !wasmBuild
+#endif
+let databasePackages: [Package.Dependency] = databaseEnabled ? [.package(url: "https://github.com/vapor/postgres-nio.git", from: "1.21.0")] : []
+let databaseDependencies: [Target.Dependency] = databaseEnabled ? ["EngineDB"] : []
+let databaseProducts: [Product] = databaseEnabled ? [.library(name: "EngineDB", targets: ["EngineDB"])] : []
+let databaseTargets: [Target] = databaseEnabled ? [
+    .target(name: "EngineDB", dependencies: ["Engine", .product(name: "PostgresNIO", package: "postgres-nio")]),
+    // The kill -9 chaos harness for the database stores (Scripts/db-chaos.sh).
+    .executableTarget(name: "DBChaos", dependencies: ["EngineDB", "Engine"]),
+    .testTarget(name: "EngineDBTests", dependencies: ["EngineDB", "Engine"]),
+] : []
 // CQuic: QUIC for the WebTransport server and native client (docs/Networking.md "WebTransport"),
 // a small C layer over ngtcp2 + ngtcp2_crypto_ossl loaded at run time (vendored headers only), so
 // nothing links them. Not in WebAssembly builds (browsers have WebTransport built in).
@@ -240,10 +259,10 @@ let package = Package(
         .executable(name: "Demo", targets: ["Demo"]),
         .executable(name: "Editor", targets: ["Editor"]),
         .executable(name: "GameRunner", targets: ["GameRunner"]),
-    ],
-    dependencies: webPackages + cryptoPackages,
+    ] + databaseProducts,
+    dependencies: webPackages + cryptoPackages + databasePackages,
     // `as [Target]`: without it Swift 6.0's type checker gives up on this expression.
-    targets: vulkanTargets + wasmSpikeTargets + wasmCheckTargets + netZoneTargets + wasiFoundationTargets + quicTargets + ([
+    targets: vulkanTargets + databaseTargets + wasmSpikeTargets + wasmCheckTargets + netZoneTargets + wasiFoundationTargets + quicTargets + ([
         zlibModule,
         // Vendored stb_truetype (public domain): font parsing, kerning and SDF glyph rasterization.
         .target(name: "CStbTrueType"),
@@ -342,7 +361,7 @@ let package = Package(
         .target(name: "NetZoneKit", dependencies: ["EngineNet"] + wasiFoundationDependency, swiftSettings: wasmFoundationSettings,
                 linkerSettings: windowsLinkerSettings),
         // Runs a game module standalone: `swift run GameRunner SampleGame [scene.json]`.
-        .executableTarget(name: "GameRunner", dependencies: ["Engine"], linkerSettings: windowsLinkerSettings + exportsSymbols),
+        .executableTarget(name: "GameRunner", dependencies: ["Engine"] + databaseDependencies, linkerSettings: windowsLinkerSettings + exportsSymbols),
         // A changed version of SampleGame for GameModuleTests' reload test (linked like it).
         .target(name: "GameModuleTestFixture", dependencies: ["Engine"], path: "Tests/GameModuleTestFixture"),
         // A game made of two targets for GameModuleReloadTests: the game target and a library target it uses.

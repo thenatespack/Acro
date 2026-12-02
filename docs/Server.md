@@ -58,7 +58,9 @@ Flags (`DedicatedServerOptions`, the same for GameRunner `--server` and an expor
 | `--log` | json (exported), text (GameRunner) | One line per event |
 | `--avatars` | off | A character for every client (see below) |
 | `--replicate` | auto | `auto`: the marked `Replicated` entities, or every entity with a Transform when none is marked; `all`; `marked` |
-| `--save-slot`, `--autosave` | none, 300 s | Restore `Saveable` entities from the slot at start, save every interval and on shutdown |
+| `--save-slot`, `--autosave` | none, 300 s | Restore `Saveable` entities from the slot at start, save every interval and on shutdown. Without `--database`, the gameplay stores (inventories, quests, characters) are save game slots beside it (`<slot>.inventories`, `.quests`, `.characters`) |
+| `--database` | `ACRO_DATABASE_URL` | `postgres://user:password@host:5432/db[?sslmode=require]`: inventories, quests and characters persist in PostgreSQL (see "Database") |
+| `--character-save` | 60 s | Seconds between periodic character saves (0: only on logout, handoff and shutdown) |
 | `--bandwidth` | none | `NetServer.bandwidthLimit` (snapshot bytes per second per client) |
 | `--stats-interval` | 60 s | How often `server.stats` is logged |
 | `--duration` | none | Stop after that many seconds (scripts, tests) |
@@ -128,7 +130,8 @@ SIGTERM (`docker stop`) or SIGINT (Ctrl-C) ends the loop after the current tick,
 1. New clients are refused (`NetServer.maxClients = 0`: they are told the server is full) and
    `/healthz` answers 503.
 2. `DedicatedServer.onShutdown` hooks run (game code flushes its own state).
-3. With `--save-slot`, the `Saveable` entities are saved.
+3. The gameplay stores are flushed: every tracked character, buyback list and vendor's stock is
+   saved (`stores.flushed`; `flushStores`). With `--save-slot`, the `Saveable` entities are saved.
 4. Every client is disconnected (the disconnect is sent three times) and logged. WebSocket
    clients then get a close frame (1001, "server shutting down") and the server waits up to 2 s
    for them to answer before closing the connections (`WebSocketServerTransport.closeAll` and `drain`).
@@ -342,6 +345,109 @@ Ports: 7777/udp (game, native clients), 7778/tcp (game over WebSocket: browsers)
 With `ACRO_TOKEN_KEY` set, UDP and ws:// traffic is encrypted and only token holders connect;
 without it the server is plaintext (see "Connect tokens").
 
+## Database
+
+With `--database postgres://…` (or `ACRO_DATABASE_URL`) a server keeps its players' inventories,
+quest records and characters in PostgreSQL (ACRO_NEEDS 14). The client is PostgresNIO, in the
+`EngineDB` module, which only server executables link (GameRunner, exported servers); Engine itself
+and web builds never do, and it isn't built on Windows (where `DedicatedServer` doesn't run yet).
+
+```sh
+# PostgreSQL 16 in Docker for development:
+docker run -d --name acro-db -e POSTGRES_USER=acro -e POSTGRES_PASSWORD=acro -e POSTGRES_DB=acro -p 5432:5432 \
+    -v acro-db:/var/lib/postgresql/data postgres:16
+export ACRO_DATABASE_URL=postgres://acro:acro@127.0.0.1:5432/acro
+swift run GameRunner db migrate                  # apply the schema (the server also does it at start)
+swift run GameRunner db status                   # {"schemaVersion":1,"latest":1,"pending":[],"rows":{...}}; exit 3 when migrations are pending
+swift run GameRunner SampleGame --server --avatars             # picks up ACRO_DATABASE_URL (or --database <url>)
+./SampleGameServer db migrate --database postgres://…          # the same commands in an exported server
+```
+
+A `docker compose` file for a server with its database:
+
+```yaml
+services:
+  db:
+    image: postgres:16
+    environment: {POSTGRES_USER: acro, POSTGRES_PASSWORD_FILE: /run/secrets/db_password, POSTGRES_DB: acro}
+    volumes: [db:/var/lib/postgresql/data]
+    secrets: [db_password]
+    healthcheck: {test: ["CMD", "pg_isready", "-U", "acro"], interval: 5s}
+  game:
+    image: samplegame-server:amd64
+    depends_on: {db: {condition: service_healthy}}
+    ports: ["7777:7777/udp", "7778:7778", "8080:8080"]
+    environment:
+      ACRO_DATABASE_URL: postgres://acro:${DB_PASSWORD}@db:5432/acro   # or sslmode=require for a remote database
+      ACRO_TOKEN_KEY: ${ACRO_TOKEN_KEY}
+    command: ["--avatars"]
+volumes: {db: {}}
+secrets: {db_password: {file: ./db_password.txt}}
+```
+
+What happens:
+
+- **At start** the server connects (3 s timeout), applies pending migrations under a Postgres
+  advisory lock (several servers starting at once apply each migration once) and refuses to start
+  (exit 1, `server.failed`) when it can't reach the database or the schema is newer than it knows.
+  `database.connected`, `database.migrated` and `stores.opened` are logged; the stores go into the
+  world (`world.items.store`, `world.quests.store`, `world.characters.store` / `.records`) and the
+  vendors' stock is restored.
+- **Requests** are transactions. Every World request (an item move, a trade, a loot, a vendor sale
+  with its buyback entry, a quest turn-in with its quest record, rewards and the character's
+  experience and reputation) is one SQL transaction with revision checks: each row is written only
+  if its stored revision is the one the server read (`UPDATE … WHERE revision = $expected`). Another
+  server that changed it first makes the request fail (`storeFailed`, "moved on") instead of
+  overwriting. Item instances are indexed in `acro_item_instances` whose primary key is the instance
+  id, so a commit that would leave one instance in two places fails as a whole: duplication is
+  refused by the database itself, not only by the game code. New instance ids come from a counter
+  row bumped in its own transaction (never handed out twice). The calls block the tick for the round
+  trips (a commit is about 6 statements; ~1 ms on a local network).
+- **Characters** (`CharacterRecord`: scene, position, rotation, base stats, pools, health,
+  reputation, cooldowns of 60 s or more as wall-clock ready times, the game's own `values`) are
+  saved by a policy, not on every change: game code calls `world.loadCharacter(for:)` at login
+  (record, inventory, buyback list), the server saves every tracked character every
+  `--character-save` seconds (only the changed ones), `world.saveCharacter(_:now: true)` saves one
+  at once (zone handoff, item 16), `world.logoutCharacter(_:)` saves and forgets one, and shutdown
+  flushes all. What must not be lost isn't left to the policy: a quest turn-in's experience and
+  reputation are in the turn-in's transaction.
+- **Health**: `/healthz` has `database` (`backend` postgres, `status` ok or down, `schemaVersion`,
+  `commits`, `failures`, `commitMsMean`, `lastError`); the connection is checked at most every 5 s.
+  A database that goes away makes requests fail cleanly (refused, nothing changes in the world) and
+  the next one reconnects; `/healthz` stays 200 with `database.status: "down"` so an orchestrator
+  can alert without killing the zone.
+
+Tables (migration 1): `acro_inventories` (owner, revision, money, data jsonb), `acro_item_instances`
+(id, holder: `inventory/<owner>` or `buyback/<owner>`, item, count), `acro_quests`, `acro_characters`
+(owner, revision, scene, data), `acro_records` (kind, key: buyback lists, vendor stock), `acro_counters`,
+`acro_audit` (one row per stored change: kind, holder, revision, reason), `acro_schema_migrations`.
+Migrations are numbered SQL in `GameDatabaseMigrations` (EngineDB); add new ones at the end and never
+edit a shipped one.
+
+**Backups**: the database is the game's state, so back it up like any production database:
+`pg_dump -Fc` nightly (`docker exec acro-db pg_dump -U acro -Fc acro > acro-$(date +%F).dump`, restore
+with `pg_restore -d acro`), plus WAL archiving or a managed database's point-in-time recovery for
+anything public. Test a restore before you need one. The audit table grows with every change; prune
+or partition it by `at` once it matters.
+
+**Chaos test** (the item's "done when"): `Scripts/db-chaos.sh` starts PostgreSQL 16 in Docker,
+seeds a closed economy for 8 players, then 200 times runs two `DBChaos work` processes against the
+same players (trades of stacks and money, item moves and splits, quest accepts and turn-ins,
+character saves, as fast as they go, competing for the same rows), kills each with SIGKILL after a
+random 0.05-1.5 s, and runs `DBChaos verify`, which checks from the database alone that every item
+is conserved (pelts, tokens and swords against the turn-ins recorded in the quest records; money),
+instance ids are unique across all inventories, the instance index matches the inventories and
+every character's experience equals 10 × its turn-ins. Result (M5 Mac, Docker
+PostgreSQL 16, debug build, 2 workers, 8 players): 200 kills in 346 s, **200 of 200 verifies passed**;
+102,058 transactions committed (39,805 trades, 10,374 quest turn-ins), at least 104,250 worker
+requests, 20,137 times a worker found a row moved on by the other and reloaded, and PostgreSQL logged
+251 connections killed inside an open transaction (rolled back, as they must be). For contrast,
+`SEPARATE=1` (each store commits on its own, as with save game slots) failed every verify within 30
+kills: characters' experience no longer matched their turn-ins. Items stayed conserved in that run
+too (the window between the quest and inventory commits is small), which is why the transaction,
+not luck, is what the check relies on. The harness and `GameRunner db status` were also built and run
+on Linux arm64 (Docker, `swift:6.4-noble`, headless) against the same database.
+
 ## Not done yet
 
 - Lobbies, matchmaking, invites, host migration, NAT punch-through and relays (the rest of 8B).
@@ -360,3 +466,10 @@ without it the server is plaintext (see "Connect tokens").
 - Avatars are a stock character (a cube with a `CharacterController`): no prediction on
   GameRunner clients (they show the server's replicated position), no game-defined avatar prefab.
 - The 24-hour run on a real VPS (see above): only the local equivalent was run.
+- Database: one connection per server, used synchronously on the tick (a slow database slows the
+  tick; no connection pool or async commits). No read replicas or sharding. Migrations only go
+  forward (no down migrations). `sslmode=require` verifies the database's certificate against the
+  system's trust roots; there is no option for a private CA or client certificates yet. No backup tooling beyond the notes above. Items on
+  the ground and corpse loot aren't stored (a restart loses them). Mail, auction house and guild bank
+  (item 18) will use the same transactions but don't exist yet. A game must call
+  `world.loadCharacter` / `logoutCharacter` itself (the stock `--avatars` have no inventory or owner).
