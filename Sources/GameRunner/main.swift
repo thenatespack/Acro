@@ -38,6 +38,8 @@ let usage = """
            GameRunner <target | module.dylib | none> [scene.json] --playtest <file.playtest.json | folder> [--playtest …] [--report <out.json>]
            GameRunner <target | module.dylib | none> <scene.json> --mcp
       Networked runs: [--duration <seconds>] [--replicate auto|all|marked]
+      Live operations (docs/LiveOps.md): servers [--gm-port <port>] [--gm-host 127.0.0.1] [--gm-cert <pem> --gm-key <pem>] [--gm-login <url>]
+                      (the GM tools' MCP endpoint; also on world run); clients [--report-url <url>] [--telemetry on|off] [--crash-test <s>]
            GameRunner db migrate | status [--database <url>]   (the gameplay database, docs/Server.md "Database")
            GameRunner world run | seed | verify --world <world.json> …   (a multi-zone world's service: docs/Server.md "Multi-zone worlds")
            GameRunner <target> [scene.json] --server --world <world.json> --zone <id> …   (one zone server of it)
@@ -131,6 +133,10 @@ if arguments.first == "world" {
 #endif
 /// Server flags given on the command line (a zone's settings from the world file don't override them).
 var explicitServerFlags: Set<String> = []
+/// Live operations for clients (docs/LiveOps.md): where crash reports and telemetry go, a crash on purpose, the telemetry choice.
+var reportURL: String?
+var crashTest: Double?
+var telemetryChoice: Bool?
 /// `--zone-bot …`: the bot's own options (everything after it).
 var zoneBotArguments: [String]?
 @MainActor func value(_ option: String) -> String {
@@ -174,7 +180,7 @@ while !arguments.isEmpty {
          "--stats-interval", "--save-slot", "--autosave", "--bandwidth", "--ws-port", "--no-ws", "--wt-port", "--cert", "--key", "--ws-ping",
          "--token-key", "--insecure-dev", "--token-protocol", "--token-address", "--database", "--character-save", "--world", "--zone",
          "--instance-host", "--instance-dedicated", "--instance-port",
-         "--relevance", "--relevance-cell":
+         "--relevance", "--relevance-cell", "--gm-port", "--gm-host", "--gm-cert", "--gm-key", "--gm-login", "--gm-allowed-host":
         explicitServerFlags.insert(argument)
         do {
             _ = try serverOptions.apply(flag: argument) { value(argument) }
@@ -210,6 +216,15 @@ while !arguments.isEmpty {
         reportPath = value("--report")
     case "--mcp":
         mcp = true
+    case "--report-url":
+        reportURL = value("--report-url")
+    case "--crash-test":
+        guard let seconds = Double(value("--crash-test")), seconds >= 0 else { fail("--crash-test needs seconds") }
+        crashTest = seconds
+    case "--telemetry":
+        let choice = value("--telemetry")
+        guard choice == "on" || choice == "off" else { fail("--telemetry takes on or off") }
+        telemetryChoice = choice == "on"
     case "--version":
         print(EngineVersion.displayName)
         exit(0)
@@ -233,6 +248,20 @@ if mcp && scenePath == nil { fail("--mcp needs a scene file") }
 if reportPath != nil && playtests.isEmpty { fail("--report goes with --playtest") }
 // The MCP client reads standard output: claim it before anything prints.
 let mcpOutput = mcp ? PlaytestMCP.claimStandardOutput() : nil
+// Clients (not servers or tools): the crash reporter and opt-in telemetry (docs/LiveOps.md).
+if !server && !mcp && playtests.isEmpty && !check {
+    let reports = reportURL ?? loginURL ?? ProcessInfo.processInfo.environment["ACRO_REPORT_URL"]
+    #if !os(Windows)
+    CrashReportUploader.prepare(app: "GameRunner", reportURL: reports)
+    #endif
+    if let telemetryChoice { TelemetryConsent.set(telemetryChoice, app: "GameRunner") }
+    TelemetryClient.shared = TelemetryClient.start(app: "GameRunner", baseURL: reports)
+    if let seconds = crashTest ?? ProcessInfo.processInfo.environment["ACRO_CRASH_TEST"].flatMap(Double.init) {
+        if seconds == 0 { CrashReportUploader.crashForTesting() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { CrashReportUploader.crashForTesting() }
+    }
+    atexit { TelemetryClient.shared?.end(timeout: 2) }
+}
 
 /// Loads the module: builds and links a target, or loads a library file.
 @MainActor func loadModule() throws -> LoadedGameModule {

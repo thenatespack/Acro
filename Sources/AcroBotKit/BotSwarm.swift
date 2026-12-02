@@ -23,6 +23,9 @@ public struct SwarmOptions: Sendable {
     public var protocolVersion: UInt32 = 1
     /// Most bots started per frame (each start may block on a login or token request).
     public var startsPerFrame = 4
+    /// Each bot sends opt-in client telemetry there (the account service; docs/LiveOps.md), as a
+    /// game client would: session start and end, zone changes, deaths, quest completions, frame rates.
+    public var telemetryURL: String?
     public init() {}
 }
 
@@ -64,6 +67,10 @@ public final class BotSwarm {
             let bot = Bot(identity: BotIdentity(index: index), profile: profiles.profile(for: index), authority: authority,
                           metrics: metrics, roster: roster, protocolVersion: options.protocolVersion)
             if let makeTransport { bot.makeTransport = makeTransport }
+            if let url = options.telemetryURL {
+                bot.telemetry = TelemetryClient(app: "AcroBots", baseURL: url, installID: "bot-\(index)")
+                bot.telemetry?.record("session.start")
+            }
             bots.append(bot)
         }
     }

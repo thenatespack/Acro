@@ -143,6 +143,8 @@ extension World {
         }
         addSystem(GameplaySystems.mobsSystemName, stage: .update) { world in world.updateMobs() }
         addSystem(GameplaySystems.itemsSystemName, stage: .update) { world in world.updateItems() }
+        addCharacterAppearances(assets: assets)
+        addCharacterAppearances(assets: assets)
         addSystem(GameplaySystems.lootSystemName, stage: .update) { world in
             world.updateLoot()
             world.updateVendors()
@@ -164,6 +166,7 @@ extension World {
             systems.feel.reset(self)
         }
         for name in GameplaySystems.systemNames { removeSystem(named: name) }
+        removeSystem(named: World.appearanceSystemName)
         GameplayAttachment.set(nil, for: self)
         resetTimeScale()
     }

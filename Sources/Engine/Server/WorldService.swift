@@ -52,6 +52,15 @@ public final class WorldService {
     /// Start the zone servers itself (false: they are run by something else; the service only watches them).
     public var startsServers = true
     public var tickRate: Double = 100
+    /// The GM tools' remote MCP endpoint for the whole realm (`--gm-port`; docs/LiveOps.md): calls
+    /// are routed to the zone server hosting the player, the hub, or the account service.
+    public var gmOptions = GMEndpointOptions()
+    public internal(set) var gmEndpoint: GMEndpoint?
+    /// Prometheus metrics (`GET /metrics`).
+    public let metrics = MetricsRegistry()
+    /// The audit log and item history (the realm's database).
+    var gmStores: (any GMAuditStore & ItemHistoryStore)?
+    var gmCounts: [String: Int] = [:]
 
     public struct ZoneState: Codable, Equatable, Sendable {
         public var id: String
@@ -127,6 +136,13 @@ public final class WorldService {
         }
         stores = opened
         store = presence
+        if let opener = LiveOpsStores.opener {
+            do {
+                gmStores = try opener(url)
+            } catch {
+                log.error("gm.storesFailed", ["error": .string("\(error)")])
+            }
+        }
         if let opener = ZoneServer.socialBusOpener, let social = opened.social {
             let bus = try opener(url, socialHubAddress, log)
             self.bus = bus
@@ -145,6 +161,12 @@ public final class WorldService {
     /// Uses `store` for presence and characters (tests; `open` opens the database's).
     func use(store: any ZonePresenceStore & GameplayTransactionStore & CharacterStore) { self.store = store }
 
+    /// Uses `hub` and `director` (tests; `open` makes them on the database's bus).
+    func use(hub: SocialHub, director: InstanceDirector?) {
+        self.hub = hub
+        self.director = director
+    }
+
     /// Marks a zone up without a health check (tests, `startsServers` off).
     func markUp(_ id: String) { zones[id]?.status = "up" }
 
@@ -156,6 +178,8 @@ public final class WorldService {
         self.endpoint = endpoint
         log.info("world.started", ["realm": .string(config.realm), "zones": .int(config.zones.count), "port": .int(Int(endpoint.port)),
                                    "hub": .bool(hub != nil), "devTokens": .bool(devTokens)])
+        setUpLiveOps()
+        if gmOptions.port != nil { gmEndpoint = try startGMEndpoint() }
         if startsServers {
             for id in config.zones.map(\.id) { start(id) }
             for host in config.instances?.hosts ?? [] {
@@ -186,6 +210,7 @@ public final class WorldService {
         hub?.update()
         watchHosts(now: now)
         director?.update()
+        gmEndpoint?.pump()
         endpoint?.poll(now: now) { method, path in response(method: method, path: path) }
         if let login = config.worldService.loginURL, now >= nextHeartbeat {
             nextHeartbeat = now + 10
@@ -398,6 +423,7 @@ public final class WorldService {
         for zone in zones.values where zone.process?.isRunning == true { kill(zone.process!.processIdentifier, SIGKILL) }
         for host in hostProcesses.values where host.process?.isRunning == true { kill(host.process!.processIdentifier, SIGKILL) }
         endpoint?.close()
+        gmEndpoint?.close()
         stores?.close()
         log.info("world.stopped", [:])
     }
@@ -442,6 +468,8 @@ public final class WorldService {
         case "/v1/rating":
             guard let director, let owner = query["owner"] else { return .init(status: 400, body: #"{"error":"owner"}"#) }
             return json(200, director.rating(of: owner, bracket: query["bracket"].flatMap(Int.init) ?? 2))
+        case "/metrics":
+            return .init(status: 200, contentType: MetricsRegistry.contentType, body: metrics.render())
         case "/v1/locate":
             guard let owner = query["owner"], let time = query["time"], let sig = query["sig"], let t = Double(time),
                   abs(t - Self.now()) < 60, NetServiceSignature.verify(key: tokenKey, context: "acro-world-locate", message: "\(owner)|\(time)", signature: sig)

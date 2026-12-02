@@ -31,6 +31,13 @@ let usage = """
            AcroLoginServer ban account <email> --reason <text> [--hours <n>]
            AcroLoginServer ban ip <address/cidr> --reason <text> [--hours <n>]
            AcroLoginServer unban <id>
+           AcroLoginServer role set <email> <player | moderator | gm | admin>
+           AcroLoginServer gm key create <email> [--name <label>] [--days <n>]   (prints the key once; only its hash is stored)
+           AcroLoginServer gm key revoke <id>
+           AcroLoginServer crash list [--limit <n>] [--app <name>]
+           AcroLoginServer telemetry purge --days <n>
+           serve also takes --telemetry-retention <days> (default 90: older telemetry is deleted daily),
+                 --login-limit <n> (30 per address per 5 minutes) and --register-limit <n> (10 per address per hour)
     Environment: ACRO_TOKEN_KEY (required: the game servers' connect token key), ACRO_AUTH_DATABASE_URL or ACRO_DATABASE_URL.
     """
 
@@ -75,6 +82,15 @@ if let text = option("--argon2") ?? environment["ACRO_AUTH_ARGON2"] {
     guard let parameters = PasswordHasher.Parameters(text: text) else { fail("--argon2 takes m=<KiB>,t=<passes>,p=<lanes>") }
     configuration.passwords = parameters
 }
+// Per-address limits (load tests from one machine raise them; docs/Accounts.md "Rate limits").
+if let text = option("--login-limit") {
+    guard let n = Int(text), n > 0 else { fail("--login-limit takes a number (logins per address per 5 minutes)") }
+    configuration.loginsPerAddress = n
+}
+if let text = option("--register-limit") {
+    guard let n = Int(text), n > 0 else { fail("--register-limit takes a number (registrations per address per hour)") }
+    configuration.registrationsPerAddress = n
+}
 if let races = option("--races") { configuration.races = races.split(separator: ",").map(String.init) }
 if let classes = option("--classes") { configuration.classes = classes.split(separator: ",").map(String.init) }
 if let text = option("--max-characters") {
@@ -109,6 +125,16 @@ do {
         try server.start()
         let monitor = RealmMonitor(service: service, interval: option("--realm-check").flatMap(Double.init) ?? 15)
         monitor.start()
+        // Telemetry retention (docs/LiveOps.md "Telemetry"): older events are deleted once a day.
+        let retention = option("--telemetry-retention").flatMap(Int.init) ?? 90
+        let purge = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        purge.schedule(deadline: .now() + 60, repeating: 86400)
+        purge.setEventHandler {
+            if let removed = try? service.purgeTelemetry(olderThanDays: retention), removed > 0 {
+                log.info("telemetry.purged", ["rows": .int(removed), "days": .int(retention)])
+            }
+        }
+        purge.resume()
         signal(SIGPIPE, SIG_IGN)
         let stop: @convention(c) (Int32) -> Void = { _ in exit(0) }
         signal(SIGTERM, stop)
@@ -155,6 +181,34 @@ do {
         guard positional.count == 1, let id = Int64(positional[0]) else { fail(usage) }
         try service.liftBan(id: id)
         print(#"{"event":"ban.lifted","id":\#(id)}"#)
+    case "role":
+        guard positional.count == 3, positional[0] == "set", let role = AcroRole(name: positional[2]) else { fail(usage) }
+        try service.setRole(email: positional[1], role: role)
+        print(#"{"event":"role.set","role":"\#(role.rawValue)"}"#)
+    case "gm":
+        guard positional.count == 3, positional[0] == "key" else { fail(usage) }
+        switch positional[1] {
+        case "create":
+            guard let account = try service.accountID(email: positional[2]) else { fail("no account with that email", code: 1) }
+            let days = option("--days").flatMap(Int.init) ?? 90
+            let key = try service.createAPIKey(accountID: account, name: option("--name") ?? "cli", days: days > 0 ? days : nil)
+            // Shown once (only its hash is stored), on standard output only.
+            print(#"{"event":"apikey.created","id":\#(key.id),"key":"\#(key.key)"}"#)
+        case "revoke":
+            guard let id = Int64(positional[2]) else { fail(usage) }
+            try service.revokeAPIKey(id: id)
+            print(#"{"event":"apikey.revoked","id":\#(id)}"#)
+        default:
+            fail(usage)
+        }
+    case "crash":
+        guard positional.first == "list" else { fail(usage) }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        print(String(decoding: try encoder.encode(try service.crashes(limit: option("--limit").flatMap(Int.init) ?? 20, app: option("--app"))), as: UTF8.self))
+    case "telemetry":
+        guard positional.first == "purge", let days = option("--days").flatMap(Int.init) else { fail(usage) }
+        print(#"{"event":"telemetry.purged","rows":\#(try service.purgeTelemetry(olderThanDays: days))}"#)
     default:
         fail(usage)
     }

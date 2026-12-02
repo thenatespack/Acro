@@ -3128,6 +3128,8 @@ Gaps (honest):
 - The editor's own play and net.start realms have no director: `queue.*` and `instance.state`
   report state and are refused as `unavailable` there; `instance.list` / `instance.lockouts` read a
   running world service.
+- Live ops: `/metrics` counts instances, players inside and queues; `gm.find` reports a player in an
+  instance, but no GM tool acts inside one (teleport, kick and the rest refuse until they're out).
 - Proven on one Mac with one zone server, one shared host and dedicated raid hosts, 38 bots; not
   across machines or under load.
 
@@ -3258,6 +3260,74 @@ Gaps:
 - WebGPU and WebGL 2 shader variants compile (Scripts/compile-shaders.sh: no new failures) but were not run
   in a browser.
 
+### Runtime character creator and equipment visuals (`CharacterAppearance`, `.race`, ACRO_NEEDS item 31)
+
+Characters built while a game runs from a `CharacterAppearance` (race, body type, body sliders
+height / build / head / torso / arms / legs / neck, face sliders eyes / ears / earTips / jaw / nose,
+skin / hair / eye / marking colors, hair, facial hair, part slots, markings; replicated to everyone;
+160-byte compact form for connect tokens) by the "appearance" system (`addCharacterAppearances`; in
+`addGameplay`, `NetPlayerGame`; `buildsCharacters = false` on dedicated servers). `CharacterAssembler`
+(EngineMeshBuild) builds the realistic body once per process (1.7 s release, ~30 s debug) and
+deforms it per appearance: soft face fields in head space, per-bone stretch from the template rig to
+the target rig (linear blend skinning of the rest pose). Races are data (`.race`, `RaceImporter`,
+shipped as written; 8 built-in races x 2 body types: human, elf, dwarf, orc, halfling, troll,
+beastkin, draconid with 4 presets, palettes, scalp hair caps, beard shells, tusks, horns, cat ears,
+tails, painted markings). Equipment: `ItemLook` (item columns `covers`, `shell`, `finish`,
+`hidesHair`, `dye`, `visuals`, `sheath`, with warnings) — covered regions hidden, skinned shells
+(trim band in the second dye), mostly-covered garments dropped whole, helmets hiding hair, per-race
+visuals, held weapons in hand when `EquipmentVisuals.drawn` (server: combat or `setWeaponsDrawn`)
+and on the back / hip when sheathed, instance dye; `attachPrefabEquipment` replaces
+`attachEquipmentVisual` for prefab characters. `World.runtimeMeshes` + `SceneRenderer.syncRuntimeMeshes`.
+`CharacterCreator` (preview with turn and zoom, pickers, sliders, palettes, parts, markings) on the
+account create screen (`AcroLoginGame`, appearance saved as the character's JSON, carried in
+`NetTokenIdentity` v2, applied by `DedicatedServer` through `applyTokenAppearance`).
+`CharacterEquipmentSamples` (plate / leather / mage sets, sword, greatsword, shield, staff). MCP
+`race.list / get / new`, `appearance.set / get`; `CharacterAppearance` icon and Add Component entry;
+`.race` asset icon. Docs: docs/Builders.md "Runtime characters", docs/Gameplay.md "Equipment looks",
+docs/Accounts.md. Tests `CharacterAppearanceTests` (8, one with a server and two clients). Demo
+`characters` (`CHARACTERS_MODE=lineup|armor|weapons|closeup|faces|creator`, `CHARACTERS_TIMING=1`).
+
+Timing (release Demo, Apple M5, 240 slider changes each, `CHARACTERS_TIMING=1`): an unarmored
+character rebuilds (assembly + entity updates, 154k triangles) in a median 7–10 ms (p95 under 12; it varied with load from other builds on the machine);
+in the full plate set (five shells with trim bands) 43–55 ms (p95 up to 57, max 60): at the 50 ms target, not safely under it; the creator's whole update
+after a slider change 4.3 ms median. The GPU upload of the new meshes happens in the next frame's
+render prep and isn't in those numbers. The base body takes 0.9–1.7 s once per process; debug builds
+take about 0.2–0.7 s per change. Screenshots (Metal, 2560x1440): docs/images/characters-lineup.png,
+characters-faces.png, characters-armor.png (+ characters-armor-crop.png: helmets hiding hair),
+characters-weapons.png (sheathed vs drawn), characters-closeup.png, characters-creator-elf.png,
+characters-creator-dwarf.png (the account create screen, `AcroLoginGame.previewCreateScreen`).
+
+Not done:
+- **No blend shapes**: face sliders are procedural scaling fields around fixed feature points of
+  the template head (eyes, ears, jaw, nose); no brow, cheek, mouth or chin shape, no expressions.
+  Big slider values can pinch where the fields fade (ear tips at 1.4).
+- **One body for everyone**: every race is the same realistic distance-field body stretched; body
+  types differ only by proportions (no sex-specific shape, muscle or fat), and huge stretches (dwarf
+  width 1.38) stretch the shirt and its hems too. Clothes are the template's T-shirt, trousers and
+  shoes recolored per race.
+- **Shell edges are ragged**: a region is the set of triangles whose heaviest bones belong to it, so
+  shell borders (and their trim bands) follow the simplified body mesh's triangles: the waist trim and
+  the neck opening show saw-tooth edges up close, and thin hem slivers of the shirt show at the
+  jerkin's elbows. A smooth cut (splitting triangles along a weight iso-line) isn't done.
+- **Armor is procedural**: shells are pushed-out body regions (they follow the body's shape: a
+  cuirass is a thick shirt with a trim band) and rigid visuals don't bend; there is no armor authored
+  on the skeleton, no cloth (robes have no skirts, cloaks aren't done), and no per-item `.meshbuild`
+  shells. A shell is clear of the body in the rest pose; under extreme poses linear blend skinning
+  can still let joints (armpits, elbows) poke through.
+- **Hair** is a scalp cap plus simple mesh build pieces (stylized placeholders); grooms on parts are
+  supported by the data (`groom`) but weren't exercised. Long hair is rigid on the head bone.
+- **Per-character meshes**: every character has its own ~150k-triangle body (no sharing between equal
+  appearances, no LODs), so crowds of player characters cost memory and draw time; the base body is
+  built at first use (1.7 s release) unless `CharacterAssembler.prepare()` runs earlier.
+- **Network**: appearances are trusted from the account service and validated by the game server
+  against its races; there is no barber / appearance-change request, and `drawn` comes only from
+  the server's combat state (no client "draw weapon" request).
+- **Editor**: no Race tab (races are edited as JSON with `race.new` / reimport warnings); the
+  inspector edits `CharacterAppearance` but edit mode doesn't build the character (play mode does;
+  `appearance.get` reports what it would build).
+- The 8 built-in races live in code (`RaceLibrary.builtIn`); `race.new` writes any of them as a
+  `.race` file to change; SampleGame has no `.race` files of its own.
+
 ### Bot clients and load testing (`AcroBots`, ACRO_NEEDS item 34)
 
 docs/Server.md "Load testing". `AcroBots load --bots 300 --world-service …` starts swarm processes
@@ -3293,6 +3363,39 @@ Gaps (honest):
 - `--login` (the account service) is implemented but wasn't run at scale (needs accounts without
   e-mail verification; Argon2 per login); only UDP bots (no WebSocket or WebTransport).
 - Guild founding mostly works but few members joined in the runs (5); guild chat is rare.
+
+### Live operations: metrics, GM tools, crash reports, telemetry (ACRO_NEEDS item 35)
+
+docs/LiveOps.md. Prometheus `/metrics` on zone servers, the world service and the login service
+(players, tick histogram, phases, systems, bandwidth, RTT, errors by event, security drops, the
+database, handoffs, chat, items, GM actions; login routes, latency, DB histogram) and a Docker
+Compose stack (PostgreSQL, Prometheus, Grafana with the "Acro realm" dashboard). Account roles
+(player, moderator, gm, admin) sealed into connect tokens; GM API keys. 22 GM tools (`GMTools`, run by
+`GMService` on a zone server, routed by the world service) as a remote MCP endpoint (`--gm-port`,
+TLS off loopback, keys checked by the account service, rate limits) and as staff chat commands
+(".tele", ".kick"…), each change written to an append-only audit log (`acro_gm_audit`) with before
+and after; item history and restores. Crash reports (the engine's handler, uploaded at the next start;
+`window.onerror` on the web) and opt-in telemetry (`TelemetryClient`, consent, caps, retention) to
+the login service. Tests: `LiveOpsTests`, `MCPRemoteAccessTests`, `LiveOpsAuthTests`,
+`PostgresLiveOpsTests`. Proof: `Scripts/liveops-proof.sh` (50 bots, a GM session over MCP, a crash,
+Grafana screenshots in docs/reports/liveops-2026-12-02/).
+
+Gaps (honest):
+- GM tools change online characters only (offline: inspect from the stores); chat commands reach
+  only the GM's own zone server; a ban is enforced by the account service and the zone hosting the
+  player, not pushed to other zones.
+- Restores keep item, count and properties, not durability.
+- The proof ran a debug build on a busy Mac (zone ticks 60-95 ms mean); no release or VPS run of it.
+- No alerting rules; `acro_network_bytes_total` is integrated at scrape time; the login service's
+  `/metrics` shares the API port (private addresses or `ACRO_METRICS_TOKEN`).
+- Crash uploads happen at the next start (never from the signal handler); Windows clients write
+  reports but the uploader wasn't run on Windows; no symbolication or de-duplication.
+- Telemetry: no Scene view heatmaps, no `telemetry.*` MCP tools, no positions (the rest of 14B);
+  web pages send session and frame-rate events only; the windowed GameRunner `--connect` client
+  doesn't record frame rates.
+- No admin web page: Grafana tables and the `gm.audit` / `gm.crashes` tools are the views; roles change
+  only from the `AcroLoginServer` command line.
+- The WebAssembly build wasn't rebuilt to check the new guarded files (they are `#if !os(WASI)`).
 
 ## Follow-ups
 

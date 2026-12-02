@@ -112,6 +112,7 @@
 </div>
 <script type="module">
   import { startPlayer } from "./loader.js";
+  import { startLiveOps } from "./liveops.js";
   // Query options: ?scene=<path> starts another cooked scene, ?args=<a,b,...> passes player
   // options, ?env=<NAME=value,...> sets environment variables (ENGINE_OVERLAY=1, ...),
   // ?probe=<n> (spike) runs the frame-driver probe for n frames when the engine can't start,
@@ -131,6 +132,9 @@
   if (query.get("bot") === "1") args.push("--bot");
   if (query.has("token")) args.push("--token", query.get("token"));
   if (query.has("login")) args.push("--login", query.get("login"));
+  // Crash reports and opt-in telemetry to ?report= (else ?login=); ?telemetry=on|off, ?crashtest=<s>
+  // (docs/LiveOps.md; state on `acro.liveops`).
+  startLiveOps({ query });
   startPlayer({
     canvas: document.getElementById("game"),
     status: document.getElementById("status"),

@@ -42,7 +42,9 @@ struct Socket: @unchecked Sendable {
     }
 
     /// A socket listening on 127.0.0.1:`port` (0: any free port).
-    static func listen(port: UInt16) throws -> Socket {
+    /// Listens on `host` (an IPv4 address; 127.0.0.1 by default: nothing off the machine connects)
+    /// and `port` (0: any free port).
+    static func listen(port: UInt16, host: String = "127.0.0.1") throws -> Socket {
         #if os(Windows)
         var wsa = WSADATA()
         _ = WSAStartup(0x0202, &wsa)
@@ -67,10 +69,19 @@ struct Socket: @unchecked Sendable {
         #endif
         address.sin_family = sa_family_t(AF_INET)
         address.sin_port = port.bigEndian
+        var ipv4: UInt32 = 0x7F00_0001
+        if host != "127.0.0.1" {
+            let parts = host.split(separator: ".").compactMap { UInt32($0) }
+            guard parts.count == 4, parts.allSatisfy({ $0 < 256 }) else {
+                socket.close()
+                throw SocketError.failed("'\(host)' isn't an IPv4 address", 0)
+            }
+            ipv4 = parts.reduce(0) { $0 << 8 | $1 }
+        }
         #if os(Windows)
-        address.sin_addr.S_un.S_addr = UInt32(0x7F00_0001).bigEndian
+        address.sin_addr.S_un.S_addr = ipv4.bigEndian
         #else
-        address.sin_addr.s_addr = UInt32(0x7F00_0001).bigEndian
+        address.sin_addr.s_addr = ipv4.bigEndian
         #endif
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -80,7 +91,7 @@ struct Socket: @unchecked Sendable {
         guard bound == 0 else {
             let code = lastError
             socket.close()
-            throw SocketError.failed("bind to 127.0.0.1:\(port)", code)
+            throw SocketError.failed("bind to \(host):\(port)", code)
         }
         #if os(Windows)
         let listening = WinSDK.listen(handle, 64)

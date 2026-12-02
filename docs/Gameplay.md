@@ -625,10 +625,18 @@ optional:
 | `requires` | text | A stat formula condition: `strength >= 20` |
 | `bagSlots` | number | A bag's slots |
 | `visual`, `bone` | asset, text | A `.meshbuild` attached to the bone when equipped (default bone by slot: head, chest, hand.R, hand.L, hips, foot.L) |
+| `covers` | text | Body regions it covers on appearance-built characters: head, torso, upperArms, forearms, hands, thighs, shins, feet (`arms`, `legs` for both) |
+| `shell` | number | Meters a skinned shell over the covered regions stands off the body (0: they are only hidden, for a `visual` that replaces them; at most 0.06) |
+| `finish` | enum | cloth, leather, mail, plate: the shell's roughness and metalness |
+| `hidesHair` | bool | Hides the hair (default: head items do) |
+| `dye` | text | Channels and default colors: `primary #8a8f99, trim #c9a640`. The shell takes the first, its edge band the second; mesh build parts whose name starts with a channel's name take its color; an instance's property `dye.<channel>` overrides it |
+| `visuals` | text | A `.meshbuild` per race or race and body type instead of `visual`: `dwarf=Items/HelmDwarf.meshbuild, orc/1=…` |
+| `sheath` | text | none, back or hip: where a held weapon goes while sheathed (default: two-handers, ranged and off-hand items on the back, one-handers at the hip) |
 
 Warnings (at import, in the Data Table tab, in `table.*` and `inventory.get`): unknown slots,
 binds and qualities, stats that don't parse, a use ability, icon or visual that doesn't exist (or
-isn't an `.ability` / `.meshbuild`), stacking equipment, unique items that stack, bags without
+isn't an `.ability` / `.meshbuild`), unknown regions, finishes and sheaths, dyes and `visuals` that don't parse,
+looks on items that can't be equipped, a shell without regions, stacking equipment, unique items that stack, bags without
 `bagSlots`, stats or visuals on items that can't be equipped, a `requires` that doesn't parse.
 Code can register definitions without a table: `world.items.register(ItemDefinition(...))`.
 
@@ -672,12 +680,48 @@ instance id the requester saw at the source, refused as `staleItem` if another i
 
 Equipped items give their `stats` as modifiers with source `item:<instance id>` and the item's
 name as label (broken ones give none), so `attributes.get` breakdowns show them.
-`EquipmentVisuals` (replicated to everyone) lists each equipped item, its visual and bone; the
-"items" system (`world.addGameplay`) attaches visuals with `world.items.attachVisual`, which
-`useItemTables` sets to spawn the `.meshbuild` under the bone entity of that name
-(`attachEquipmentVisual`). It is a basic hook: item 31 will replace it with equipment that hides or
-covers body regions. The system also applies inventories changed outside the API (a scene file,
-the inspector).
+`EquipmentVisuals` (replicated to everyone) lists each equipped item, its visual, bone and look
+(`ItemLook`: covered regions, shell, finish, hair, resolved dye colors, per-race visuals, sheath) and
+`drawn`. Characters with a `CharacterAppearance` are dressed by the "appearance" system (see
+"Equipment looks" below); on other characters (a placed `.character` prefab) the "items" system
+attaches visuals with `world.items.attachVisual`, which `useItemTables` sets to
+`attachPrefabEquipment` (the `.meshbuild` under the bone entity of that name, its parts tinted by
+dye channel). It replaces the basic `attachEquipmentVisual` hook. The system also applies
+inventories changed outside the API (a scene file, the inspector).
+
+### Equipment looks
+
+On characters built from a `CharacterAppearance` (docs/Builders.md "Runtime characters"), equipment
+replaces and covers the body the way MMOs do it with geosets and armor meshes:
+
+- **Covered regions are hidden.** Each body triangle belongs to the region of its heaviest bones
+  (head, torso, upperArms, forearms, hands, thighs, shins, feet). An item's `covers` drop those
+  triangles: no body under armor, so nothing can poke through or z-fight.
+- **Shells.** With a `shell`, the same triangles pushed out that many meters become the item's skinned
+  mesh (same skin weights: it moves with the body), in its finish and first dye color, with the edge
+  band (three rings of triangles at its border) in the second. Where two items cover a region the
+  thicker shell gets it (gauntlets over a cuirass's forearms). Shells are double-sided, so sleeve
+  openings don't show through.
+- **Rigid visuals** (`visual`, or `visuals` for the character's race or race/body) hang on their bone;
+  helmets scale with the head. Helmets (head items, or `hidesHair`) hide the hair and parts that hide
+  under helmets (cat ears); facial hair stays.
+- **Weapons**: held items (one-hand, main hand, off hand, two-hand, ranged) are in hand while
+  `EquipmentVisuals.drawn`, else sheathed: two-handers, shields and ranged weapons on the back, one-handers
+  at the hip, placed off the body by its build. The server's "items" system sets `drawn` from combat
+  (`isInCombat`, from targeting and threat) unless `world.setWeaponsDrawn(entity, true/false)` overrides
+  it (`nil` returns to combat). Model weapons with the grip at the palm (y -0.08 under the hand bone),
+  pointing down -Y.
+- **Dye**: an instance's `properties["dye.primary"] = "#a02020"` recolors that instance.
+
+`CharacterEquipmentSamples` has three armor sets (plate, leather, mage; each with a helmet hiding the
+hair), a sword, a greatsword, a shield and a staff as item definitions and the mesh builds they name
+(`world.registerEquipmentSamples()`); the Demo's `characters` scene wears them
+(`CHARACTERS_MODE=armor`, `weapons`, `closeup`). Networked clients build every character from its
+replicated `CharacterAppearance` and `EquipmentVisuals`; `CharacterAppearanceTests` runs a server and
+two clients in process and checks that each sees the other's helmet, cuirass and height change.
+
+![Bare, plate, leather and mage sets: helmets hide the hair](images/characters-armor.png)
+![Weapons sheathed (hip, back) and drawn](images/characters-weapons.png)
 
 ### Persistence
 
@@ -739,7 +783,7 @@ number at or below the client's last one is refused as `duplicateRequest`; locat
 when the layout changed (a bag equipped) or on joining. Inventories are owner-only
 (`ReplicationAudience.owner`): since ACRO_NEEDS 2 snapshots send `Inventory` only to the owner,
 so listing it in `Replicated.components` is safe, but there is no need (the typed updates already
-reach the owner, in smaller pieces). List `EquipmentVisuals` there so others see what a character wears.
+reach the owner, in smaller pieces). List `EquipmentVisuals` (and `CharacterAppearance`) there so others see what a character wears.
 
 `NetInventoryClient` sends requests (`move`, `split`, `equip`, `unequip`, `destroy`, `use`, `sort`,
 `drop`, `loot`), filling `expect` from its mirror, and writes the mirror (`inventory`) to its
