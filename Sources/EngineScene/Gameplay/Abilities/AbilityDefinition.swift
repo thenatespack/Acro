@@ -182,12 +182,14 @@ public struct AbilityRequirement: Codable, Equatable, Sendable {
     public var flag: String
     /// The target's health must be below this percentage (execute abilities).
     public var targetHealthBelow: Float?
+    /// The caster must be in combat (`in`) or out of combat (`out`; Charge); nil: either.
+    public var combat: AbilityCombatRequirement?
     /// What the failure says ("Requires 3 combo points"); empty: generated.
     public var message: String
 
     public init(pool: String = "", stat: String = "", min: Float? = nil, max: Float? = nil, behindTarget: Bool = false, aura: String = "",
                 missing: Bool = false, on: AbilityConditionSubject = .caster, stance: String = "", form: String = "", flag: String = "",
-                targetHealthBelow: Float? = nil, message: String = "") {
+                targetHealthBelow: Float? = nil, combat: AbilityCombatRequirement? = nil, message: String = "") {
         self.pool = pool
         self.stat = stat
         self.min = min
@@ -200,10 +202,11 @@ public struct AbilityRequirement: Codable, Equatable, Sendable {
         self.form = form
         self.flag = flag
         self.targetHealthBelow = targetHealthBelow
+        self.combat = combat
         self.message = message
     }
 
-    private enum CodingKeys: String, CodingKey { case pool, stat, min, max, behindTarget, aura, missing, on, stance, form, flag, targetHealthBelow, message }
+    private enum CodingKeys: String, CodingKey { case pool, stat, min, max, behindTarget, aura, missing, on, stance, form, flag, targetHealthBelow, combat, message }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self), d = Self()
@@ -211,7 +214,8 @@ public struct AbilityRequirement: Codable, Equatable, Sendable {
                   max: try c.decodeIfPresent(Float.self, forKey: .max), behindTarget: try c.value(.behindTarget, d.behindTarget),
                   aura: try c.value(.aura, d.aura), missing: try c.value(.missing, d.missing), on: try c.value(.on, d.on),
                   stance: try c.value(.stance, d.stance), form: try c.value(.form, d.form), flag: try c.value(.flag, d.flag),
-                  targetHealthBelow: try c.decodeIfPresent(Float.self, forKey: .targetHealthBelow), message: try c.value(.message, d.message))
+                  targetHealthBelow: try c.decodeIfPresent(Float.self, forKey: .targetHealthBelow),
+                  combat: try c.optionalEnum(AbilityCombatRequirement.self, .combat), message: try c.value(.message, d.message))
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -230,6 +234,7 @@ public struct AbilityRequirement: Codable, Equatable, Sendable {
         try c.encode(form, forKey: .form, unless: d.form, full)
         try c.encode(flag, forKey: .flag, unless: d.flag, full)
         try c.encodeIfPresent(targetHealthBelow, forKey: .targetHealthBelow)
+        try c.encodeIfPresent(combat, forKey: .combat)
         try c.encode(message, forKey: .message, unless: d.message, full)
     }
 
@@ -246,8 +251,14 @@ public struct AbilityRequirement: Codable, Equatable, Sendable {
         if !form.isEmpty { parts.append("form \(form)") }
         if !flag.isEmpty { parts.append("flag \(flag)") }
         if let p = targetHealthBelow { parts.append("target below \(AbilityFormat.number(p))% health") }
+        if let combat { parts.append(combat == .in ? "in combat" : "out of combat") }
         return parts.isEmpty ? "(nothing)" : parts.joined(separator: ", ")
     }
+}
+
+/// Whether casting needs the caster in or out of combat.
+public enum AbilityCombatRequirement: String, Codable, CaseIterable, Sendable {
+    case `in`, out
 }
 
 // MARK: Effects
@@ -274,6 +285,9 @@ public enum AbilityEffectType: String, Codable, CaseIterable, Sendable {
     case summon
     /// Runs another ability's effects on the same target at once (no cost, cast time or cooldown).
     case triggerAbility
+    /// Changes the caster's threat on the target's threat table: `percent` of it first (-100
+    /// drops it all: Feign Death; -50 halves it: Fade), then adds `amount` (Sunder Armor's bonus).
+    case threat
 }
 
 /// Who an effect lands on.
@@ -379,11 +393,13 @@ public struct AbilityEffect: Codable, Equatable, Sendable {
     /// triggerAbility: the ability (an `.ability` path) and its rank (0: the caster's).
     public var ability: String
     public var rank: Int
+    /// threat: the percentage the caster's threat changes by before `amount` is added (-100: all of it).
+    public var percent: Float
 
     public init(type: AbilityEffectType = .damage, amount: Float = 0, formula: String = "", school: String = "", on: AbilityEffectTarget = .target,
                 chance: Float = 100, aura: String = "", stacks: Int = 1, pool: String = "", distance: Float = 0, to: TeleportDestination = .aim,
                 lockout: Float = 4, dispelType: String = "", count: Int = 1, duration: Float = 0, prefab: String = "", pet: PetSettings? = nil,
-                ability: String = "", rank: Int = 0) {
+                ability: String = "", rank: Int = 0, percent: Float = 0) {
         self.type = type
         self.amount = amount
         self.formula = formula
@@ -403,6 +419,7 @@ public struct AbilityEffect: Codable, Equatable, Sendable {
         self.pet = pet
         self.ability = ability
         self.rank = rank
+        self.percent = percent
     }
 
     public static func damage(_ amount: Float, school: String = "", formula: String = "") -> AbilityEffect {
@@ -414,7 +431,7 @@ public struct AbilityEffect: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case type, amount, formula, school, on, chance, aura, stacks, pool, distance, to, lockout, dispelType, count, duration, prefab, pet, ability, rank
+        case type, amount, formula, school, on, chance, aura, stacks, pool, distance, to, lockout, dispelType, count, duration, prefab, pet, ability, rank, percent
     }
 
     public init(from decoder: any Decoder) throws {
@@ -425,7 +442,7 @@ public struct AbilityEffect: Codable, Equatable, Sendable {
                   distance: try c.value(.distance, d.distance), to: try c.value(.to, d.to), lockout: try c.value(.lockout, d.lockout),
                   dispelType: try c.value(.dispelType, d.dispelType), count: try c.value(.count, d.count), duration: try c.value(.duration, d.duration),
                   prefab: try c.value(.prefab, d.prefab), pet: try c.decodeIfPresent(PetSettings.self, forKey: .pet),
-                  ability: try c.value(.ability, d.ability), rank: try c.value(.rank, d.rank))
+                  ability: try c.value(.ability, d.ability), rank: try c.value(.rank, d.rank), percent: try c.value(.percent, d.percent))
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -451,6 +468,7 @@ public struct AbilityEffect: Codable, Equatable, Sendable {
         try c.encodeIfPresent(pet, forKey: .pet)
         try c.encode(ability, forKey: .ability, unless: d.ability, full)
         try c.encode(rank, forKey: .rank, unless: d.rank, full)
+        try c.encode(percent, forKey: .percent, unless: d.percent, full)
     }
 
     /// A short description: "damage 30 frost", "applyAura chilled".
@@ -469,6 +487,9 @@ public struct AbilityEffect: Codable, Equatable, Sendable {
         case .taunt: text += " \(AbilityFormat.number(duration)) s"
         case .summon: text += " \(prefab.isEmpty ? "unit" : prefab)" + (duration > 0 ? " for \(AbilityFormat.number(duration)) s" : "")
         case .triggerAbility: text += " \(ability)"
+        case .threat:
+            if percent != 0 { text += " \(percent > 0 ? "+" : "")\(AbilityFormat.number(percent))%" }
+            if amount != 0 || !formula.isEmpty { text += " " + (formula.isEmpty ? (amount > 0 ? "+" : "") + AbilityFormat.number(amount) : formula) }
         }
         if on == .caster { text += " on caster" }
         if chance < 100 { text += " (\(AbilityFormat.number(chance))%)" }
@@ -752,12 +773,17 @@ public struct AbilityDefinition: Codable, Equatable, Sendable {
     public var auras: [AuraDefinition]
     /// Ranks 2, 3…: what changes (rank 1 is the file's own values).
     public var ranks: [AbilityRank]
+    /// The target (or aimed point) must be in line of sight, at the start and the end of the cast.
+    public var lineOfSight: Bool
+    /// Multiplies the threat its damage and healing cause (a tank's Sunder: 2; a quiet heal: 0.5).
+    public var threat: Float
 
     public init(name: String = "", description: String = "", icon: String = "", school: String = "physical", cost: [AbilityCost] = [],
                 cooldown: Float = 0, charges: Int = 1, gcdCategory: String = "global", gcd: Float? = nil, castTime: Float = 0, channel: Float = 0,
                 ticks: Int = 1, range: Float = 30, minRange: Float = 0, targeting: AbilityTargeting = AbilityTargeting(),
                 requirements: [AbilityRequirement] = [], interruptible: Bool = true, pushback: Float = 0.5, castWhileMoving: Bool = false,
-                projectile: AbilityProjectile? = nil, effects: [AbilityEffect] = [], auras: [AuraDefinition] = [], ranks: [AbilityRank] = []) {
+                projectile: AbilityProjectile? = nil, effects: [AbilityEffect] = [], auras: [AuraDefinition] = [], ranks: [AbilityRank] = [],
+                lineOfSight: Bool = true, threat: Float = 1) {
         self.name = name
         self.description = description
         self.icon = icon
@@ -781,6 +807,8 @@ public struct AbilityDefinition: Codable, Equatable, Sendable {
         self.effects = effects
         self.auras = auras
         self.ranks = ranks
+        self.lineOfSight = lineOfSight
+        self.threat = threat
     }
 
     /// Whether it triggers and waits for a global cooldown.
@@ -816,7 +844,7 @@ public struct AbilityDefinition: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case name, description, icon, school, cost, cooldown, charges, gcdCategory, gcd, castTime, channel, ticks, range, minRange, targeting,
-             requirements, interruptible, pushback, castWhileMoving, projectile, effects, auras, ranks
+             requirements, interruptible, pushback, castWhileMoving, projectile, effects, auras, ranks, lineOfSight, threat
     }
 
     public init(from decoder: any Decoder) throws {
@@ -837,7 +865,8 @@ public struct AbilityDefinition: Codable, Equatable, Sendable {
                   requirements: try c.value(.requirements, d.requirements), interruptible: try c.value(.interruptible, d.interruptible),
                   pushback: try c.value(.pushback, d.pushback), castWhileMoving: try c.value(.castWhileMoving, d.castWhileMoving),
                   projectile: try c.decodeIfPresent(AbilityProjectile.self, forKey: .projectile), effects: try c.value(.effects, d.effects),
-                  auras: try c.value(.auras, d.auras), ranks: try c.value(.ranks, d.ranks))
+                  auras: try c.value(.auras, d.auras), ranks: try c.value(.ranks, d.ranks),
+                  lineOfSight: try c.value(.lineOfSight, d.lineOfSight), threat: try c.value(.threat, d.threat))
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -867,6 +896,8 @@ public struct AbilityDefinition: Codable, Equatable, Sendable {
         try c.encode(effects, forKey: .effects)
         try c.encode(auras, forKey: .auras, unless: d.auras, full)
         try c.encode(ranks, forKey: .ranks, unless: d.ranks, full)
+        try c.encode(lineOfSight, forKey: .lineOfSight, unless: d.lineOfSight, full)
+        try c.encode(threat, forKey: .threat, unless: d.threat, full)
     }
 
     public static func decode(_ data: Data) throws -> AbilityDefinition { try AssetJSON.decoder().decode(AbilityDefinition.self, from: data) }
@@ -904,6 +935,7 @@ extension AbilityDefinition {
         check(minRange <= range || range == 0, "minRange (\(AbilityFormat.number(minRange))) is beyond range (\(AbilityFormat.number(range)))")
         if let gcd { check(gcd >= 0 && gcd <= 10, "gcd \(AbilityFormat.number(gcd)) s is outside 0…10") }
         check(charges == 1 || cooldown > 0, "charges without a cooldown never run out")
+        check(threat >= 0, "a negative threat multiplier is treated as 0 (lower threat with a threat effect's negative percent)")
         switch targeting.type {
         case .ground: check(targeting.radius > 0 || effects.allSatisfy { $0.on == .caster || $0.type == .teleport }, "a ground ability with no radius hits nothing")
         case .cone: check(targeting.angle > 0 && targeting.angle <= 360, "a cone's angle must be in 1…360 degrees")
@@ -988,6 +1020,9 @@ extension AbilityDefinition {
         case .summon:
             if let exists, !effect.prefab.isEmpty { check(exists(effect.prefab), "the prefab '\(effect.prefab)' isn't in the project") }
             check(effect.duration >= 0, "negative duration")
+        case .threat:
+            check(effect.amount != 0 || effect.percent != 0 || !effect.formula.isEmpty, "changes nothing: give an amount or a percent")
+            check(effect.percent >= -100, "percent below -100")
         case .triggerAbility:
             check(!effect.ability.isEmpty, "no ability")
             check(effect.ability != path || path.isEmpty, "triggers itself (it would loop; stopped after 8 levels)")
@@ -1001,6 +1036,7 @@ extension AbilityDefinition {
             (effect.type != .summon && (effect.prefab != d.prefab || effect.pet != nil), "prefab/pet"),
             (effect.type != .triggerAbility && effect.ability != d.ability, "ability"),
             (effect.type != .dispel && effect.dispelType != d.dispelType, "dispelType"),
+            (effect.type != .threat && effect.percent != d.percent, "percent"),
         ]
         for (isUnused, key) in unused where isUnused { out.append("\(label) (\(effect.type.rawValue)): `\(key)` is ignored") }
         return out

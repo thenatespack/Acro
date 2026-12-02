@@ -67,7 +67,7 @@ public enum AbilityExamples {
                                                effects: [AbilityEffect(type: .summon, duration: 45,
                                                                        pet: PetSettings(attackRange: 3, speed: 6, attackDamage: 7, attackInterval: 1.5,
                                                                                         attackSchool: "frost"))])),
-            Example(name: "Taunt", about: "Forces the target to attack you for 3 s (a combat log event until threat tables exist).",
+            Example(name: "Taunt", about: "Puts you at the top of the target's threat table and makes it attack you for 3 s.",
                     ability: AbilityDefinition(name: "Taunt", school: "physical", cooldown: 8, gcdCategory: "none", range: 30,
                                                effects: [AbilityEffect(type: .taunt, duration: 3)])),
         ]
