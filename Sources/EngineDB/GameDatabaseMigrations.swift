@@ -77,6 +77,27 @@ public enum GameDatabaseMigrations {
             );
             CREATE INDEX acro_audit_holder ON acro_audit (holder, id);
             """),
+        GameDatabaseMigration(version: 2, name: "social records", sql: """
+            -- Social services (ACRO_NEEDS 18): characters' friends, ignores, channels and mutes,
+            -- guilds, guild banks, mail and custom channels, one row per record with a revision.
+            -- index_key is a search key (a lowercased name, a letter's recipient), and names of
+            -- characters, guilds and channels are unique. Items in letters and banks are held in
+            -- acro_item_instances by "<kind>/<key>", like inventories.
+            CREATE TABLE acro_social (
+                kind text NOT NULL,
+                key text NOT NULL,
+                index_key text NOT NULL DEFAULT '',
+                revision bigint NOT NULL,
+                expires_at double precision,
+                data jsonb NOT NULL,
+                updated_at timestamptz NOT NULL DEFAULT now(),
+                PRIMARY KEY (kind, key)
+            );
+            CREATE INDEX acro_social_index ON acro_social (kind, index_key);
+            CREATE UNIQUE INDEX acro_social_unique_names ON acro_social (kind, index_key)
+                WHERE kind IN ('social.character', 'social.guild', 'social.channel') AND index_key <> '';
+            CREATE INDEX acro_social_expires ON acro_social (kind, expires_at) WHERE expires_at IS NOT NULL
+            """),
     ]
 
     public static var latest: Int { all.map(\.version).max() ?? 0 }
