@@ -90,7 +90,8 @@ public enum GameServer {
         world.assignsEntityIDs = false
         let transport = try DedicatedServer.makeTransport(options: options.server)
         return DedicatedServer(world: world, transport: transport, options: options.server, name: name, scene: sceneName, log: log,
-                               protocolVersion: module.netProtocolVersion ?? 1, registerMessages: module.registerServerMessages)
+                               protocolVersion: module.netProtocolVersion ?? 1, registerMessages: module.registerServerMessages,
+                               gameplay: module.gameplayServerConfiguration(), assets: { [assets] in assets })
     }
 
     /// Kept alive while the server runs (the world's systems refer to it weakly).

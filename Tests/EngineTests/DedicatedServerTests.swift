@@ -418,6 +418,14 @@ struct DSPong: NetMessage, Equatable {
         #expect(object?["note"] as? String == "a \"b\"\n")
         let parsed = try GameServer.Options.parse(["--pack", "x.pack", "--port", "7000", "--no-health"])
         #expect(parsed.pack == "x.pack" && parsed.server.port == 7000 && parsed.server.healthPort == nil)
+        // Interest management (ACRO_NEEDS 2): off unless --relevance gives a radius.
+        let relevant = try GameServer.Options.parse(["--relevance", "80", "--relevance-cell", "20", "--bandwidth", "8000"])
+        #expect(relevant.server.relevanceRadius == 80 && relevant.server.relevanceCellSize == 20 && relevant.server.bandwidthLimit == 8000)
+        #expect(throws: ServerError.self) { _ = try GameServer.Options.parse(["--relevance", "0"]) }
+        let server = DedicatedServer(world: World(), transport: LoopbackNetwork().makeEndpoint(), options: relevant.server, name: "Relevance")
+        #expect(server.net.relevance?.radius == 80 && server.net.relevance?.cellSize == 20)
+        #expect(DedicatedServer(world: World(), transport: LoopbackNetwork().makeEndpoint(), options: DedicatedServerOptions(), name: "Off")
+                    .net.relevance == nil)
     }
 
     @Test func serverExportWritesAHeadlessServerPackage() throws {

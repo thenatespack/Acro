@@ -228,22 +228,35 @@ public enum InventoryMoveCommand: EditorCommand {
         public var sort: Bool?
         /// The instance id expected at `from` (refused as stale if another item is there).
         public var expect: UInt64?
-        public init(entity: EntityID, from: String? = nil, to: String? = nil, count: Int? = nil, sort: Bool? = nil, expect: UInt64? = nil) {
+        /// Network play: send it as this client (its player is `entity`) and wait for the server.
+        public var client: Int?
+        public init(entity: EntityID, from: String? = nil, to: String? = nil, count: Int? = nil, sort: Bool? = nil, expect: UInt64? = nil,
+                    client: Int? = nil) {
             self.entity = entity
             self.from = from
             self.to = to
             self.count = count
             self.sort = sort
             self.expect = expect
+            self.client = client
         }
     }
 
     public static let id: CommandID = "inventory.move"
     public static let title = "Move Item"
-    public static let doc = "Moves `count` (default: the whole stack) of the item at `from` to `to`: into an empty slot (a split when it is part of the stack), onto a stack of the same item (merging up to the stack size), or swapping with what is there (whole stacks). An equipment slot as `to` equips; as `from` unequips. Without `to` and with a `count`, splits into the first free slot. `sort: true` merges stacks and orders the bags instead. Bags: a bag item in a bag slot (bag1…) adds a container; it can't leave while it holds items or go inside itself. " + EditorInventoryCommands.locationDoc
+    public static let doc = "Moves `count` (default: the whole stack) of the item at `from` to `to`: into an empty slot (a split when it is part of the stack), onto a stack of the same item (merging up to the stack size), or swapping with what is there (whole stacks). An equipment slot as `to` equips; as `from` unequips. Without `to` and with a `count`, splits into the first free slot. `sort: true` merges stacks and orders the bags instead. Bags: a bag item in a bag slot (bag1…) adds a container; it can't leave while it holds items or go inside itself. " + EditorNetPlay.clientToolDoc + EditorInventoryCommands.locationDoc
     public static let isUndoable = true
     public static func unavailableReason(in session: EditorSession) -> String? { nil }
     public static func run(_ arguments: Arguments, in session: EditorSession) throws -> InventoryChangeResult {
+        if let client = arguments.client {
+            if arguments.sort == true { return try session.changeInventoryAsClient(client, arguments.entity, title) { $0.sort() } }
+            guard let from = try parseLocation(arguments.from, "from", title) else { throw CommandError.failed("\(title): give `from` (or `sort: true`)") }
+            let to = try parseLocation(arguments.to, "to", title)
+            return try session.changeInventoryAsClient(client, arguments.entity, title) { inventory in
+                if let to { return inventory.send(.move, from: from, to: to, count: arguments.count ?? 0, expect: arguments.expect ?? 0) }
+                return inventory.send(.split, from: from, count: arguments.count ?? 0, expect: arguments.expect ?? 0)
+            }
+        }
         if arguments.sort == true { return try session.changeInventory(arguments.entity, title) { session.world.sortInventory(of: $0) } }
         guard let from = try parseLocation(arguments.from, "from", title) else { throw CommandError.failed("\(title): give `from` (or `sort: true`)") }
         let to = try parseLocation(arguments.to, "to", title)
@@ -265,21 +278,32 @@ public enum InventoryEquipCommand: EditorCommand {
         /// Instead: take off what is in this equipment slot (into `to` or the first free slot).
         public var unequip: String?
         public var to: String?
-        public init(entity: EntityID, from: String? = nil, slot: String? = nil, unequip: String? = nil, to: String? = nil) {
+        /// Network play: send it as this client (its player is `entity`) and wait for the server.
+        public var client: Int?
+        public init(entity: EntityID, from: String? = nil, slot: String? = nil, unequip: String? = nil, to: String? = nil, client: Int? = nil) {
             self.entity = entity
             self.from = from
             self.slot = slot
             self.unequip = unequip
             self.to = to
+            self.client = client
         }
     }
 
     public static let id: CommandID = "inventory.equip"
     public static let title = "Equip Item"
-    public static let doc = "Equips the item at `from` (in `slot`, or the first fitting empty slot, else swapping with what is there), or with `unequip: \"mainHand\"` takes an item off (into `to` or the first free slot). Checks the item's slot kind, level (the `level` stat), classes (Inventory.characterClass) and `requires` condition; binds bind-on-equip items. Equipping adds the item's stats as Attributes modifiers (source \"item:<instance id>\"; broken items give none) and updates EquipmentVisuals (the item's .meshbuild attaches to its bone while playing). A two-hand weapon sends the off-hand item to the bags. " + EditorInventoryCommands.locationDoc
+    public static let doc = "Equips the item at `from` (in `slot`, or the first fitting empty slot, else swapping with what is there), or with `unequip: \"mainHand\"` takes an item off (into `to` or the first free slot). Checks the item's slot kind, level (the `level` stat), classes (Inventory.characterClass) and `requires` condition; binds bind-on-equip items. Equipping adds the item's stats as Attributes modifiers (source \"item:<instance id>\"; broken items give none) and updates EquipmentVisuals (the item's .meshbuild attaches to its bone while playing). A two-hand weapon sends the off-hand item to the bags. " + EditorNetPlay.clientToolDoc + EditorInventoryCommands.locationDoc
     public static let isUndoable = true
     public static func unavailableReason(in session: EditorSession) -> String? { nil }
     public static func run(_ arguments: Arguments, in session: EditorSession) throws -> InventoryChangeResult {
+        if let client = arguments.client {
+            if let slot = arguments.unequip, !slot.isEmpty {
+                let to = try parseLocation(arguments.to, "to", title)
+                return try session.changeInventoryAsClient(client, arguments.entity, title) { $0.unequip(slot, to: to) }
+            }
+            guard let from = try parseLocation(arguments.from, "from", title) else { throw CommandError.failed("\(title): give `from` or `unequip`") }
+            return try session.changeInventoryAsClient(client, arguments.entity, title) { $0.equip(from: from, slot: arguments.slot ?? "") }
+        }
         if let slot = arguments.unequip, !slot.isEmpty {
             let to = try parseLocation(arguments.to, "to", title)
             return try session.changeInventory(arguments.entity, title) { session.world.unequipItem(slot, to: to, in: $0) }

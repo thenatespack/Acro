@@ -29,6 +29,11 @@ import NetZoneKit
 //       throws random and mutated packets at secure and insecure servers and clients
 //       (docs/Networking.md, "Fuzzing"); prints counts every 10 s, exits non-zero if a
 //       connection didn't survive. A crash is the failure it looks for.
+//   NetZone relevance [--clients 300] [--npcs 2000] [--seconds 20] [--warmup 5] [--map 1000]
+//                     [--radius 100] [--bandwidth 6000] [--loss 0] [--no-relevance] [--json]
+//       the interest-management benchmark (ACRO_NEEDS item 2): clients and wandering NPCs in one
+//       process on a loopback network; prints kbit/s per client (mean / p95 / max), the
+//       server's time per tick and the network debugger's numbers. Build with -c release.
 
 func log(_ line: String) {
     FileHandle.standardOutput.write(Data((line + "\n").utf8))
@@ -250,13 +255,38 @@ do {
         }
         log("final: " + report.summary)
         exit(report.healthy ? 0 : 1)
+    case "relevance":
+        var options = NetRelevanceBenchmark.Options()
+        if let value = option("--clients").flatMap(Int.init) { options.clients = value }
+        if let value = option("--npcs").flatMap(Int.init) { options.npcs = value }
+        if let value = option("--seconds").flatMap(Double.init) { options.seconds = value }
+        if let value = option("--warmup").flatMap(Double.init) { options.warmup = value }
+        if let value = option("--map").flatMap(Float.init) { options.mapSize = value }
+        if let value = option("--radius").flatMap(Float.init) { options.relevance?.radius = value }
+        if let value = option("--bandwidth").flatMap(Int.init) { options.bandwidth = value > 0 ? value : nil }
+        if let value = option("--loss").flatMap(Double.init) { options.loss = value }
+        if flag("--no-relevance") { options.relevance = nil }
+        let json = flag("--json")
+        let result = MainActor.assumeIsolated {
+            log("NetZone relevance: \(options.clients) clients, \(options.npcs) NPCs, \(options.warmup) + \(options.seconds) s")
+            return NetRelevanceBenchmark.run(options) { log($0) }
+        }
+        if json {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+            log(String(decoding: try encoder.encode(result), as: UTF8.self))
+        } else {
+            log(result.summary)
+        }
+        exit(result.ownerOnlyLeaks == 0 ? 0 : 1)
     case "check":
         let ok = try MainActor.assumeIsolated { try check() }
         log(ok ? "NetZone check passed" : "NetZone check FAILED")
         exit(ok ? 0 : 1)
     default:
         log("usage: NetZone check | server [--udp port] [--ws port] [--host ::] [--cert pem --key pem] [--token-key hex | --insecure-dev]"
-            + " | client <url> [--label name] [--expect n] [--token-key hex | --insecure-dev] | token --token-key hex [--server url] | fuzz [--seconds s | --packets n] [--seed n]")
+            + " | client <url> [--label name] [--expect n] [--token-key hex | --insecure-dev] | token --token-key hex [--server url] | fuzz [--seconds s | --packets n] [--seed n]"
+            + " | relevance [--clients 300] [--npcs 2000] [--seconds 20] [--warmup 5] [--map 1000] [--radius 100] [--bandwidth 6000] [--loss 0] [--no-relevance] [--json]")
     }
 } catch {
     fail("\(error)")

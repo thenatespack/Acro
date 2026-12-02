@@ -18,20 +18,41 @@ public struct Replicated: Component, Equatable, Sendable {
     public var priority: Float
     /// Quantized (about 14 bytes) or exact (41 bytes; for entities a client predicts).
     public var transform: NetTransformEncoding
+    /// Interest management (`NetServer.relevance`, docs/Networking.md "Interest management"):
+    /// how far from a client's viewpoint this entity is sent (meters); nil uses the server's
+    /// radius (100 m by default). Bigger for large bosses, siege objects, landmarks.
+    public var relevanceRadius: Float?
+    /// Sent to every client wherever it is (zone-wide objects, world bosses, weather).
+    public var alwaysRelevant: Bool
 
-    public init(components: [String] = [Transform.componentName], priority: Float = 1, transform: NetTransformEncoding = .quantized) {
+    public init(components: [String] = [Transform.componentName], priority: Float = 1, transform: NetTransformEncoding = .quantized,
+                relevanceRadius: Float? = nil, alwaysRelevant: Bool = false) {
         self.components = components
         self.priority = priority
         self.transform = transform
+        self.relevanceRadius = relevanceRadius
+        self.alwaysRelevant = alwaysRelevant
     }
 
-    private enum CodingKeys: String, CodingKey { case components, priority, transform }
+    private enum CodingKeys: String, CodingKey { case components, priority, transform, relevanceRadius, alwaysRelevant }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         components = try c.decode([String].self, forKey: .components)
         priority = try c.decodeIfPresent(Float.self, forKey: .priority) ?? 1
         transform = try c.decodeIfPresent(NetTransformEncoding.self, forKey: .transform) ?? .quantized
+        relevanceRadius = try c.decodeIfPresent(Float.self, forKey: .relevanceRadius)
+        alwaysRelevant = try c.decodeIfPresent(Bool.self, forKey: .alwaysRelevant) ?? false
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(components, forKey: .components)
+        try c.encode(priority, forKey: .priority)
+        try c.encode(transform, forKey: .transform)
+        // Only when set, so scene files without interest management stay as they were.
+        try c.encodeIfPresent(relevanceRadius, forKey: .relevanceRadius)
+        if alwaysRelevant { try c.encode(alwaysRelevant, forKey: .alwaysRelevant) }
     }
 }
 
@@ -46,9 +67,9 @@ public enum NetTransformEncoding: String, Codable, Sendable {
     case exact
 }
 
-/// Who a replicated component is meant for. Today every client receives every component an
-/// entity's `Replicated` lists; per-client filtering (interest management) is still to come and
-/// will read this to send `.owner` components only to the client that owns the entity.
+/// Who a replicated component is meant for. `NetServer` sends `.owner` components only to the
+/// client that owns the entity (its player entity, `NetServer.players`, or `NetServer.owners`);
+/// every other client gets the entity without them (the public subset, e.g. `VisibleStats`).
 public enum ReplicationAudience: String, Codable, Sendable {
     /// Any client may see it (health bars, nameplates).
     case everyone

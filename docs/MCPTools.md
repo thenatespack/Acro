@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 390 tools.
+named by its id (see README › Use the editor › AI control). 391 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -52,7 +52,7 @@ optional arguments.
 | `mob` | [`mob.get`](#mobget) |
 | `music` | [`music.edit`](#musicedit), [`music.exportMidi`](#musicexportmidi), [`music.exportWav`](#musicexportwav), [`music.generate`](#musicgenerate), [`music.get`](#musicget), [`music.importMidi`](#musicimportmidi), [`music.importSfz`](#musicimportsfz), [`music.importSoundFont`](#musicimportsoundfont), [`music.instruments`](#musicinstruments), [`music.new`](#musicnew), [`music.open`](#musicopen), [`music.play`](#musicplay), [`music.set`](#musicset), [`music.suggestChords`](#musicsuggestchords), [`music.useInstrument`](#musicuseinstrument) |
 | `navigation` | [`navigation.bake`](#navigationbake), [`navigation.overlay`](#navigationoverlay), [`navigation.query`](#navigationquery) |
-| `net` | [`net.overlay`](#netoverlay), [`net.setConditions`](#netsetconditions), [`net.start`](#netstart), [`net.stats`](#netstats), [`net.stop`](#netstop), [`net.view`](#netview) |
+| `net` | [`net.overlay`](#netoverlay), [`net.relevance`](#netrelevance), [`net.setConditions`](#netsetconditions), [`net.start`](#netstart), [`net.stats`](#netstats), [`net.stop`](#netstop), [`net.view`](#netview) |
 | `panel` | [`panel.close`](#panelclose), [`panel.dock`](#paneldock), [`panel.focus`](#panelfocus), [`panel.list`](#panellist), [`panel.open`](#panelopen), [`panel.popOut`](#panelpopout) |
 | `path` | [`path.edit`](#pathedit), [`path.flattenTerrain`](#pathflattenterrain), [`path.get`](#pathget), [`path.new`](#pathnew), [`path.open`](#pathopen), [`path.sample`](#pathsample), [`path.set`](#pathset) |
 | `physics` | [`physics.materialAt`](#physicsmaterialat) |
@@ -92,13 +92,14 @@ optional arguments.
 
 **Cast Ability**
 
-While playing: `caster` casts `ability` at `target` / `aim` through the same checks as game code (cost, cooldown, GCD, range, requirements, crowd control). Returns whether it started and why not. Step frames (play.step) to let casts finish; read the result with ability.state and ability.log.
+While playing: `caster` casts `ability` at `target` / `aim` through the same checks as game code (cost, cooldown, GCD, range, requirements, crowd control). Returns whether it started and why not. Step frames (play.step) to let casts finish; read the result with ability.state and ability.log. With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `caster`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
 
 Arguments:
 
 - `ability`: string
 - `aim?`: number[3] — [x, y, z]
 - `caster`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `client?`: integer
 - `rank?`: integer
 - `target?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
 
@@ -3037,10 +3038,11 @@ Result:
 
 **Equip Item** · _undoable_
 
-Equips the item at `from` (in `slot`, or the first fitting empty slot, else swapping with what is there), or with `unequip: "mainHand"` takes an item off (into `to` or the first free slot). Checks the item's slot kind, level (the `level` stat), classes (Inventory.characterClass) and `requires` condition; binds bind-on-equip items. Equipping adds the item's stats as Attributes modifiers (source "item:<instance id>"; broken items give none) and updates EquipmentVisuals (the item's .meshbuild attaches to its bone while playing). A two-hand weapon sends the off-hand item to the bags. Locations are "container:slot" ("0:3": the backpack's 4th slot; containers 1… are the bags in bag slots 1…) or an equipment slot name (head, neck, shoulders, back, chest, shirt, tabard, wrists, hands, waist, legs, feet, finger1, finger2, trinket1, trinket2, mainHand, offHand, ranged, bag1…). Undoable (one step; edit.undo reverts it).
+Equips the item at `from` (in `slot`, or the first fitting empty slot, else swapping with what is there), or with `unequip: "mainHand"` takes an item off (into `to` or the first free slot). Checks the item's slot kind, level (the `level` stat), classes (Inventory.characterClass) and `requires` condition; binds bind-on-equip items. Equipping adds the item's stats as Attributes modifiers (source "item:<instance id>"; broken items give none) and updates EquipmentVisuals (the item's .meshbuild attaches to its bone while playing). A two-hand weapon sends the off-hand item to the bags. With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. Locations are "container:slot" ("0:3": the backpack's 4th slot; containers 1… are the bags in bag slots 1…) or an equipment slot name (head, neck, shoulders, back, chest, shirt, tabard, wrists, hands, waist, legs, feet, finger1, finger2, trinket1, trinket2, mainHand, offHand, ranged, bag1…). Undoable (one step; edit.undo reverts it).
 
 Arguments:
 
+- `client?`: integer
 - `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
 - `from?`: string
 - `slot?`: string
@@ -3108,10 +3110,11 @@ Result:
 
 **Move Item** · _undoable_
 
-Moves `count` (default: the whole stack) of the item at `from` to `to`: into an empty slot (a split when it is part of the stack), onto a stack of the same item (merging up to the stack size), or swapping with what is there (whole stacks). An equipment slot as `to` equips; as `from` unequips. Without `to` and with a `count`, splits into the first free slot. `sort: true` merges stacks and orders the bags instead. Bags: a bag item in a bag slot (bag1…) adds a container; it can't leave while it holds items or go inside itself. Locations are "container:slot" ("0:3": the backpack's 4th slot; containers 1… are the bags in bag slots 1…) or an equipment slot name (head, neck, shoulders, back, chest, shirt, tabard, wrists, hands, waist, legs, feet, finger1, finger2, trinket1, trinket2, mainHand, offHand, ranged, bag1…). Undoable (one step; edit.undo reverts it).
+Moves `count` (default: the whole stack) of the item at `from` to `to`: into an empty slot (a split when it is part of the stack), onto a stack of the same item (merging up to the stack size), or swapping with what is there (whole stacks). An equipment slot as `to` equips; as `from` unequips. Without `to` and with a `count`, splits into the first free slot. `sort: true` merges stacks and orders the bags instead. Bags: a bag item in a bag slot (bag1…) adds a container; it can't leave while it holds items or go inside itself. With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. Locations are "container:slot" ("0:3": the backpack's 4th slot; containers 1… are the bags in bag slots 1…) or an equipment slot name (head, neck, shoulders, back, chest, shirt, tabard, wrists, hands, waist, legs, feet, finger1, finger2, trinket1, trinket2, mainHand, offHand, ranged, bag1…). Undoable (one step; edit.undo reverts it).
 
 Arguments:
 
+- `client?`: integer
 - `count?`: integer
 - `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
 - `expect?`: integer
@@ -4379,10 +4382,32 @@ Arguments:
 Result:
 
 - `active`: boolean
-- `clients`: [{connected: boolean, down: object, entities: integer, index: integer, up: object}]
+- `clients`: [{connected: boolean, down: object, entities: integer, index: integer, player?: entity id, services: [string], up: object}]
 - `overlay`: boolean
 - `replicatesAll`: boolean
 - `view`: string
+
+### `net.relevance`
+
+**Client Relevance**
+
+What `client` gets during network play (the network debugger): each entity in its view, closest first, with its name, distance from the viewpoint (m), why it is relevant ("radius", "always", "own", "relevantTo", "parent"; "everything" without interest management), the components it receives (owner-only ones only for the owner), its update interval by distance band and whether the client acknowledged it; plus the client's relevance stats (relevant count, spawns and despawns, entities dropped by the bandwidth budget or held by their band, snapshot bytes per second by component). `viewpoint` [x, y, z] moves the client's viewpoint (it follows the scene's camera otherwise). Turn interest management on with net.start {relevanceRadius}.
+
+Arguments:
+
+- `client`: integer
+- `limit?`: integer
+- `viewpoint?`: [number]
+
+Result:
+
+- `client`: integer
+- `entities`: [{acknowledged: boolean, components: [string], distance?: number, id: string, name?: string, reason: string, updateInterval: number}]
+- `radius?`: number
+- `relevance`: boolean
+- `stats`: {bytesByComponent: object, bytesPerSecondByComponent: object, droppedByBudget: integer, entered: integer, heldByRate: integer, lastDroppedByBudget: integer, left: integer, relevantEntities: integer}
+- `truncated`: boolean
+- `viewpoint?`: [number]
 
 ### `net.setConditions`
 
@@ -4402,7 +4427,7 @@ Arguments:
 Result:
 
 - `active`: boolean
-- `clients`: [{connected: boolean, down: object, entities: integer, index: integer, up: object}]
+- `clients`: [{connected: boolean, down: object, entities: integer, index: integer, player?: entity id, services: [string], up: object}]
 - `overlay`: boolean
 - `replicatesAll`: boolean
 - `view`: string
@@ -4411,21 +4436,25 @@ Result:
 
 **Play with Clients**
 
-Plays the scene as a server with `clients` client worlds (1-8, default 2) in this process, on a simulated network (`latencyMs` one way, `jitterMs`, `loss` and `duplicate` fractions; default perfect). Starts play mode if needed; each client loaded the scene as play started, so entities are matched by id, and what the server does reaches them as snapshots (30 Hz, interpolated 100 ms behind). Clients only display: systems, physics and input run on the server. `replicate`: "marked" sends entities with a Replicated component; "all" gives every entity with a Transform one (Transform, MeshRenderer, Name), also ones spawned later; "auto" (default) is "marked" when the scene has Replicated components, else "all". Restarts network play when it runs. Then: net.view, net.setConditions, net.stats; play.stop ends it.
+Plays the scene as a server with `clients` client worlds (1-8, default 2) in this process, on a simulated network (`latencyMs` one way, `jitterMs`, `loss` and `duplicate` fractions; default perfect). Starts play mode if needed; each client loaded the scene as play started, so entities are matched by id, and what the server does reaches them as snapshots (30 Hz, interpolated 100 ms behind). Clients only display: systems, physics and input run on the server. `replicate`: "marked" sends entities with a Replicated component; "all" gives every entity with a Transform one (Transform, MeshRenderer, Name), also ones spawned later; "auto" (default) is "marked" when the scene has Replicated components, else "all". `relevanceRadius` turns on interest management (each client gets the entities within that many meters of its viewpoint, its player or the scene's camera unless net.relevance sets one; 20/10/5 Hz by distance); `bandwidth` caps snapshot bytes per second per client. Restarts network play when it runs. Typed messages and the networked gameplay services (abilities, targeting, inventory, loot, vendors, quests) run on both sides as on a dedicated server (the game module's protocol, handlers and `netGameplay` configuration). Each client gets a player entity on the server as it connects: `players` (entity ids, in client order), else the scene's entities with an Inventory in order, else with `avatars: true` a spawned "Player N" cube (else it has none); the server adds the Inventory, Attributes, Caster, Target and Health it lacks. Tools act as a client with their `client` argument (quest.state, inventory.move, inventory.equip, target.set, ability.cast, vendor.trade). Then: net.view, net.setConditions, net.stats, net.relevance; play.stop ends it.
 
 Arguments:
 
+- `avatars?`: boolean
+- `bandwidth?`: integer
 - `clients?`: integer
 - `duplicate?`: number
 - `jitterMs?`: number
 - `latencyMs?`: number
 - `loss?`: number
+- `players?`: [entity id]
+- `relevanceRadius?`: number
 - `replicate?`: string
 
 Result:
 
 - `active`: boolean
-- `clients`: [{connected: boolean, down: object, entities: integer, index: integer, up: object}]
+- `clients`: [{connected: boolean, down: object, entities: integer, index: integer, player?: entity id, services: [string], up: object}]
 - `overlay`: boolean
 - `replicatesAll`: boolean
 - `view`: string
@@ -4434,15 +4463,15 @@ Result:
 
 **Network Stats** · _read-only_, _idempotent_
 
-Every connection's numbers during network play: for each client as the server sees it and as the client does, RTT (ms), loss (%), bytes in / out per second (last second) and in total, packets, snapshots, the last snapshot's size and deferred entities (server), the interpolation delay, what is buffered and starved frames (client), its replicated entities and those waiting for their parent; plus the simulated network's totals.
+Every connection's numbers during network play: for each client as the server sees it and as the client does, RTT (ms), loss (%), bytes in / out per second (last second) and in total, packets, snapshots, the last snapshot's size and deferred entities (server), the interpolation delay, what is buffered and starved frames (client), its replicated entities and those waiting for their parent; plus the simulated network's totals. The server's side is the network debugger: entities relevant to the client, changed entities dropped by the bandwidth budget, and snapshot bytes per second by component. net.relevance lists one client's entities.
 
 Arguments: none.
 
 Result:
 
-- `clients`: [{bufferedMs?: number, bufferedSnapshots?: integer, bytesIn: integer, bytesInPerSecond: number, bytesOut: integer, bytesOutPerSecond: number, connected: boolean, corrections?: integer, deferredEntities?: integer, entities?: integer, interpolationDelayMs?: number, lastCorrection?: number, lastSnapshotBytes?: integer, lossPercent: number, missingBaseline?: integer, name: string, packetsIn: integer, packetsOut: integer, reconciliations?: integer, rttMs?: number, snapshots: integer, starvedFrames?: integer, unresolvedParents?: integer}]
+- `clients`: [{bufferedMs?: number, bufferedSnapshots?: integer, bytesIn: integer, bytesInPerSecond: number, bytesOut: integer, bytesOutPerSecond: number, bytesPerSecondByComponent?: object, connected: boolean, corrections?: integer, deferredEntities?: integer, droppedByBudget?: integer, entities?: integer, interpolationDelayMs?: number, lastCorrection?: number, lastSnapshotBytes?: integer, lossPercent: number, missingBaseline?: integer, name: string, packetsIn: integer, packetsOut: integer, reconciliations?: integer, relevantEntities?: integer, rttMs?: number, snapshots: integer, starvedFrames?: integer, unresolvedParents?: integer}]
 - `network`: {bytesSent: integer, packetsDelivered: integer, packetsDropped: integer, packetsSent: integer}
-- `server`: [{bufferedMs?: number, bufferedSnapshots?: integer, bytesIn: integer, bytesInPerSecond: number, bytesOut: integer, bytesOutPerSecond: number, connected: boolean, corrections?: integer, deferredEntities?: integer, entities?: integer, interpolationDelayMs?: number, lastCorrection?: number, lastSnapshotBytes?: integer, lossPercent: number, missingBaseline?: integer, name: string, packetsIn: integer, packetsOut: integer, reconciliations?: integer, rttMs?: number, snapshots: integer, starvedFrames?: integer, unresolvedParents?: integer}]
+- `server`: [{bufferedMs?: number, bufferedSnapshots?: integer, bytesIn: integer, bytesInPerSecond: number, bytesOut: integer, bytesOutPerSecond: number, bytesPerSecondByComponent?: object, connected: boolean, corrections?: integer, deferredEntities?: integer, droppedByBudget?: integer, entities?: integer, interpolationDelayMs?: number, lastCorrection?: number, lastSnapshotBytes?: integer, lossPercent: number, missingBaseline?: integer, name: string, packetsIn: integer, packetsOut: integer, reconciliations?: integer, relevantEntities?: integer, rttMs?: number, snapshots: integer, starvedFrames?: integer, unresolvedParents?: integer}]
 - `time`: number
 
 ### `net.stop`
@@ -4456,7 +4485,7 @@ Arguments: none.
 Result:
 
 - `active`: boolean
-- `clients`: [{connected: boolean, down: object, entities: integer, index: integer, up: object}]
+- `clients`: [{connected: boolean, down: object, entities: integer, index: integer, player?: entity id, services: [string], up: object}]
 - `overlay`: boolean
 - `replicatesAll`: boolean
 - `view`: string
@@ -4474,7 +4503,7 @@ Arguments:
 Result:
 
 - `active`: boolean
-- `clients`: [{connected: boolean, down: object, entities: integer, index: integer, up: object}]
+- `clients`: [{connected: boolean, down: object, entities: integer, index: integer, player?: entity id, services: [string], up: object}]
 - `overlay`: boolean
 - `replicatesAll`: boolean
 - `view`: string
@@ -5648,11 +5677,12 @@ Result:
 
 **Quest State**
 
-While playing: a player's quest log (status and each objective's progress), what it turned in, its flags, every quest's status for it (unavailable, available, active, ready, failed, done) and its last quest events. With `op` it first acts as that player through the same World API a server runs: accept (quest, at npc or any giver in range), abandon, turnIn (quest, choice, at npc), share (to its loot group), event (name: a custom objective event), flag (name, on), interact (npc: credits interact / gather / deliver).
+While playing: a player's quest log (status and each objective's progress), what it turned in, its flags, every quest's status for it (unavailable, available, active, ready, failed, done) and its last quest events. With `op` it first acts as that player through the same World API a server runs: accept (quest, at npc or any giver in range), abandon, turnIn (quest, choice, at npc), share (to its loot group), event (name: a custom objective event), flag (name, on), interact (npc: credits interact / gather / deliver). With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. (ops accept, abandon, turnIn, share and interact; event and flag are server-side only).
 
 Arguments:
 
 - `choice?`: integer
+- `client?`: integer
 - `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
 - `name?`: string
 - `npc?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
@@ -6770,10 +6800,11 @@ Result:
 
 **Set Target**
 
-While playing: selects `target` (null clears) as the entity's target, or its focus target with `focus: true`, with the checks a server makes (a unit with Health, within 100 m). A hit on a child selects the unit it belongs to. Returns what target.get does.
+While playing: selects `target` (null clears) as the entity's target, or its focus target with `focus: true`, with the checks a server makes (a unit with Health, within 100 m). A hit on a child selects the unit it belongs to. Returns what target.get does (the server's). With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
 
 Arguments:
 
+- `client?`: integer
 - `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
 - `focus?`: boolean
 - `target?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
@@ -7981,11 +8012,12 @@ Result:
 
 **Trade with Vendor**
 
-While playing: trades as `entity` with `vendor` through the same World API a server runs for clients (one atomic edit of money and items): op offers (report only), buy (offer `index`, `count` purchases), sell (the item `at` a bag slot, `count` of it), buyback (`index` of the player's buyback list) or repair. Returns the result, the player's money, the offers with stock left, the buyback list and the repair cost.
+While playing: trades as `entity` with `vendor` through the same World API a server runs for clients (one atomic edit of money and items): op offers (report only), buy (offer `index`, `count` purchases), sell (the item `at` a bag slot, `count` of it), buyback (`index` of the player's buyback list) or repair. Returns the result, the player's money, the offers with stock left, the buyback list and the repair cost. With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
 
 Arguments:
 
 - `at?`: string
+- `client?`: integer
 - `count?`: integer
 - `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
 - `index?`: integer

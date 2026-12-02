@@ -10,6 +10,8 @@ import Foundation
 // net.setConditions {client: 2, latencyMs: 250, jitterMs: 40, loss: 0.1, duplicate: 0.02}
 // play.step {frames: 120}
 // net.stats                                  // RTT, loss, kbit/s, snapshot sizes, buffers
+// net.start {clients: 2, relevanceRadius: 40, bandwidth: 8000}
+// net.relevance {client: 1}                  // what client 1 gets: entities, distance, rate, bytes
 // net.view {target: "client 2"}              // the Game View shows client 2's world
 // view.screenshot {source: "game"}
 // play.stop                                  // ends network play too
@@ -18,7 +20,7 @@ import Foundation
 public enum EditorNetCommands {
     public static let all: [any EditorCommand.Type] = [
         NetStartCommand.self, NetStopCommand.self, NetViewCommand.self, NetSetConditionsCommand.self, NetStatsCommand.self,
-        NetOverlayCommand.self,
+        NetOverlayCommand.self, NetRelevanceCommand.self,
     ]
 }
 
@@ -71,6 +73,10 @@ public struct NetPlayClientState: Codable, Equatable, Sendable {
     /// Server to client, and client to server.
     public var down: NetLinkConditions
     public var up: NetLinkConditions
+    /// Its player entity on the server (and, by the same id, in its world), once connected.
+    public var player: EntityID?
+    /// The networked gameplay services it runs ("abilities", "targeting", "inventory", "loot", "vendors", "quests").
+    public var services: [String]
 }
 
 /// Network play's state, which the net commands return.
@@ -127,14 +133,29 @@ public enum NetStartCommand: EditorCommand {
         public var duplicate: Double?
         /// "auto" (default), "all" or "marked"; see the doc.
         public var replicate: EditorNetPlay.Replication?
+        /// Interest management: each client gets the entities within this many meters of its
+        /// viewpoint (omitted: everything to everyone).
+        public var relevanceRadius: Double?
+        /// Snapshot bytes per second per client (omitted: no budget).
+        public var bandwidth: Int?
+        /// The server-side player entity of each client, in client order (default: the scene's
+        /// entities with an Inventory, in order, then spawned "Player N" cubes).
+        public var players: [EntityID]?
+        /// Spawn a "Player N" cube for a client that no entity is left for (default false: it has no player).
+        public var avatars: Bool?
         public init(clients: Int? = nil, latencyMs: Double? = nil, jitterMs: Double? = nil, loss: Double? = nil, duplicate: Double? = nil,
-                    replicate: EditorNetPlay.Replication? = nil) {
+                    replicate: EditorNetPlay.Replication? = nil, relevanceRadius: Double? = nil, bandwidth: Int? = nil,
+                    players: [EntityID]? = nil, avatars: Bool? = nil) {
+            self.avatars = avatars
             self.clients = clients
             self.latencyMs = latencyMs
             self.jitterMs = jitterMs
             self.loss = loss
             self.duplicate = duplicate
             self.replicate = replicate
+            self.relevanceRadius = relevanceRadius
+            self.bandwidth = bandwidth
+            self.players = players
         }
     }
 
@@ -147,8 +168,18 @@ public enum NetStartCommand: EditorCommand {
         does reaches them as snapshots (30 Hz, interpolated 100 ms behind). Clients only display: systems, physics and \
         input run on the server. `replicate`: "marked" sends entities with a Replicated component; "all" gives every \
         entity with a Transform one (Transform, MeshRenderer, Name), also ones spawned later; "auto" (default) is \
-        "marked" when the scene has Replicated components, else "all". Restarts network play when it runs. \
-        Then: net.view, net.setConditions, net.stats; play.stop ends it.
+        "marked" when the scene has Replicated components, else "all". `relevanceRadius` turns on interest management \
+        (each client gets the entities within that many meters of its viewpoint, its player or the scene's camera unless \
+        net.relevance sets one; 20/10/5 Hz by distance); `bandwidth` caps snapshot bytes per second per client. \
+        Restarts network play when it runs. \
+        Typed messages and the networked gameplay services (abilities, targeting, inventory, loot, vendors, quests) \
+        run on both sides as on a dedicated server (the game module's protocol, handlers and `netGameplay` \
+        configuration). Each client gets a player entity on the server as it connects: `players` (entity ids, in \
+        client order), else the scene's entities with an Inventory in order, else with `avatars: true` a spawned \
+        "Player N" cube (else it has none); the \
+        server adds the Inventory, Attributes, Caster, Target and Health it lacks. Tools act as a client with their \
+        `client` argument (quest.state, inventory.move, inventory.equip, target.set, ability.cast, vendor.trade). \
+        Then: net.view, net.setConditions, net.stats, net.relevance; play.stop ends it.
         """
     public static func unavailableReason(in session: EditorSession) -> String? { nil }
     public static func run(_ arguments: Arguments, in session: EditorSession) throws -> NetPlayStateResult {
@@ -156,7 +187,15 @@ public enum NetStartCommand: EditorCommand {
         guard (1...8).contains(count) else { throw CommandError.failed("`clients` must be between 1 and 8") }
         let conditions = try NetLinkConditions.validated(latencyMs: arguments.latencyMs, jitterMs: arguments.jitterMs,
                                                          loss: arguments.loss, duplicate: arguments.duplicate)
-        session.startNetPlay(clients: count, conditions: conditions, replication: arguments.replicate ?? .auto)
+        if let radius = arguments.relevanceRadius, !(radius > 0 && radius <= 1e6) {
+            throw CommandError.failed("`relevanceRadius` must be between 0 and 1,000,000 meters")
+        }
+        if let bandwidth = arguments.bandwidth, bandwidth < 100 { throw CommandError.failed("`bandwidth` must be at least 100 bytes per second") }
+        let players = try (arguments.players ?? []).map { try session.world.require($0) }
+        let net = session.startNetPlay(clients: count, conditions: conditions, replication: arguments.replicate ?? .auto, players: players,
+                             avatars: arguments.avatars ?? false)
+        net.server.relevance = arguments.relevanceRadius.map { NetRelevanceSettings(radius: Float($0)) }
+        net.server.bandwidthLimit = arguments.bandwidth
         return session.netPlayState
     }
 }
@@ -261,7 +300,9 @@ public enum NetStatsCommand: EditorCommand {
         Every connection's numbers during network play: for each client as the server sees it and as the client does, \
         RTT (ms), loss (%), bytes in / out per second (last second) and in total, packets, snapshots, the last \
         snapshot's size and deferred entities (server), the interpolation delay, what is buffered and starved frames \
-        (client), its replicated entities and those waiting for their parent; plus the simulated network's totals.
+        (client), its replicated entities and those waiting for their parent; plus the simulated network's totals. \
+        The server's side is the network debugger: entities relevant to the client, changed entities dropped by the \
+        bandwidth budget, and snapshot bytes per second by component. net.relevance lists one client's entities.
         """
     public static let isReadOnly = true
     public static let isIdempotent = true
@@ -290,5 +331,85 @@ public enum NetOverlayCommand: EditorCommand {
         net.showsOverlay = arguments.enabled ?? !net.showsOverlay
         session.changed()
         return session.netPlayState
+    }
+}
+
+/// `net.relevance`'s result: what one client gets (the network debugger's per-client view).
+public struct NetRelevanceResult: Codable, Equatable, Sendable {
+    public struct Entity: Codable, Equatable, Sendable {
+        public var id: String
+        public var name: String?
+        public var distance: Double?
+        /// "radius", "always", "own", "relevantTo", "parent", or "everything" (no interest management).
+        public var reason: String
+        public var components: [String]
+        /// Seconds between updates for its distance band (0: every snapshot).
+        public var updateInterval: Double
+        public var acknowledged: Bool
+    }
+    public var client: Int
+    /// Interest management is on (net.start relevanceRadius) and its radius.
+    public var relevance: Bool
+    public var radius: Double?
+    public var viewpoint: [Double]?
+    public var stats: NetRelevanceStats
+    public var entities: [Entity]
+    /// Entities listed (the closest `limit`) out of `stats.relevantEntities`.
+    public var truncated: Bool
+}
+
+public enum NetRelevanceCommand: EditorCommand {
+    public struct Arguments: Codable, Equatable, Sendable {
+        /// The client (1...).
+        public var client: Int
+        /// Sets the client's viewpoint [x, y, z] (instead of the scene's camera); omitted: unchanged.
+        public var viewpoint: [Double]?
+        /// Entities listed at most, closest first (default 200).
+        public var limit: Int?
+        public init(client: Int, viewpoint: [Double]? = nil, limit: Int? = nil) {
+            self.client = client
+            self.viewpoint = viewpoint
+            self.limit = limit
+        }
+    }
+
+    public static let id: CommandID = "net.relevance"
+    public static let title = "Client Relevance"
+    public static let doc = """
+        What `client` gets during network play (the network debugger): each entity in its view, closest first, with \
+        its name, distance from the viewpoint (m), why it is relevant ("radius", "always", "own", "relevantTo", \
+        "parent"; "everything" without interest management), the components it receives (owner-only ones only for \
+        the owner), its update interval by distance band and whether the client acknowledged it; plus the client's \
+        relevance stats (relevant count, spawns and despawns, entities dropped by the bandwidth budget or held by \
+        their band, snapshot bytes per second by component). `viewpoint` [x, y, z] moves the client's viewpoint \
+        (it follows the scene's camera otherwise). Turn interest management on with net.start {relevanceRadius}.
+        """
+    public static func isAvailable(in session: EditorSession) -> Bool { session.netPlay != nil }
+    public static func unavailableReason(in session: EditorSession) -> String? { notNetPlaying }
+    public static func run(_ arguments: Arguments, in session: EditorSession) throws -> NetRelevanceResult {
+        guard let net = session.netPlay else { throw CommandError.failed(notNetPlaying) }
+        guard let client = net.client(arguments.client) else {
+            throw CommandError.failed("No client \(arguments.client): \(net.clients.map { "\($0.index)" }.joined(separator: ", "))")
+        }
+        guard let id = client.net.clientID else { throw CommandError.failed("Client \(arguments.client) isn't connected yet (play.step a few frames)") }
+        if let viewpoint = arguments.viewpoint {
+            guard viewpoint.count == 3, viewpoint.allSatisfy(\.isFinite) else { throw CommandError.failed("`viewpoint` is [x, y, z]") }
+            net.setViewpoint(Vec3(Float(viewpoint[0]), Float(viewpoint[1]), Float(viewpoint[2])), client: arguments.client)
+            session.changed()
+        }
+        let limit = max(1, arguments.limit ?? 200)
+        let server = net.server
+        let all = server.relevantEntities(of: id) ?? []
+        let world = session.world
+        let entities = all.prefix(limit).map { entry in
+            NetRelevanceResult.Entity(id: entry.id.description, name: world.entity(for: entry.id).flatMap { world.get(Name.self, for: $0)?.value },
+                                      distance: entry.distance.map { (Double($0) * 100).rounded() / 100 }, reason: entry.reason,
+                                      components: entry.components, updateInterval: entry.updateInterval, acknowledged: entry.acknowledged)
+        }
+        let viewpoint = server.viewpoints[id] ?? server.players[id].flatMap { world.get(Transform.self, for: $0)?.position }
+        return NetRelevanceResult(client: arguments.client, relevance: server.relevance != nil, radius: server.relevance.map { Double($0.radius) },
+                                  viewpoint: viewpoint.map { [Double($0.x), Double($0.y), Double($0.z)] },
+                                  stats: server.relevanceStats(for: id) ?? NetRelevanceStats(), entities: Array(entities),
+                                  truncated: all.count > limit)
     }
 }

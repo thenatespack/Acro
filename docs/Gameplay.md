@@ -5,6 +5,16 @@ Gameplay building blocks that live in `EngineScene/Gameplay` (components and wor
 interaction are described in [Tools.md](../Tools.md) ("Combat and interaction"); this page covers
 stats, abilities, targeting, threat and combat state, items, loot and vendors, MMO NPC behavior (aggro, leash, spawners, encounters), and quests with per-player phasing.
 
+**Networked play:** every service below has a server and a client over typed messages, and hosts
+make them all at once: a dedicated server (`DedicatedServer.gameplay`), GameRunner `--connect`,
+the exported/web client (`NetPlayerGame.gameplay`) and editor network play (`net.start`) each
+make a `NetGameplayServer` or `NetGameplayClient` (EngineNet/Net/GameplayNet.swift;
+[Networking.md](Networking.md#the-gameplay-bundle-enginenetnetgameplaynetswift), [Server.md](Server.md)).
+The server tells each client its player entity and gives `--avatars` characters an Inventory,
+Attributes, Caster, Target and Health; inventories and quest records persist in the server's
+`--save-slot`. A game module picks services, stores, rate limits and the starting kit, or opts
+out, with `GameModule.netGameplay` (ABI 1.7).
+
 ## Stats, attributes and modifiers (ACRO_NEEDS 7)
 
 An `Attributes` component gives an entity named stats (Strength, Agility, crit rating,
@@ -165,10 +175,11 @@ the values, and each says who it is for (`ReplicationScoped.replicationAudience`
   `visibility: everyone` and the pools marked `everyone` (health and power bars, nameplates, a
   target frame). The "attributes" system writes it from `Attributes`.
 
-List both in the entity's `Replicated.components` (with `Health` for health bars). Today every
-client receives everything replicated: per-client filtering is the interest-management item
-(ACRO_NEEDS 2), which will read `Replicated.audience(ofComponent:)` and send `.owner` components
-only to the owning client. A client without the stat table keeps the replicated values (an entity
+List both in the entity's `Replicated.components` (with `Health` for health bars). The server
+sends `.owner` components only to the client that owns the entity (ACRO_NEEDS 2,
+docs/Networking.md "Interest management"): set the player's entity in `NetServer.players` (the
+same as `NetServerMessages.players`) or other owned entities in `NetServer.owners`; an NPC's
+`Attributes` go to nobody, so clients see units through `VisibleStats`. A client without the stat table keeps the replicated values (an entity
 whose table can't be read is never recomputed); one with it computes the same values.
 
 `AttributesTests.serverAndClientAgreeAfterEquipBuffAndUnequip` runs a server and a client in
@@ -377,9 +388,11 @@ Execution is server-authoritative. `NetAbilityServer` (on a `NetServerMessages`)
 id, cast time and GCD, or refused with the `CastFailure`). After each world update its `update()`
 turns new log lines into events: `CastBarEvent` (start / success / failed / interrupted with the
 lockout / cancelled) and `AuraEvent` (applied / refreshed / removed, with stacks, durations, crowd
-control) to everyone, `CooldownEvent` to the caster's client, and every log line batched in one
-`CombatLogEvent`. An aura's stat modifiers reach clients with the replicated `Attributes`, health
-with `Health`.
+control) to the clients the unit is relevant to (everyone without `NetServer.relevance`),
+`CooldownEvent` to the caster's client, and the log lines batched in one `CombatLogEvent` per
+client with the lines about entities relevant to it. A client that gets a unit later (it comes
+into relevance) is sent its auras and the cast in progress. An aura's stat modifiers reach the
+owner with the replicated `Attributes`, everyone else through `VisibleStats`, health with `Health`.
 
 `NetAbilityClient` makes the client world a mirror (`abilities.isAuthority = false`: timers count
 down, nothing is applied). `cast(_:target:aim:)` checks the cast against the mirror (refusing at
@@ -547,9 +560,10 @@ target of target. `NetTargetClient.setTarget(_:focus:)` and `tab(eye:forward:)` 
 the client world (the target frame doesn't wait) and send a `TargetRequest`; `NetTargetServer`
 validates it with `world.setTarget` (a unit within `maxTargetDistance`) and replies `TargetReply`.
 The client keeps its selection over snapshots older than the request, and a refusal puts it back
-on the server's target. `NetTargetServer.update()` broadcasts an NPC's threat table when it changes
+on the server's target. `NetTargetServer.update()` sends an NPC's threat table when it changes
 (`ThreatListEvent`, at most every `threatInterval` 0.25 s per NPC; an empty one when it goes) and
-units entering and leaving combat (`CombatStateEvent`); `NetTargetClient` mirrors them
+units entering and leaving combat (`CombatStateEvent`) to the clients the unit is relevant to
+(with a catch-up when it enters a client's relevance); `NetTargetClient` mirrors them
 (`world.targeting.isAuthority = false`), so `threatList`, `threatVictim` and `isInCombat` work on
 clients for threat meters and combat indicators. Call `update()` on both after each frame, like
 the ability server and client.
@@ -721,9 +735,9 @@ number at or below the client's last one is refused as `duplicateRequest`; locat
 (accepted or the `ItemFailure`, the revision, items removed). After each change, and in
 `update()`, the owner alone gets an `InventoryUpdate`: the changed slots, or the whole inventory
 when the layout changed (a bag equipped) or on joining. Inventories are owner-only
-(`ReplicationAudience.owner`), but per-client snapshot filtering (ACRO_NEEDS 2) doesn't exist yet,
-so don't list `Inventory` in `Replicated.components`: the typed updates already reach only the
-owner. List `EquipmentVisuals` there so others see what a character wears.
+(`ReplicationAudience.owner`): since ACRO_NEEDS 2 snapshots send `Inventory` only to the owner,
+so listing it in `Replicated.components` is safe, but there is no need (the typed updates already
+reach the owner, in smaller pieces). List `EquipmentVisuals` there so others see what a character wears.
 
 `NetInventoryClient` sends requests (`move`, `split`, `equip`, `unequip`, `destroy`, `use`, `sort`,
 `drop`, `loot`), filling `expect` from its mirror, and writes the mirror (`inventory`) to its
@@ -1228,12 +1242,13 @@ Ilsa, turns in to Brann: the server, the store, the client's mirror and its inve
 (the pelts gone, buckler and pack in the bags, 950 xp, 250 reputation), and a replayed request is
 refused.
 
-**Agent playtests:** the playtest framework (docs/Playtesting.md) drives one in-process play
-session; it can't drive a networked one: playtest files record input, frames and assertions (no
-tool calls such as `quest.state`), and editor network play (`net.start`) has no
-`NetServerMessages`, so typed quest requests have nowhere to go. An agent can play quests in a
-play session with `quest.state` (it acts through the same World API the server runs), and the
-networked chain is the test above.
+**Agent playtests:** a playtest can drive editor network play (docs/Playtesting.md "Network
+play"): `tool` steps start it (`net.start`, a server and N clients in the editor, with the
+gameplay services on both sides) and send `quest.state` with `client: 1`, which goes as client
+1's `QuestRequest` to the server's `NetQuestServer`; `expect` checks the reply and the server's
+log. While a playtest records, an agent's `net.*` calls and in-play tool calls with `client` are
+recorded as such steps. `EditorNetPlayTests.aPlaytestDrivesNetworkPlayWithToolSteps` runs one.
+Headless (`GameRunner --playtest`) can't: it has no network play, so tool steps are errors there.
 
 ### Tools
 
@@ -1243,3 +1258,12 @@ totals, quest drops and expected kills, where its names are in the open scene), 
 (Wolf Cull, Pelts for Ilsa, Brann's Delivery, Errands, Escort, Daily Bounty) and while playing
 `quest.state` (a player's log, statuses, flags and events; acts as the player). See
 [MCPTools.md](MCPTools.md).
+
+**In network play** (`net.start`) the in-play tools act on the server's world (the authority) by
+default. With `client: N` these send that client's typed request and step play frames until the
+server answers: `quest.state` (accept, abandon, turnIn, share, interact), `inventory.move`,
+`inventory.equip`, `target.set`, `ability.cast`, `vendor.trade` (it opens the vendor window
+first). The entity must be that client's player (`net.start` and `net.view` return it as `clients[].player`). These stay
+server-side only: `inventory.give`, `inventory.remove`, `inventory.get`, `quest.state` event and
+flag ops, `loot.group`, `loot.state` (roll choices), `target.tab`, `target.click`, `threat.get`,
+`combat.state`, `ability.state`, `ability.log`, and the file tools.

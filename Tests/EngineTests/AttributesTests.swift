@@ -333,6 +333,8 @@ import Testing
                                                              VisibleStats.componentName]))
         serverWorld.ensureID(of: hero)
         let heroID = try #require(serverWorld.id(of: hero))
+        // The client's hero: its owner-only Attributes go to it (and to no other client).
+        server.owners[hero] = NetClientID(1)
 
         var time = 0.0
         func run(_ seconds: Double, _ body: () -> Void = {}) {
