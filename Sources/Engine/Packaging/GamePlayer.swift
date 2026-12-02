@@ -57,10 +57,21 @@ public enum GamePlayer {
         public var height: Int?
         /// `--version`: print the engine version and exit.
         public var version = false
+        /// `--connect <address>`: join a dedicated server as a client (`NetPlayerGame`):
+        /// `ws://host:7778`, `wss://host:7778` or `host:7777` (UDP, native only). Default: the
+        /// project's `runtime.network.serverURL`, else the game plays on its own.
+        public var connect: String?
+        /// `--offline`: ignore the project's server URL and play alone.
+        public var offline = false
+        /// `--bot`: with `--connect`, walk the avatar in a circle (tests).
+        public var bot = false
+        /// `--insecure`: accept a wss:// server's self-signed certificate (native only).
+        public var insecure = false
 
         public init() {}
 
-        public static let usage = "Usage: <game> [--pack <file.pack>] [--scene <path>] [--backend metal|vulkan|null] [--size <w>x<h>] [--version]"
+        public static let usage = "Usage: <game> [--pack <file.pack>] [--scene <path>] [--backend metal|vulkan|null] [--size <w>x<h>] "
+            + "[--connect ws://host:7778 | wss://host:7778 | host:7777] [--offline] [--bot] [--insecure] [--version]"
 
         /// Parses `arguments` (without the program name).
         public static func parse(_ arguments: [String]) throws -> Options {
@@ -74,6 +85,15 @@ public enum GamePlayer {
                 switch argument {
                 case "--pack": options.pack = try value(argument)
                 case "--version": options.version = true
+                case "--connect":
+                    let address = try value(argument)
+                    guard NetServerAddress(address) != nil else {
+                        throw GamePlayerError.badArguments("--connect takes ws://host:port, wss://host:port or host:port, not '\(address)'")
+                    }
+                    options.connect = address
+                case "--offline": options.offline = true
+                case "--bot": options.bot = true
+                case "--insecure": options.insecure = true
                 case "--scene": options.scene = try value(argument)
                 case "--backend":
                     let name = try value(argument)
@@ -166,7 +186,16 @@ public enum GamePlayer {
         if let warning = packVersionWarning(pack.manifest) { FileHandle.standardError.write(Data((warning + "\n").utf8)) }
         let assets = AssetDatabase(mounting: pack)
         self.assets = assets
-        let game = try makeGame(module: module, assets: assets, scene: options.scene)
+        let game: any Game
+        if let address = options.offline ? nil : options.connect ?? pack.manifest.runtime?.network?.serverURL, !address.isEmpty {
+            guard let server = NetServerAddress(address) else { throw GamePlayerError.badArguments("'\(address)' isn't a server address") }
+            let client = NetPlayerGame(module: module, assets: assets, server: server, scene: options.scene)
+            client.bot = options.bot
+            client.verifyCertificate = !options.insecure
+            game = client
+        } else {
+            game = try makeGame(module: module, assets: assets, scene: options.scene)
+        }
         var config = EngineConfig(title: module.name.isEmpty ? pack.manifest.name : module.name, showDebugOverlay: false)
         // The project's runtime settings, then the command line's size.
         pack.manifest.runtime?.apply(to: &config)

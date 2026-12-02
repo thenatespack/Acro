@@ -2005,12 +2005,28 @@ Verified: macOS (unit tests, `NetZone check`, the browser check with Playwright 
   on a Windows PC against a NetZone server with a browser connected would show it.
 - WebSocket is TCP: head-of-line blocking under loss. WebTransport (unreliable datagrams for
   browsers) is a follow-up that needs an HTTP/3 server (MsQuic / quiche, with the encrypted-transport card).
-- Games don't get it for free yet: the web player (`GamePlayerWeb`) has no connect option, and
-  `GameRunner --server` has no WebSocket port (and its networked runs are POSIX-only); a game wires
-  `MultiTransport` / `WebSocketClientTransport` itself, as NetZone does.
-- No permessage-deflate, no text messages, no WebSocket keep-alive pings from the server (a dead TCP
-  connection is noticed by NetServer's timeout; the server then still holds the socket until the OS
-  reports it closed). The server never closes a connection when NetServer drops its client.
+- ~~Games don't get it for free yet~~ Fixed: dedicated servers (`GameRunner --server`, exported
+  servers, the Docker image) take WebSocket clients on `--ws-port` (7778 by default; `--cert` / `--key`
+  for wss://) next to UDP in one world, `/healthz` counts clients per transport; exported players and
+  web builds join with `--connect` / `?server=` / `runtime.network.serverURL` (`NetPlayerGame`), and
+  `GameRunner --connect` takes `ws://` / `wss://`. Checked with `Spikes/WebNetClient/game-check.mjs`
+  (SampleGame: the Web export in Chromium and a native UDP bot see each other walk). GameRunner's
+  networked runs are still POSIX-only.
+- ~~No keep-alive pings; the server never closes a connection when NetServer drops its client~~ Fixed:
+  `NetTransport.closePeer` with `NetCloseReason` codes (kick 4001, timeout 4000, version mismatch 4002,
+  shutdown 1001, goodbye 1000), the closing handshake with a 2 s limit, `closeAll` + `drain` on shutdown,
+  pings both ways every 15 s with a 45 s idle timeout (data-based on the browser). Tests in
+  `NetTransportTests` and `DedicatedServerTests`.
+- No permessage-deflate, no text messages.
+- New: the web client can't send pings (browsers don't expose them), so a half-open connection on the
+  browser side is only found by its data idle timeout (45 s) or NetClient's own 5 s timeout.
+- New: a client the server denies (`serverFull`) closes its own WebSocket (NetClient gives up); the
+  server doesn't close it from its side (the deny is in the handshake code, left alone for the
+  encryption work), so a misbehaving client that never closes is only dropped by the 45 s idle
+  timeout if it also stops answering pings.
+- New: the stock web client (`NetPlayerGame`) is an avatar viewer: no camera follow, no client-side
+  prediction, no reconnect, no in-game server picker or lobby; the project setting isn't in the
+  editor's Settings window yet (Project.json or MCP `settings.setProject`).
 - A native wss client verifies against OpenSSL's default trust store, which on macOS (Homebrew) may
   differ from the system keychain.
 - Safari / Firefox weren't run against the WebSocket server (Chromium only); the WebNetClient wasm
@@ -2071,8 +2087,13 @@ on the null backend). Measured: the arm64 image (318 MB) in Docker with no GPU, 
 disconnecting and reconnecting (4 sessions), then a 10-minute idle soak: CPU 0.9% mean of one core,
 memory flat (container 6-7 MiB, RSS 34.2 MB), 20.0 ticks/s, 0 overruns, healthy, graceful stop
 exit 0.
+Since the WebSocket follow-up: `--ws-port` (7778 by default, `--no-ws`), `--cert` / `--key` (wss://),
+`--ws-ping`; `/healthz` `clientsByTransport`; the Dockerfile exposes 7778/tcp; WebSocket clients get
+a close frame when dropped or on shutdown; web builds and exported players join with `--connect` /
+`?server=` / `runtime.network.serverURL`.
 Not done: the 24-hour run on a real $20 VPS (commands in docs/Server.md); lobbies / matchmaking /
-relays (rest of 8B); Windows servers (no Winsock) and IPv6; scene switching on a running server;
+relays (rest of 8B); Windows servers (the transports are on Winsock, the server loop is POSIX-only); the Docker image's
+WebSocket port wasn't run in Docker for this change (the Dockerfile's EXPOSE and the README are unit-checked); scene switching on a running server;
 textures are still cooked into the server pack (as imported, never loaded); no Prometheus metrics,
 no TLS or auth on the health endpoint; avatars are a stock cube character (GameRunner clients
 don't predict them); editor network play doesn't use `DedicatedServer` or the module's message

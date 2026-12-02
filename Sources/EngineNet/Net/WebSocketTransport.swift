@@ -79,6 +79,16 @@ final class WebSocketStream {
     var phase: Phase
     let created = monotonicSeconds()
     var failure: String?
+    /// When bytes last arrived (any frame, pongs included), and when the last ping went out.
+    var lastReceived = monotonicSeconds()
+    var lastPingSent = monotonicSeconds()
+    /// When this side sent its close frame (it then waits for the peer's, at most `closeWait`).
+    var closingSince: Double?
+    /// Close the socket as soon as the queued bytes are written (an HTTP refusal, or the
+    /// answer to the peer's close frame) instead of waiting for the peer's close frame.
+    var closeAfterFlush = false
+    /// Seconds to wait for the peer's close frame (or its hang-up) after sending ours.
+    static let closeWait = 2.0
     var reader: WebSocketProtocol.FrameReader
     /// Bytes before the upgrade finished (the HTTP request or answer).
     var header: [UInt8] = []
@@ -126,7 +136,7 @@ final class WebSocketStream {
         }
         outbound.removeAll(keepingCapacity: true)
         outboundStart = 0
-        if phase == .closing { close() }
+        if phase == .closing && closeAfterFlush { close() }
     }
 
     /// Reads what arrived (up to 1 MB per poll); nil once the peer closed.
@@ -135,7 +145,9 @@ final class WebSocketStream {
         while bytes.count < 1 << 20 {
             let result = scratch.withUnsafeMutableBytes { raw in tls?.read(into: raw) ?? socket.receive(into: raw) }
             switch result {
-            case .bytes(let count): bytes += scratch[0..<count]
+            case .bytes(let count):
+                bytes += scratch[0..<count]
+                lastReceived = monotonicSeconds()
             case .wouldBlock: return bytes
             case .closed: return bytes.isEmpty ? nil : bytes
             }
@@ -155,15 +167,74 @@ final class WebSocketStream {
         }
     }
 
-    /// Sends a close frame (when open) and closes once it's written.
+    /// Starts the closing handshake: sends a close frame with `code` and `reason` (when open),
+    /// then waits for the peer's close frame or hang-up (at most `closeWait`) before closing
+    /// the socket. Not open yet: closes at once. Already closing: nothing more to do.
     func close(code: UInt16, reason: String) {
+        if phase == .closing || phase == .closed { return }
         guard phase == .open else {
             close()
             return
         }
+        // Control frames carry at most 125 bytes: the code and 123 of reason.
+        var text = reason
+        while text.utf8.count > 123 { text.removeLast() }
         let mask: [UInt8]? = isServer ? nil : WebSocketClientTransport.randomBytes(4)
         phase = .closing
-        queue(WebSocketProtocol.frame(.close, WebSocketProtocol.closePayload(code: code, reason: reason), maskKey: mask))
+        closingSince = monotonicSeconds()
+        queue(WebSocketProtocol.frame(.close, WebSocketProtocol.closePayload(code: code, reason: text), maskKey: mask))
+    }
+
+    /// Answers the peer's close frame with the same code, then closes the socket once that is written.
+    func answerClose(code: UInt16?) {
+        closeAfterFlush = true
+        if phase == .open {
+            close(code: code ?? 1000, reason: "")
+        } else {
+            close()
+        }
+        flush()
+    }
+
+    /// Sends a ping when `interval` has passed since the last; closes with code 4000 when
+    /// nothing (data, pong) arrived for `timeout`. Returns whether the peer timed out and
+    /// whether a ping went out.
+    func keepAlive(now: Double, interval: Double?, timeout: Double?) -> (timedOut: Bool, pinged: Bool) {
+        guard phase == .open else { return (false, false) }
+        if let timeout, now - lastReceived > timeout {
+            failure = failure ?? "no answer for \(Int(now - lastReceived)) s (keep-alive timeout)"
+            close(code: NetCloseReason.timedOut.code, reason: NetCloseReason.timedOut.reason)
+            return (true, false)
+        }
+        if let interval, now - lastPingSent >= interval {
+            lastPingSent = now
+            let mask: [UInt8]? = isServer ? nil : WebSocketClientTransport.randomBytes(4)
+            queue(WebSocketProtocol.frame(.ping, [], maskKey: mask))
+            return (false, true)
+        }
+        return (false, false)
+    }
+
+    /// While closing: reads until the peer's close frame or hang-up, or `closeWait` passed.
+    func pollClosing(now: Double) {
+        guard phase == .closing else { return }
+        flush()
+        guard phase == .closing else { return }
+        if !closeAfterFlush {
+            if let bytes = readAvailable() {
+                reader.append(bytes)
+                while let event = try? reader.next() {
+                    if case .close = event {
+                        close()
+                        return
+                    }
+                }
+            } else {
+                close()
+                return
+            }
+        }
+        if now - (closingSince ?? now) > Self.closeWait { close() }
     }
 
     func fail(_ why: String) {
@@ -202,6 +273,12 @@ public final class WebSocketServerTransport: NetTransport {
     public var handshakeTimeout: Double = 10
     /// The path clients must ask for (nil: any).
     public var path: String?
+    /// Seconds between keep-alive pings to each open connection (nil: none). Browsers answer
+    /// pings on their own, so this finds dead connections whatever runs on the other side.
+    public var pingInterval: Double? = 15
+    /// A connection that sent nothing (data or pong) for this long is closed (code 4000,
+    /// "timed out"); nil: never.
+    public var idleTimeout: Double? = 45
 
     public struct Stats: Equatable, Sendable {
         public var accepted = 0
@@ -210,6 +287,11 @@ public final class WebSocketServerTransport: NetTransport {
         public var closed = 0
         public var messagesIn = 0
         public var messagesOut = 0
+        public var pingsSent = 0
+        /// Connections closed because they stopped answering (`idleTimeout`).
+        public var timedOut = 0
+        /// Connections the layer above closed (`closePeer`: NetServer dropped or kicked the client).
+        public var closedByServer = 0
     }
     public private(set) var stats = Stats()
     /// Why connections were refused or dropped, newest last (kept short).
@@ -251,7 +333,47 @@ public final class WebSocketServerTransport: NetTransport {
 
     /// Closes a connection (with a close frame when it's open).
     public func close(_ peer: PeerID, reason: String = "") {
-        connections[peer]?.close(code: 1000, reason: reason)
+        closePeer(peer, reason: NetCloseReason(code: 1000, reason: reason))
+    }
+
+    /// Closes `peer`'s connection: a close frame with `reason`'s code, then the socket once the
+    /// client answers (or after 2 s); its state is freed by the next `receive`.
+    public func closePeer(_ peer: PeerID, reason: NetCloseReason) {
+        guard let stream = connections[peer], stream.phase != .closing, stream.phase != .closed else { return }
+        stats.closedByServer += 1
+        stream.close(code: reason.code, reason: reason.reason)
+    }
+
+    /// Closes every connection with `reason` (a graceful shutdown: `.shutdown`).
+    public func closeAll(reason: NetCloseReason) {
+        for peer in connections.keys { closePeer(peer, reason: reason) }
+    }
+
+    /// Connections not fully closed yet (open, handshaking or closing).
+    public var connectionCount: Int { connections.count }
+
+    /// Polls until every connection is closed or `timeout` seconds passed (datagrams that
+    /// arrive meanwhile are dropped): after `closeAll`, before the process exits, so the close
+    /// frames go out and clients see a clean close. True when all are closed.
+    @discardableResult
+    public func drain(timeout: Double = 2) -> Bool {
+        let end = monotonicSeconds() + timeout
+        while !connections.isEmpty && monotonicSeconds() < end {
+            _ = receive()
+            if !connections.isEmpty { NetSocket.pause(milliseconds: 5) }
+        }
+        let clean = connections.isEmpty
+        // Whatever didn't answer in time is cut off.
+        for stream in connections.values { stream.close() }
+        stats.closed += connections.count
+        connections.removeAll()
+        remoteAddresses.removeAll()
+        return clean
+    }
+
+    deinit {
+        for stream in connections.values { stream.close() }
+        listener.close()
     }
 
     public func receive() -> [NetDatagram] {
@@ -259,7 +381,14 @@ public final class WebSocketServerTransport: NetTransport {
         var received: [NetDatagram] = []
         let now = monotonicSeconds()
         for (peer, stream) in connections {
+            if stream.phase == .closing {
+                stream.pollClosing(now: now)
+                continue
+            }
             poll(stream, peer: peer, now: now, into: &received)
+            let alive = stream.keepAlive(now: now, interval: pingInterval, timeout: idleTimeout)
+            if alive.timedOut { stats.timedOut += 1 }
+            if alive.pinged { stats.pingsSent += 1 }
         }
         for (peer, stream) in connections where stream.phase == .closed {
             if let failure = stream.failure { note("\(remoteAddresses[peer].map(String.init(describing:)) ?? "\(peer)"): \(failure)") }
@@ -347,7 +476,7 @@ public final class WebSocketServerTransport: NetTransport {
                 case .ping(let payload): stream.queue(WebSocketProtocol.frame(.pong, payload))
                 case .pong: break
                 case .close(let code, _):
-                    stream.close(code: code ?? 1000, reason: "")
+                    stream.answerClose(code: code)
                 }
             }
         } catch WebSocketProtocol.FrameError.tooBig {
@@ -361,6 +490,7 @@ public final class WebSocketServerTransport: NetTransport {
         stats.refused += 1
         note(why)
         stream.phase = .closing
+        stream.closeAfterFlush = true
         stream.queue(WebSocketProtocol.errorResponse(status: status, message: why))
     }
 
@@ -398,7 +528,15 @@ public final class WebSocketClientTransport: NetTransport {
     public let url: WebSocketURL
     /// A connection not open after this long is given up.
     public var connectTimeout: Double = 10
+    /// Seconds between keep-alive pings to the server (nil: none).
+    public var pingInterval: Double? = 15
+    /// Close the connection (code 4000, "timed out") when the server sent nothing, pongs
+    /// included, for this long; nil: never.
+    public var idleTimeout: Double? = 45
     public private(set) var state: State = .connecting
+    /// The code and reason of the close, once closed (the server's close frame, or this side's).
+    public private(set) var closeCode: Int?
+    public private(set) var closeReason = ""
 
     private let stream: WebSocketStream
     private let key: String
@@ -454,11 +592,31 @@ public final class WebSocketClientTransport: NetTransport {
 
     /// Closes the connection (a close frame, then the socket).
     public func close() {
-        stream.close(code: 1000, reason: "")
-        if case .closed = state {} else { state = .closed("closed") }
+        closePeer(server, reason: .normal)
     }
 
+    /// Closes the connection with `reason` (NetClient calls this when it disconnects or gives
+    /// up). The closing handshake finishes in later `send` / `receive` polls (or `deinit`).
+    public func closePeer(_ peer: PeerID, reason: NetCloseReason) {
+        guard peer == server else { return }
+        if closeCode == nil, stream.phase == .open {
+            closeCode = Int(reason.code)
+            closeReason = reason.reason
+        }
+        stream.close(code: reason.code, reason: reason.reason)
+        stream.flush()
+        if case .closed = state {} else { state = .closed("closed (\(reason))") }
+    }
+
+    /// Whether the socket is fully closed (after the closing handshake).
+    public var isSocketClosed: Bool { stream.phase == .closed }
+
     private func pump() {
+        if stream.phase == .closing {
+            stream.pollClosing(now: monotonicSeconds())
+            finish()
+            return
+        }
         if case .closed = state { return }
         if stream.phase == .connecting {
             switch stream.socket.connectState {
@@ -504,6 +662,10 @@ public final class WebSocketClientTransport: NetTransport {
                 stream.fail("the server closed the connection")
             }
             readFrames()
+            if stream.keepAlive(now: monotonicSeconds(), interval: pingInterval, timeout: idleTimeout).timedOut {
+                if closeCode == nil { (closeCode, closeReason) = (Int(NetCloseReason.timedOut.code), NetCloseReason.timedOut.reason) }
+                state = .closed("timed out: the server sent nothing for \(Int(idleTimeout ?? 0)) s")
+            }
         }
         stream.flush()
         finish()
@@ -517,7 +679,11 @@ public final class WebSocketClientTransport: NetTransport {
                 case .text, .pong: break
                 case .ping(let payload): stream.queue(WebSocketProtocol.frame(.pong, payload, maskKey: Self.randomBytes(4)))
                 case .close(let code, let reason):
-                    stream.close(code: code ?? 1000, reason: "")
+                    if closeCode == nil {
+                        closeCode = code.map(Int.init)
+                        closeReason = reason
+                    }
+                    stream.answerClose(code: code)
                     state = .closed("the server closed the connection (\(code.map(String.init) ?? "no code")\(reason.isEmpty ? "" : ": \(reason)"))")
                 }
             }

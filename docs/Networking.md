@@ -144,7 +144,7 @@ replication and the reliable message channel are unchanged on all of them.
 | Transport | Where | Notes |
 |---|---|---|
 | `UDPTransport` | macOS, Linux, Windows | Non-blocking UDP. `NetSocket.swift` is the only file with socket calls (BSD sockets or Winsock: `WSAStartup`, `ioctlsocket(FIONBIO)`, `SIO_UDP_CONNRESET` off so an ICMP "port unreachable" doesn't fail later receives). Bind `::` (`UDPTransport.dualStack`) for one socket serving IPv6 and IPv4 peers (IPV6_V6ONLY off; IPv4 peers show up unmapped), `::1` / `127.0.0.1` for one family. `peer(host:port:)` takes numeric addresses (`[::1]`, `fe80::1%4`) and host names (getaddrinfo). |
-| `WebSocketServerTransport` | server (macOS, Linux, Windows) | A TCP listener in the server's process (dual-stack by default) that upgrades HTTP requests to WebSocket (RFC 6455) and treats each binary message as one datagram. ws://, or wss:// with a `NetTLSCertificate` (PEM chain + key). Caps: `maxConnections` (1024), `handshakeTimeout` (10 s), 1 MB of unsent data per connection (a slower reader is dropped), messages over 1200 bytes ignored, optional `path`. Non-upgrade requests get 400 / 404. |
+| `WebSocketServerTransport` | server (macOS, Linux, Windows) | A TCP listener in the server's process (dual-stack by default) that upgrades HTTP requests to WebSocket (RFC 6455) and treats each binary message as one datagram. ws://, or wss:// with a `NetTLSCertificate` (PEM chain + key). Caps: `maxConnections` (1024), `handshakeTimeout` (10 s), 1 MB of unsent data per connection (a slower reader is dropped), messages over 1200 bytes ignored, optional `path`. Non-upgrade requests get 400 / 404. Keep-alive pings every `pingInterval` (15 s), `idleTimeout` (45 s). |
 | `WebSocketClientTransport` | browsers (WebAssembly), and natively | In a WebAssembly build it is the browser's `WebSocket` through JavaScriptKit (`WebSocketClientTransport+Web.swift`); natively the same protocol over a TCP / TLS socket (tests, tools, desktop clients behind UDP-blocking firewalls). Datagrams sent while connecting are queued (newest 64). `server` is the peer to give `NetClient`. |
 | `MultiTransport` | server | Several transports as one, so one `NetServer` takes UDP and WebSocket clients into the same world. Peer ids pack the inner id and the transport index. |
 
@@ -173,19 +173,41 @@ let client = NetClient(world: world, transport: transport, server: transport.ser
   loss. **WebTransport** (HTTP/3 datagrams, unreliable) would fix that for browsers; it needs a QUIC /
   HTTP/3 server (MsQuic or quiche), so it waits for the encrypted-transport card (phase 5). No
   permessage-deflate (snapshots are already zlib-compressed where it pays).
+- **Closing** (`NetTransport.closePeer(_:reason:)`, a no-op for datagram transports): when NetServer drops
+  a client (`remove`: timeout, kick, the client's goodbye) the WebSocket server sends a close frame with a
+  `NetCloseReason` code, waits up to 2 s for the client's answer (or hang-up), closes the TCP / TLS
+  connection and frees its state. Codes: 1000 `disconnected` (the client said goodbye), 1001 `server
+  shutting down`, 1013 `server full`, 4000 `timed out`, 4001 `kicked`, 4002 `update required` (typed-message
+  protocol version mismatch: `NetServer.disconnect(_:close:)`). A NetClient that disconnects or gives up
+  closes its WebSocket the same way (`NetClient.disconnect(close:)`). `closeAll(reason:)` + `drain(timeout:)`
+  close every connection before a server exits (DedicatedServer's shutdown does). The clients keep the code
+  and reason (`closeCode`, `closeReason`).
+- **Keep-alive**: the server pings every open connection every `pingInterval` (15 s) and closes one that
+  sent nothing, pongs included, for `idleTimeout` (45 s) with 4000; the native client does the same towards
+  the server. Browsers answer pings themselves and can't send any, so the web client's idle check is on data
+  (`idleTimeout`, 45 s; NetServer sends a keep-alive packet every 0.1 s anyway). NetServer's own 5 s timeout
+  still notices a silent client first; the pings find dead TCP connections that never became clients, and
+  free the socket instead of holding it until the OS gives up.
 - **Checks**: `NetTransportTests` (addresses and layouts, SHA-1 / base64 / handshake / frames, UDP over
   `::1`, a dual-stack server with IPv4 and IPv6 clients, one NetServer with a UDP and a WebSocket client,
   HTTP refusals, wss:// with a self-signed certificate including a rejected untrusted one and a plain client
-  on the TLS port). `swift run NetZone check`: a server on UDP + WebSocket and four clients (UDP and
+  on the TLS port; close frames for kicked, timed-out and wrong-version clients, a client's own goodbye,
+  `closeAll` + `drain`, keep-alive pings and idle timeouts both ways, `NetServerAddress` parsing). `swift run NetZone check`: a server on UDP + WebSocket and four clients (UDP and
   WebSocket over IPv4 and IPv6 loopback) that must each see the three others walk; Windows CI runs it.
   `Spikes/WebNetClient/check.mjs`: the native `NetZone server`, a native UDP client over `[::1]` and the
   WebNetClient wasm in Playwright's Chromium (ws:// over `[::1]`, then wss:// with a self-signed
-  certificate) see each other walk.
+  certificate) see each other walk. `Spikes/WebNetClient/game-check.mjs` does the same for games: a
+  GameRunner `--server --avatars`, a game's Web export joining with `?server=` and a GameRunner UDP bot
+  (docs/Server.md "Web and native game clients").
 - **Tools**: `NetZone server [--udp 7777] [--ws 7778] [--cert chain.pem --key key.pem]`,
   `NetZone client udp://host:7777 | ws://host:7778/ | wss://host:7778/ [--label name] [--expect n] [--insecure]`;
-  the web client page takes `?server=wss://...&label=...`. `GameRunner --server` now binds `::` by default
-  and `--connect` takes `[::1]:7777` or host names (UDP only; GameRunner has no WebSocket option and its
-  networked runs are still POSIX-only).
+  the web client page takes `?server=wss://...&label=...`. Games: `GameRunner --server` and exported servers
+  bind `::` and take WebSocket clients on `--ws-port` (7778 by default; `--cert` / `--key` for wss://,
+  `--no-ws` to turn it off) next to UDP in one world (docs/Server.md); `GameRunner --connect` takes
+  `host:port` / `[::1]:7777` (UDP) or `ws://` / `wss://` URLs (`--insecure` for self-signed certificates),
+  parsed by `NetServerAddress`, whose `clientTransport()` opens the right transport; exported players take
+  the same `--connect`, and web builds `?server=wss://host:7778` or the project's
+  `runtime.network.serverURL` (`NetPlayerGame`). GameRunner's networked runs are still POSIX-only.
 
 Measured (macOS, loopback, debug builds): `NetZone check` converges in 0.6 s (each client sees the others
 walk 2 m); the browser and the native client see each other within about a second of connecting, over

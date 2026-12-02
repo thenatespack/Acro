@@ -33,6 +33,51 @@ public struct NetDatagram: Sendable {
 public protocol NetTransport: AnyObject {
     func send(_ bytes: [UInt8], to peer: PeerID)
     func receive() -> [NetDatagram]
+    /// The layer above is done with `peer` (NetServer dropped or kicked its client, a NetClient
+    /// disconnected): a connection-based transport (WebSocket) closes the connection with
+    /// `reason` and frees its state. Datagram transports have nothing to close (the default).
+    func closePeer(_ peer: PeerID, reason: NetCloseReason)
+}
+
+extension NetTransport {
+    public func closePeer(_ peer: PeerID, reason: NetCloseReason) {}
+}
+
+/// Why a connection is closed, as a WebSocket close code (RFC 6455 section 7.4; 4000-4999 are
+/// the application's) and a short reason the other side can show.
+public struct NetCloseReason: Equatable, Sendable, CustomStringConvertible {
+    public var code: UInt16
+    public var reason: String
+
+    public init(code: UInt16, reason: String) {
+        self.code = code
+        self.reason = reason
+    }
+
+    /// The other side said goodbye (1000).
+    public static let normal = NetCloseReason(code: 1000, reason: "disconnected")
+    /// The server is shutting down (1001, "going away").
+    public static let shutdown = NetCloseReason(code: 1001, reason: "server shutting down")
+    /// The server is full (1013, "try again later").
+    public static let serverFull = NetCloseReason(code: 1013, reason: "server full")
+    /// Nothing arrived for too long: NetServer's / NetClient's timeout, or unanswered keep-alive pings.
+    public static let timedOut = NetCloseReason(code: 4000, reason: "timed out")
+    /// The server disconnected the client (`NetServer.disconnect`).
+    public static let kicked = NetCloseReason(code: 4001, reason: "kicked")
+    /// The client's typed-message protocol version isn't the server's (`NetServerMessages`).
+    public static let updateRequired = NetCloseReason(code: 4002, reason: "update required")
+
+    /// The close that goes with a NetServer / NetClient disconnect reason.
+    public init(_ reason: NetDisconnectReason) {
+        switch reason {
+        case .requested: self = .normal
+        case .timedOut, .connectTimedOut: self = .timedOut
+        case .serverFull: self = .serverFull
+        case .kicked: self = .kicked
+        }
+    }
+
+    public var description: String { "\(code) \(reason)" }
 }
 
 public enum NetLimits {

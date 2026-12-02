@@ -11,7 +11,8 @@ import Foundation
 //       systems (and physics, when the world has colliders) at a fixed tick (20 Hz by default),
 //       a snapshot per tick, `GET /healthz` on the health port, graceful shutdown on SIGTERM /
 //       SIGINT, one log line per event (text here by default; the exported server logs JSON).
-//   GameRunner SampleGame --connect 127.0.0.1:7777 [--headless] [--bot]
+//       It takes WebSocket clients (browsers) on --ws-port (7778 by default; wss:// with --cert / --key).
+//   GameRunner SampleGame --connect 127.0.0.1:7777 | ws://127.0.0.1:7778 | wss://host:7778 [--insecure] [--headless] [--bot]
 //       a client: a window showing the replicated world, with the network stats in the debug
 //       overlay (` toggles it); --headless prints them instead; --bot (headless) walks the
 //       character the server gives it (`--avatars`) in a circle and reports how far it moved.
@@ -25,7 +26,7 @@ import Foundation
 // stops either side after that many seconds (for scripts and tests).
 
 struct NetRunOptions {
-    enum Role { case server, client(host: String, port: UInt16) }
+    enum Role { case server, client(NetServerAddress) }
     enum Replication: String { case auto, all, marked }
     var role: Role
     var port: UInt16 = 7777
@@ -37,6 +38,8 @@ struct NetRunOptions {
     var server = DedicatedServerOptions()
     /// Headless client: walk the server-given character (`--bot`).
     var bot = false
+    /// Check a wss:// server's certificate (`--insecure` turns it off, for self-signed ones).
+    var verifyCertificate = true
 }
 
 @MainActor
@@ -79,8 +82,7 @@ enum NetRun {
         var serverOptions = options.server
         serverOptions.replication = DedicatedServerOptions.Replication(rawValue: options.replication.rawValue) ?? .auto
         if let duration = options.duration { serverOptions.duration = duration }
-        let transport = serverOptions.host == "::" ? try UDPTransport.dualStack(port: serverOptions.port)
-            : try UDPTransport(host: serverOptions.host, port: serverOptions.port)
+        let transport = try DedicatedServer.makeTransport(options: serverOptions)
         let server = DedicatedServer(world: world, transport: transport, options: serverOptions, name: module.name,
                                      scene: sceneURL?.lastPathComponent, log: log,
                                      protocolVersion: module.netProtocolVersion ?? 1, registerMessages: module.registerServerMessages)
@@ -89,9 +91,8 @@ enum NetRun {
 
     // MARK: Client
 
-    static func makeClient(world: World, host: String, port: UInt16) throws -> NetClient {
-        let transport = try UDPTransport.dualStack()
-        let server = try transport.peer(host: host, port: port)
+    static func makeClient(world: World, server address: NetServerAddress, verifyCertificate: Bool) throws -> NetClient {
+        let (transport, server) = try address.clientTransport(verifyCertificate: verifyCertificate)
         let client = NetClient(world: world, transport: transport, server: server)
         // Three snapshots at a dedicated server's 20 Hz (the 0.1 s default is three at 30 Hz).
         client.interpolationDelay = 0.15
@@ -107,12 +108,12 @@ enum NetRun {
     }
 
     /// A client without a window: prints its stats every two seconds.
-    static func runHeadlessClient(module: GameModule, sceneURL: URL?, host: String, port: UInt16, options: NetRunOptions) throws {
+    static func runHeadlessClient(module: GameModule, sceneURL: URL?, server: NetServerAddress, options: NetRunOptions) throws {
         let world = try makeWorld(module: module, sceneURL: sceneURL)
         _ = prepare(world, options.replication)
-        let client = try makeClient(world: world, host: host, port: port)
+        let client = try makeClient(world: world, server: server, verifyCertificate: options.verifyCertificate)
         let messages = makeMessages(client: client, module: module)
-        log("Connecting to \(host):\(port) (headless\(options.bot ? ", bot" : ""))")
+        log("Connecting to \(server) (headless\(options.bot ? ", bot" : ""))")
         let dt = 1.0 / 60.0
         let start = Date()
         var frame = 0
@@ -124,6 +125,8 @@ enum NetRun {
         var lastSeen: Vec3?
         var path: Float = 0
         var inputsSent = 0
+        // The other clients' characters ("Player N"), how far each was seen to move.
+        var others: [String: (last: Vec3, path: Float)] = [:]
         func distance(_ a: Vec3, _ b: Vec3) -> Float {
             let d = a - b
             return (d * d).sum().squareRoot()
@@ -146,6 +149,14 @@ enum NetRun {
                 case .connected(let id): log("Connected as \(id)")
                 case .disconnected(let reason):
                     failure = "\(reason)"
+                    // Over WebSocket, the server's close frame says why (shutting down, kicked, ...).
+                    if let socket = client.transport as? WebSocketClientTransport {
+                        for _ in 0..<100 where socket.closeCode == nil {
+                            _ = socket.receive()
+                            usleep(10_000)
+                        }
+                        if let code = socket.closeCode { failure! += " (WebSocket closed: \(code) \(socket.closeReason))" }
+                    }
                     break loop
                 case .message(let bytes):
                     guard bytes.count == 16 else { break }
@@ -159,10 +170,17 @@ enum NetRun {
                 if let lastSeen { path += distance(position, lastSeen) }
                 lastSeen = position
             }
+            let mine = avatar.flatMap { world.entity(for: $0) }
+            world.query(Name.self, Transform.self) { entity, name, transform in
+                guard entity != mine, name.value.hasPrefix("Player ") else { return }
+                let seen = others[name.value]
+                others[name.value] = (transform.position, (seen?.path ?? 0) + (seen.map { distance(transform.position, $0.last) } ?? 0))
+            }
             if time >= nextReport {
                 nextReport += 2
                 var line = String(format: "[%6.1f s] ", time) + client.statsReport().overlayLines.joined(separator: " | ")
                 if let lastSeen { line += String(format: " | avatar at (%.2f, %.2f, %.2f), walked %.1f m", lastSeen.x, lastSeen.y, lastSeen.z, path) }
+                if !others.isEmpty { line += " | others: " + others.keys.sorted().map { "\($0) walked " + String(format: "%.1f m", others[$0]!.path) }.joined(separator: ", ") }
                 log(line)
             }
             frame += 1
@@ -177,6 +195,7 @@ enum NetRun {
         if options.bot {
             let moved = firstSeen.flatMap { first in lastSeen.map { distance($0, first) } } ?? 0
             log(String(format: "Bot: %d inputs sent, avatar walked %.1f m (%.1f m from where it started)", inputsSent, path, moved))
+            for name in others.keys.sorted() { log("Seen: \(name) walked " + String(format: "%.1f m", others[name]!.path)) }
             if path < 1 { exit(1) }
         }
         if failure != nil || report.snapshots == 0 { exit(1) }
@@ -189,19 +208,17 @@ enum NetRun {
 final class NetClientGame: Game {
     let module: GameModule
     let sceneURL: URL?
-    let host: String
-    let port: UInt16
+    let server: NetServerAddress
     let options: NetRunOptions
     private var world: World!
     private var client: NetClient!
     private var messages: NetClientMessages!
     private var renderer: SceneRenderer!
 
-    init(module: GameModule, sceneURL: URL?, host: String, port: UInt16, options: NetRunOptions) {
+    init(module: GameModule, sceneURL: URL?, server: NetServerAddress, options: NetRunOptions) {
         self.module = module
         self.sceneURL = sceneURL
-        self.host = host
-        self.port = port
+        self.server = server
         self.options = options
     }
 
@@ -211,14 +228,14 @@ final class NetClientGame: Game {
                                       key: "checker")
         world = try NetRun.makeWorld(module: module, sceneURL: sceneURL)
         _ = NetRun.prepare(world, options.replication)
-        client = try NetRun.makeClient(world: world, host: host, port: port)
+        client = try NetRun.makeClient(world: world, server: server, verifyCertificate: options.verifyCertificate)
         messages = NetRun.makeMessages(client: client, module: module)
         // No systems: the client only shows what the server sends (the world still propagates
         // transforms and prepares rendering).
         engine.world = world
         engine.showDebugOverlay = true
         engine.debugOverlayLines = { [client] in client!.statsReport().overlayLines }
-        NetRun.log("Connecting to \(host):\(port)")
+        NetRun.log("Connecting to \(server)")
     }
 
     func update(engine: Engine, dt: Float) {

@@ -13,7 +13,8 @@ import EnginePhysics
 import EngineScene
 
 // A dedicated game server (docs/Server.md): a game module's world simulated at a fixed tick
-// (20 Hz by default) with no window, GPU or audio, served to clients over UDP by a `NetServer`,
+// (20 Hz by default) with no window, GPU or audio, served to clients by a `NetServer` over UDP
+// and WebSocket (browsers; `--ws-port`, wss:// with `--cert` / `--key`) into the same world,
 // with a health endpoint (`GET /healthz`), structured logs and a graceful shutdown on SIGTERM
 // or SIGINT (stop accepting clients, run the shutdown hooks and save, disconnect everyone).
 //
@@ -36,6 +37,17 @@ public struct DedicatedServerOptions: Equatable, Sendable {
     /// The UDP address clients connect to.
     public var host = "::" // dual-stack: IPv6 and IPv4 clients (falls back to 0.0.0.0)
     public var port: UInt16 = 7777
+    /// The WebSocket port (TCP, on `host`) for browser clients and native `ws://` / `wss://`
+    /// clients (`--ws-port`); nil turns it off (`--no-ws`), 0 picks a free one. UDP and
+    /// WebSocket clients join the same world (`MultiTransport`).
+    public var webSocketPort: UInt16? = 7778
+    /// A PEM certificate chain and private key (`--cert`, `--key`): the WebSocket port is then
+    /// wss:// (TLS through the system's OpenSSL, see docs/Networking.md "Transports").
+    public var certificatePath: String?
+    public var keyPath: String?
+    /// Seconds between WebSocket keep-alive pings (`--ws-ping`; 0 turns them off). A
+    /// connection that answers nothing for three intervals is closed.
+    public var webSocketPingInterval: Double = 15
     /// Simulation ticks per second (`--tick-rate`, 1 to 240).
     public var tickRate: Double = 20
     /// Snapshots per second to each client; nil: one per tick.
@@ -66,7 +78,7 @@ public struct DedicatedServerOptions: Equatable, Sendable {
 
     /// The flags `apply` understands, for usage lines.
     public static let usage = """
-        [--host ::] [--port 7777] [--tick-rate 20] [--snapshot-rate <hz>] [--max-clients 16]
+        [--host ::] [--port 7777] [--ws-port 7778 | --no-ws] [--cert <chain.pem> --key <key.pem>] [--ws-ping 15] [--tick-rate 20] [--snapshot-rate <hz>] [--max-clients 16]
         [--health-port 8080 | --no-health] [--log json|text] [--avatars] [--replicate auto|all|marked]
         [--save-slot <name>] [--autosave <seconds>] [--bandwidth <bytes/s>] [--stats-interval <seconds>] [--duration <seconds>]
         """
@@ -86,6 +98,11 @@ public struct DedicatedServerOptions: Equatable, Sendable {
         switch flag {
         case "--host": host = try value()
         case "--port": port = try portNumber(flag)
+        case "--ws-port": webSocketPort = try portNumber(flag)
+        case "--no-ws": webSocketPort = nil
+        case "--cert": certificatePath = try value()
+        case "--key": keyPath = try value()
+        case "--ws-ping": webSocketPingInterval = try number(flag, 0...3600)
         case "--tick-rate": tickRate = try number(flag, 1...240)
         case "--snapshot-rate": snapshotRate = try number(flag, 1...240)
         case "--max-clients": maxClients = Int(try number(flag, 1...4096))
@@ -141,6 +158,13 @@ public struct DedicatedServerHealth: Codable, Equatable, Sendable {
     /// Bytes per second to and from all clients, over the last second.
     public var bytesOutPerSecond: Double
     public var bytesInPerSecond: Double
+    /// Connected clients per transport: "udp", "websocket" (ws:// and wss://).
+    public var clientsByTransport: [String: Int] = [:]
+    /// The WebSocket port, when there is one, and whether it is wss://.
+    public var webSocketPort: UInt16?
+    public var webSocketSecure: Bool?
+    /// Open WebSocket connections (clients, and connections still handshaking or closing).
+    public var webSocketConnections: Int?
 }
 
 @MainActor
@@ -223,31 +247,68 @@ public final class DedicatedServer {
         Self.current = self
     }
 
+    // MARK: Transports
+
+    /// The transport `options` ask for: UDP on `host:port` (`::`: dual-stack), plus a
+    /// WebSocket listener on `webSocketPort` (wss:// with `certificatePath` / `keyPath`) in a
+    /// `MultiTransport`, so UDP and browser clients join the same world.
+    public static func makeTransport(options: DedicatedServerOptions) throws -> any NetTransport {
+        let udp = options.host == "::" ? try UDPTransport.dualStack(port: options.port)
+            : try UDPTransport(host: options.host, port: options.port)
+        guard let wsPort = options.webSocketPort else { return udp }
+        var certificate: NetTLSCertificate?
+        switch (options.certificatePath, options.keyPath) {
+        case (nil, nil): certificate = nil
+        case (let chain?, let key?): certificate = NetTLSCertificate(certificateChainPath: chain, privateKeyPath: key)
+        default: throw ServerError("--cert and --key go together (a PEM certificate chain and its private key)")
+        }
+        let web: WebSocketServerTransport
+        do {
+            web = try WebSocketServerTransport(host: options.host, port: wsPort, certificate: certificate)
+        } catch {
+            throw ServerError("couldn't open the WebSocket port \(wsPort) (\(error)); pick another with --ws-port or turn it off with --no-ws")
+        }
+        let interval = options.webSocketPingInterval
+        web.pingInterval = interval > 0 ? interval : nil
+        web.idleTimeout = interval > 0 ? interval * 3 : nil
+        return MultiTransport([udp, web])
+    }
+
+    /// The UDP transport clients connect to (inside a `MultiTransport` or alone).
+    public var udpTransport: UDPTransport? { Self.find(UDPTransport.self, in: net.transport) }
+    /// The WebSocket listener, when there is one.
+    public var webSocketTransport: WebSocketServerTransport? { Self.find(WebSocketServerTransport.self, in: net.transport) }
+
+    private static func find<T>(_ type: T.Type, in transport: any NetTransport) -> T? {
+        if let match = transport as? T { return match }
+        return (transport as? MultiTransport)?.transports.lazy.compactMap { $0 as? T }.first
+    }
+
+    /// The kind of transport `client` came over: "udp", "websocket", "loopback" or "other".
+    public func transportName(of client: NetClientID) -> String {
+        guard let peer = net.peer(of: client) else { return "other" }
+        var transport: any NetTransport = net.transport
+        if let multi = transport as? MultiTransport, let inner = multi.transport(of: peer) { transport = inner }
+        switch transport {
+        case is UDPTransport: return "udp"
+        case is WebSocketServerTransport: return "websocket"
+        case is LoopbackTransport: return "loopback"
+        default: return "other"
+        }
+    }
+
     // MARK: Worlds
 
     /// What `GameRunner --server` replicates of an entity with a Transform when nothing is marked.
-    public static let autoReplicatedComponents = [Transform.componentName, MeshRenderer.componentName, Name.componentName]
+    public static var autoReplicatedComponents: [String] { NetWorld.autoReplicatedComponents }
 
     /// A world whose entities without ids get them in spawn / load order ("network" numbering),
     /// the same on the server and on clients that build the same starting world, so a client's
     /// scene entities match the server's (Net phase 4). Turn `assignsEntityIDs` off after loading.
-    public static func numberedWorld() -> World {
-        let world = World()
-        var next: UInt64 = 0
-        world.entityIDGenerator = {
-            next += 1
-            return EntityID(high: 0x6E65_7477_6F72_6B00, low: next)  // "network"
-        }
-        world.assignsEntityIDs = true
-        return world
-    }
+    public static func numberedWorld() -> World { NetWorld.numbered() }
 
     /// Marks every entity with a Transform and no `Replicated` with the auto components.
-    public static func markReplicated(_ world: World) {
-        var unmarked: [Entity] = []
-        world.query(Transform.self) { entity, _ in if !world.has(Replicated.self, for: entity) { unmarked.append(entity) } }
-        for entity in unmarked { world.add(Replicated(components: autoReplicatedComponents), to: entity) }
-    }
+    public static func markReplicated(_ world: World) { NetWorld.markReplicated(world) }
 
     // MARK: Ticking
 
@@ -283,7 +344,8 @@ public final class DedicatedServer {
             case .connected(let client):
                 connectedAt[client] = time
                 let address = net.peer(of: client).map { "\($0)" } ?? "?"
-                log.info("client.connected", ["client": .int(Int(client.value)), "peer": .string(address), "clients": .int(net.clients.count)])
+                log.info("client.connected", ["client": .int(Int(client.value)), "peer": .string(address), "transport": .string(transportName(of: client)),
+                                              "clients": .int(net.clients.count)])
                 if options.avatars { spawnAvatar(for: client) }
                 if let avatar = avatars[client] { messages.players[client] = avatar }
                 for hook in onClientConnected { hook(client) }
@@ -403,10 +465,16 @@ public final class DedicatedServer {
         for hook in onShutdown { hook() }
         if options.saveSlot != nil { save(reason: "shutdown") }
         for client in net.clients {
-            net.disconnect(client)
+            net.disconnect(client, close: .shutdown)
             clientLeft(client, reason: "server shutting down")
         }
         _ = net.pollEvents()
+        // WebSocket clients get a close frame (1001, going away) and a clean TCP close before the
+        // process exits; connections that never became clients are closed too.
+        if let web = webSocketTransport {
+            web.closeAll(reason: .shutdown)
+            web.drain(timeout: 2)
+        }
         healthEndpoint?.close()
         healthEndpoint = nil
         isStopped = true
@@ -454,21 +522,36 @@ public final class DedicatedServer {
             measuredTickRate: current.rate.rounded(toPlaces: 2), ticks: tick,
             tickMsMean: (current.mean * 1000).rounded(toPlaces: 3), tickMsMax: (current.worst * 1000).rounded(toPlaces: 3),
             overruns: overruns, clients: net.clients.count, maxClients: options.maxClients, entities: world.entityCount,
-            replicatedEntities: world.count(of: Replicated.self), port: (net.transport as? UDPTransport)?.port ?? options.port,
+            replicatedEntities: world.count(of: Replicated.self), port: udpTransport?.port ?? options.port,
             cpuPercent: current.cpu.rounded(toPlaces: 2), memoryMB: (Double(Self.residentBytes()) / 1_048_576).rounded(toPlaces: 1),
-            bytesOutPerSecond: bytesOut.rounded(toPlaces: 1), bytesInPerSecond: bytesIn.rounded(toPlaces: 1))
+            bytesOutPerSecond: bytesOut.rounded(toPlaces: 1), bytesInPerSecond: bytesIn.rounded(toPlaces: 1),
+            clientsByTransport: clientsByTransport(), webSocketPort: webSocketTransport?.port,
+            webSocketSecure: webSocketTransport?.isSecure, webSocketConnections: webSocketTransport?.connectionCount)
+    }
+
+    /// Connected clients per transport ("udp", "websocket"; every transport the server has, 0 included).
+    public func clientsByTransport() -> [String: Int] {
+        var counts: [String: Int] = [:]
+        if udpTransport != nil { counts["udp"] = 0 }
+        if webSocketTransport != nil { counts["websocket"] = 0 }
+        for client in net.clients { counts[transportName(of: client), default: 0] += 1 }
+        return counts
     }
 
     private func startFields() -> [(String, ServerLogValue)] {
         var fields: [(String, ServerLogValue)] = [
             ("name", .string(name)), ("version", .string(EngineVersion.current)),
-            ("host", .string(options.host)), ("port", .int(Int((net.transport as? UDPTransport)?.port ?? options.port))),
+            ("host", .string(options.host)), ("port", .int(Int(udpTransport?.port ?? options.port))),
             ("tickRate", .double(options.tickRate)), ("snapshotRate", .double(options.snapshotRate ?? options.tickRate)),
             ("maxClients", .int(options.maxClients)), ("entities", .int(world.entityCount)),
             ("replicated", .int(world.count(of: Replicated.self))), ("replicatesAll", .bool(replicatesAll)),
             ("avatars", .bool(options.avatars)), ("graphics", .string("none")), ("protocolVersion", .int(Int(messages.protocolVersion))),
         ]
         if let scene { fields.insert(("scene", .string(scene)), at: 1) }
+        if let web = webSocketTransport {
+            fields.append(("wsPort", .int(Int(web.port))))
+            fields.append(("wsSecure", .bool(web.isSecure)))
+        }
         if let health = healthEndpoint { fields.append(("healthPort", .int(Int(health.port)))) }
         if let slot = options.saveSlot { fields.append(("saveSlot", .string(slot))) }
         return fields
@@ -479,7 +562,8 @@ public final class DedicatedServer {
         log.info("server.stats", [
             "uptimeSeconds": .double(health.uptimeSeconds), "ticks": .int(health.ticks), "measuredTickRate": .double(health.measuredTickRate),
             "tickMsMean": .double(health.tickMsMean), "tickMsMax": .double(health.tickMsMax), "overruns": .int(health.overruns),
-            "clients": .int(health.clients), "entities": .int(health.entities), "cpuPercent": .double(health.cpuPercent),
+            "clients": .int(health.clients), "udpClients": .int(health.clientsByTransport["udp"] ?? 0),
+            "wsClients": .int(health.clientsByTransport["websocket"] ?? 0), "entities": .int(health.entities), "cpuPercent": .double(health.cpuPercent),
             "memoryMB": .double(health.memoryMB), "bytesOutPerSecond": .double(health.bytesOutPerSecond),
             "bytesInPerSecond": .double(health.bytesInPerSecond),
         ])
