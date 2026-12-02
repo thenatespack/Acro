@@ -163,6 +163,58 @@ private func node(_ name: String, in nodes: [PrefabNode]) -> PrefabNode? {
         }
     }
 
+    /// A ball resting on a finely split floor: the floor's occlusion is a smooth, round contact
+    /// shadow (no stair steps or squares from a voxel grid), dark at the contact and gone far away.
+    @Test func bakedOcclusionIsSmoothAndRound() {
+        let n = 80, size: Float = 1
+        var floor = MeshGeometry(vertices: [], indices: [])
+        for j in 0...n {
+            for i in 0...n {
+                let p = Vec3(Float(i) / Float(n) - 0.5, 0, Float(j) / Float(n) - 0.5) * size
+                floor.vertices.append(MeshVertex(position: p, normal: Vec3(0, 1, 0)))
+            }
+        }
+        for j in 0..<n {
+            for i in 0..<n {
+                let a = UInt32(j * (n + 1) + i), b = a + 1, c = a + UInt32(n + 1), d = c + 1
+                floor.indices += [a, c, b, b, c, d]
+            }
+        }
+        let ball = MeshGeometry.sphere(radius: 0.15, segments: 48, rings: 24)
+        let baked = MeshBuildAO.bake([
+            MeshBuildAO.Placed(geometry: floor, rotation: .identity, translation: .zero, wear: 0),
+            MeshBuildAO.Placed(geometry: ball, rotation: .identity, translation: Vec3(0, 0.15, 0), wear: 0),
+        ], scale: MeshBuildAO.Scale(extent: size))
+        let ao = baked[0]
+        #expect(ao.count == floor.vertices.count)
+        func value(_ i: Int, _ j: Int) -> Float { ao[j * (n + 1) + i] }
+        // No steps: along each row and column the occlusion bends gently (a step between two
+        // vertices 1.25 cm apart shows as a large second difference; the real contact shadow's
+        // falloff never bends more than a few hundredths per vertex), the contact point aside.
+        var bend: Float = 0
+        for j in 1..<n {
+            for i in 1..<n {
+                let p = floor.vertices[j * (n + 1) + i].position
+                guard p.x * p.x + p.z * p.z > 0.04 * 0.04 else { continue }
+                bend = max(bend, abs(value(i - 1, j) - 2 * value(i, j) + value(i + 1, j)),
+                           abs(value(i, j - 1) - 2 * value(i, j) + value(i, j + 1)))
+            }
+        }
+        #expect(bend < 0.05, "largest second difference \(bend)")
+        // Round: vertices at one distance from the contact agree (a grid would make squares).
+        var ring: [Float] = []
+        for (k, p) in floor.vertices.enumerated() {
+            let r = (p.position.x * p.position.x + p.position.z * p.position.z).squareRoot()
+            if r > 0.07 && r < 0.08 { ring.append(ao[k]) }
+        }
+        let mean = ring.reduce(0, +) / Float(ring.count)
+        let spread = ring.map { abs($0 - mean) }.max() ?? 1
+        #expect(ring.count > 20 && spread < 0.06, "ring mean \(mean), spread \(spread)")
+        // Dark at the contact, open sky at the corners.
+        #expect(value(n / 2, n / 2) < 0.5 && mean < 0.9, "contact \(value(n / 2, n / 2)), ring \(mean)")
+        #expect(value(0, 0) > 0.99 && value(n, n) > 0.99)
+    }
+
     @MainActor @Test func bakedOcclusionDarkensWhereAPartTouches() throws {
         // A small box standing on a big slab: the slab's top darkens next to it, not at its corners.
         let build = MeshBuild(parts: [
