@@ -123,6 +123,8 @@ public enum EditorIcons {
     public static let editorIconSVG: [String: String] = [
         // Two dice (Lucide's dices): the LootDropper component, a mob's loot roll.
         "dices": #"<rect width="12" height="12" x="2" y="10" rx="2" ry="2"/><path d="m17.92 14 3.5-3.5a2.24 2.24 0 0 0 0-3l-5-4.92a2.24 2.24 0 0 0-3 0L10 6"/><path d="M6 18h.01"/><path d="M10 14h.01"/><path d="M15 6h.01"/><path d="M18 9h.01"/>"#,
+        // A speech bubble (Lucide's message-square): the UI Builder's chat box.
+        "message-square": #"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#,
         // A stack of coins (Lucide's coins): the Vendor component.
         "coins": #"<circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/>"#,
         // A cable hanging between two posts.
