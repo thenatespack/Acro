@@ -617,6 +617,36 @@ mirror plane is the parent's plane, so a half cage must sit on it; the UV seams 
 projection; triangle budget fixed at 60k per part; the inspector still shows the unused Segments row on cages;
 the viewport point drag was exercised through the helpers and tests, not by a scripted mouse drag; WebAssembly build not run here (no `%@` or
 String formats in the new files, the `#if os(WASI)` import pattern followed).
+Skin, lips and eye looks (2026-12-01, importer 18; fixes the Realistic Human's "parts can't use the
+skin material" gap): `look: "skin"` / `"lips"` / `"eye"` with optional inline `skin` {style
+realistic | stylized, tone, subsurface, radius, falloff, transmission, roughness, pores, poreScale,
+sheen} and `eye` {iris name or sRGB, irisSize, pupilSize, limbalRing, sclera, veins, irisDepth}
+blocks fill the existing `MaterialAsset` subsurface / specularLobes / detailNormal / eye blocks
+(EngineMeshBuild/MeshBuildSkinLooks.swift), so the scene, `meshBuild.preview`, the Mesh Builder
+tab and placed copies all get the skin shader with no renderer change. An eye sphere's mesh is
+`MeshGeometry.eyeball` gazing down the part's -Z; mirror copies are laid out in their own
+right-handed frame (gaze and up reflected) instead of reflected, since the eye shader builds its
+frame from the tangent and the UVs (a reflected copy would put the iris on the back). Files without
+the keys encode and import exactly as before (the new code only runs for parts whose look is skin,
+lips or eye). The Realistic Human now uses skin on head / ears / arms, lips on the lips and one
+eye-look sphere per eye (the iris, pupil and cornea spheres are gone; IoU front 0.92, right 0.899, the same as before the change);
+the Stylized Human's skin parts use `style: "stylized"` (a third of the scattering, no pores, its
+cartoon eyes and glints kept). Pixel checks (studio preview and scene camera shots, 2-3x crops):
+the eye look's refracted iris, limbal ring and wet glint read far better than the stacked spheres;
+skin is softer and warmer at the shadow line with faint pores. Gaps: transmission is OFF in every
+preset: the skin shader's thickness from shadow-map comparison ladders (skin.glsl
+`skinSunTransmittance`) lights hard-edged bright patches on lit skin within ~0.3 of the terminator
+(Jimenez's `0.3 - N.L` wrap lets lit pixels in), visible from transmission 0.05 up, in the studio
+preview, the outdoor preview and under a scene sun; the Character Builder's human uses 0.5, so it
+likely shows them too (not checked). It needs a smooth thickness (a depth read, or filtered
+comparisons) or a fade on lit pixels; not changed here because skin.glsl's compiled outputs share
+the shadow code another agent is changing. Ears therefore don't glow red when back-lit. One
+subsurface profile per frame (the first skin material's), so lips' 6 mm radius is ignored when the
+face draws first. Skin on sculpt children / blend layers is untested (the look key keeps skin pieces
+apart from plain ones). The eye look on non-sphere shapes only warns. The scene shots show
+shadow-map stair steps along the nose's cast shadow, sharper now that the skin is lighter there
+(the shadow filtering work, not this). The Mesh Builder tab shows the skin (checked from behind only: ui.drag with the right button did not orbit its camera in that session). Web: the EngineMeshBuild target builds with the Wasm SDK (no browser run); the new code is plain Swift
+following the `#if os(WASI)` pattern, and WebGL 2 / WebGPU already have the skin shaders.
 
 ### VFX Builder (`.vfx`)
 
