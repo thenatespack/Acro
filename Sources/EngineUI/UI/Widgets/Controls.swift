@@ -96,22 +96,22 @@ public enum TextMetrics {
         var offsets: [Float] = []
         offsets.reserveCapacity(text.count + 1)
         var pen: Float = 0
-        var previous: Font.Glyph?
+        var previous: (glyph: Font.Glyph, fallback: UInt8)?
         let space = font.glyph(for: " ")
         for character in text {
             var start: Float?
             for scalar in character.unicodeScalars {
-                let glyph: Font.Glyph
+                let glyph: (glyph: Font.Glyph, fallback: UInt8)
                 if scalar == " " || scalar == "\t" {
-                    glyph = space
-                } else if scalar.value >= 0x20, scalar.value != 0x7F {
-                    glyph = font.glyph(for: scalar)
+                    glyph = (space, 0)
+                } else if scalar.value >= 0x20, scalar.value != 0x7F, !(0xFE00...0xFE0F).contains(scalar.value), scalar.value != 0x200D {
+                    glyph = font.glyphWithFallback(for: scalar)
                 } else {
                     continue
                 }
-                if let previous { pen += font.kerning(previous, glyph) * size }
+                if let previous, previous.fallback == glyph.fallback { pen += font.resolve(glyph.fallback).kerning(previous.glyph, glyph.glyph) * size }
                 if start == nil { start = pen }
-                pen += font.advance(of: glyph) * size
+                pen += font.resolve(glyph.fallback).advance(of: glyph.glyph) * size
                 previous = glyph
             }
             offsets.append(start ?? pen)

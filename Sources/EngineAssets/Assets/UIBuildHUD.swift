@@ -50,9 +50,9 @@ public enum UIBuildHUD {
     public static func actionBar(_ number: Int) -> String { "actionBar\(number)" }
     /// Arrays.
     public static let listKeys = ["party", "raid", "nameplates", "spellbook", "bags", "equipment", "rolls", "quests", "questTracker",
-                                  "combatLog", "combatText", "stats"]
+                                  "combatLog", "combatText", "stats", "chat", "chatNames", "chatChannels"]
     /// Objects.
-    public static let objectKeys = ["loot", "vendor", "dialog", "questSelected"]
+    public static let objectKeys = ["loot", "vendor", "dialog", "questSelected", "minimap", "worldMap"]
     /// Numbers, text and flags.
     public static let scalarKeys = ["money", "moneyText", "uiScale", "errorText", "combatLogFilter", "combatLogSearch", "inCombat",
                                     "hasTarget", "inRaid", "inParty"]
@@ -75,8 +75,8 @@ public enum UIBuildHUD {
 
     public static func shape(of type: UIBuildWidgetType) -> Shape? {
         switch type {
-        case .actionBar, .unitGrid, .itemGrid, .list, .combatText, .nameplates, .rollFrame: .array
-        case .unitFrame, .castBar, .dialog: .object
+        case .actionBar, .unitGrid, .itemGrid, .list, .combatText, .nameplates, .rollFrame, .chatBox: .array
+        case .unitFrame, .castBar, .dialog, .minimap, .worldMap: .object
         case .auraRow: .arrayOrObject
         default: nil
         }
@@ -96,6 +96,9 @@ public enum UIBuildHUD {
         case .nameplates: "nameplates"
         case .dialog: "dialog"
         case .rollFrame: "rolls"
+        case .minimap: "minimap"
+        case .worldMap: "worldMap"
+        case .chatBox: "chat"
         default: ""
         }
     }
@@ -104,6 +107,57 @@ public enum UIBuildHUD {
     public static let unitVariants = ["player", "target", "small", "party", "raid"]
     /// Aura row filters.
     public static let auraFilters = ["all", "buffs", "debuffs", "mine"]
+    /// Minimap looks: north up (the arrow turns) or rotating with the player (the map turns).
+    public static let minimapVariants = ["north", "rotating"]
+    /// The world map's first view.
+    public static let worldMapVariants = ["zone", "continent"]
+    /// Chat box options (`variant`, space-separated): "timestamps" shows each line's time,
+    /// "log" is read-only (no edit box: the combat log window), "noFade" never fades.
+    public static let chatOptions = ["timestamps", "log", "noFade"]
+    /// What a chat tab's key may name (comma-separated): chat channels, "combat" (the combat
+    /// log lines) and "all" (every chat channel). An empty key is "all".
+    public static var chatTabKeys: [String] { ChatChannel.allCases.map(\.rawValue) + ["combat", "all"] }
+    /// The chat box's default tabs.
+    public static let chatTabs = [UIBuildColumn(key: "all", title: "General"), UIBuildColumn(key: "combat", title: "Combat Log")]
+
+    /// The color of a chat channel's lines, "#RRGGBB".
+    public static func chatColor(_ channel: String) -> String {
+        switch channel {
+        case "say": "#FFFFFF"
+        case "yell": "#FF4040"
+        case "emote": "#FF9050"
+        case "whisper": "#FF80FF"
+        case "party": "#AAAAFF"
+        case "raid": "#FF7F00"
+        case "guild": "#40FF40"
+        case "officer": "#40C040"
+        case "zone", "trade", "custom": "#FFC0C0"
+        case "system": "#FFFF00"
+        default: "#E0E0E0"
+        }
+    }
+
+    /// The color of a link kind ("item" takes its quality's), "#RRGGBB".
+    public static func linkColor(kind: String, quality: String = "") -> String {
+        switch kind {
+        case "item": qualityColor(quality)
+        case "quest": "#FFD100"
+        case "ability": "#71D5FF"
+        case "player": "#C8DCFF"
+        default: "#9BD4FF"
+        }
+    }
+
+    /// The color of a combat log category ("damage", "heal", "aura", "cast", "other").
+    public static func combatLogColor(_ category: String) -> String {
+        switch category {
+        case "damage": "#FF8A70"
+        case "heal": "#7CFC7C"
+        case "aura": "#8FD3FF"
+        case "cast": "#FFD27F"
+        default: "#D8D8D8"
+        }
+    }
 
     // MARK: Actions (the `action` field of a HUD widget's event value)
 
@@ -179,12 +233,46 @@ extension UIBuild {
         if w.type == .unitFrame || w.type == .unitGrid, !w.variant.isEmpty, !UIBuildHUD.unitVariants.contains(w.variant) {
             issues.append(UIBuildIssue(widget: name, "unknown variant '\(w.variant)' (one of \(UIBuildHUD.unitVariants.joined(separator: ", ")))"))
         }
+        if w.type == .minimap, !w.variant.isEmpty, !UIBuildHUD.minimapVariants.contains(w.variant) {
+            issues.append(UIBuildIssue(widget: name, "unknown variant '\(w.variant)' (one of \(UIBuildHUD.minimapVariants.joined(separator: ", ")))"))
+        }
+        if w.type == .worldMap, !w.variant.isEmpty, !UIBuildHUD.worldMapVariants.contains(w.variant) {
+            issues.append(UIBuildIssue(widget: name, "unknown variant '\(w.variant)' (one of \(UIBuildHUD.worldMapVariants.joined(separator: ", ")))"))
+        }
+        if w.type == .minimap || w.type == .worldMap {
+            if w.mapRadius < 0 { issues.append(UIBuildIssue(widget: name, "mapRadius can't be negative")) }
+            let known = Set(MapMarkerKind.all + ["all", "all+mobs", "default", "mobs", "quest", "quests", "flight", "vendors", "gather", "nodes", "areas", "taxi"])
+            for token in w.filter.split(whereSeparator: { $0 == "," || $0 == " " }) {
+                let bare = token.hasPrefix("-") ? String(token.dropFirst()) : String(token)
+                if !known.contains(bare), !known.contains(MapMarkerKind.all.first { $0.lowercased() == bare.lowercased() } ?? "") {
+                    issues.append(UIBuildIssue(widget: name, "unknown marker kind '\(bare)' in filter (\(MapMarkerKind.all.joined(separator: ", ")))"))
+                }
+            }
+        }
         if w.type == .auraRow, !w.filter.isEmpty, !UIBuildHUD.auraFilters.contains(w.filter) {
             issues.append(UIBuildIssue(widget: name, "unknown aura filter '\(w.filter)' (one of \(UIBuildHUD.auraFilters.joined(separator: ", ")))"))
         }
         if w.type == .list {
             for (i, column) in w.tableColumns.enumerated() where column.key.isEmpty {
                 issues.append(UIBuildIssue(widget: name, "column \(i + 1) has no key"))
+            }
+        }
+        if w.type == .chatBox {
+            let known = Set(UIBuildHUD.chatTabKeys)
+            for (i, tab) in w.tableColumns.enumerated() {
+                if tab.title.isEmpty { issues.append(UIBuildIssue(widget: name, "tab \(i + 1) has no title")) }
+                for key in tab.key.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }) where !known.contains(key) {
+                    issues.append(UIBuildIssue(widget: name, "tab \(i + 1) shows '\(key)', which isn't a chat channel (one of \(UIBuildHUD.chatTabKeys.joined(separator: ", ")))"))
+                }
+            }
+            for option in w.variant.split(separator: " ").map(String.init) where !UIBuildHUD.chatOptions.contains(option) {
+                issues.append(UIBuildIssue(widget: name, "unknown chat option '\(option)' (any of \(UIBuildHUD.chatOptions.joined(separator: ", ")))"))
+            }
+            if w.maxLength > 255 {
+                issues.append(UIBuildIssue(widget: name, "maxLength \(w.maxLength) is longer than the server takes (255): longer lines are refused"))
+            }
+            if (w.width ?? 300) < 200 || (w.height ?? 160) < 80 {
+                issues.append(UIBuildIssue(widget: name, "the chat box is small (at least 200 x 80 shows a few lines and the edit box)"))
             }
         }
         return issues
@@ -202,7 +290,7 @@ private func o(_ fields: [String: JSONValue]) -> JSONValue { .object(fields) }
 extension UIBuild {
     /// The MMO HUD presets: the HUD and its windows.
     public static let mmoPresetNames = ["mmoHud", "mmoBags", "mmoCharacter", "mmoQuestLog", "mmoVendor", "mmoLoot", "mmoCombatLog",
-                                        "mmoSpellbook"]
+                                        "mmoSpellbook", "mmoMap"]
 
     static func mmoPreset(_ name: String) -> UIBuild? {
         switch name {
@@ -214,16 +302,17 @@ extension UIBuild {
         case "mmoLoot": mmoLoot
         case "mmoCombatLog": mmoCombatLog
         case "mmoSpellbook": mmoSpellbook
+        case "mmoMap": mmoMap
         default: nil
         }
     }
 
     /// The window presets `GameplayHUD` opens by name (its `toggle…` events and gameplay windows).
     public static let mmoWindows = ["bags": "mmoBags", "character": "mmoCharacter", "questLog": "mmoQuestLog", "vendor": "mmoVendor",
-                                    "loot": "mmoLoot", "combatLog": "mmoCombatLog", "spellbook": "mmoSpellbook"]
+                                    "loot": "mmoLoot", "combatLog": "mmoCombatLog", "spellbook": "mmoSpellbook", "map": "mmoMap"]
 
     /// A classic MMO HUD: player frame top left with the target and its target beside it, the
-    /// minimap slot top right (ACRO_NEEDS 30) with the player's buffs and debuffs left of it,
+    /// minimap top right (ACRO_NEEDS 30) with the player's buffs and debuffs left of it,
     /// party (or raid) frames on the left, the quest tracker on the right, the chat slot bottom
     /// left (ACRO_NEEDS 28), two action bars bottom center with the cast bar above them, the
     /// window buttons bottom right, nameplates, floating combat text, roll popups and dialogs.
@@ -247,10 +336,9 @@ extension UIBuild {
                           visibleWhen: "inParty", slots: 5, columns: 1, variant: "party"),
             UIBuildWidget(id: "raidFrames", type: .unitGrid, anchor: .left, offset: Vec2(0, -10), event: "unit", bind: "raid",
                           visibleWhen: "inRaid", slots: 25, columns: 5, cellSize: 74, variant: "raid"),
-            // Top right: the minimap slot, with the player's auras beside it.
-            UIBuildWidget(id: "minimapSlot", type: .panel, anchor: .topRight, width: 180, height: 180, background: "#0A0E1499",
-                          borderColor: "#FFFFFF33", cornerRadius: 90),
-            UIBuildWidget(id: "minimapLabel", type: .label, parent: "minimapSlot", anchor: .center, text: "Minimap", color: "secondaryText"),
+            // Top right: the minimap (round: corner radius half its size), with the player's auras beside it.
+            UIBuildWidget(id: "minimap", type: .minimap, anchor: .topRight, width: 180, height: 180, cornerRadius: 90, event: "minimap",
+                          bind: "minimap", cellSize: 14, variant: "north", mapRadius: 90),
             UIBuildWidget(id: "playerBuffs", type: .auraRow, anchor: .topRight, offset: Vec2(196, 0), bind: "player.auras", slots: 16,
                           columns: 8, cellSize: 32, filter: "buffs"),
             UIBuildWidget(id: "playerDebuffs", type: .auraRow, anchor: .topRight, offset: Vec2(196, 92), bind: "player.auras", slots: 8,
@@ -258,11 +346,10 @@ extension UIBuild {
             // Right: the quest tracker.
             UIBuildWidget(id: "questTracker", type: .list, anchor: .right, offset: Vec2(0, 20), width: 250, height: 220, event: "quest",
                           bind: "questTracker", cellSize: 20, tableColumns: [UIBuildColumn(key: "text")]),
-            // Bottom left: the chat slot.
-            UIBuildWidget(id: "chatSlot", type: .panel, anchor: .bottomLeft, width: 420, height: 170, background: "#0A0E1480",
-                          cornerRadius: 6),
-            UIBuildWidget(id: "chatLabel", type: .label, parent: "chatSlot", anchor: .topLeft, offset: Vec2(10, 8), text: "Chat",
-                          color: "secondaryText"),
+            // Bottom left: the chat box (ACRO_NEEDS 28): General, Combat Log and Whispers tabs; Enter opens its edit box.
+            UIBuildWidget(id: "chat", type: .chatBox, anchor: .bottomLeft, width: 392, height: 210, background: "#0A0E1480",
+                          cornerRadius: 6, event: "chat", bind: "chat", placeholder: "Type a message or /help", maxLength: 255,
+                          tableColumns: UIBuildHUD.chatTabs + [UIBuildColumn(key: "whisper", title: "Whispers")]),
             // Bottom center: action bars and the player's cast bar.
             UIBuildWidget(id: "actionBar1", type: .actionBar, anchor: .bottom, event: "action", bind: "actionBar1", slots: 12, cellSize: 38,
                           keybinds: "1 2 3 4 5 6 7 8 9 0 - ="),
@@ -279,6 +366,7 @@ extension UIBuild {
             UIBuildWidget(id: "bagsButton", type: .button, parent: "menuButtons", height: 26, text: "Bags", fontSize: 11, event: "toggleBags"),
             UIBuildWidget(id: "questLogButton", type: .button, parent: "menuButtons", height: 26, text: "Quests", fontSize: 11, event: "toggleQuestLog"),
             UIBuildWidget(id: "combatLogButton", type: .button, parent: "menuButtons", height: 26, text: "Log", fontSize: 11, event: "toggleCombatLog"),
+            UIBuildWidget(id: "mapButton", type: .button, parent: "menuButtons", height: 26, text: "Map", fontSize: 11, event: "toggleMap"),
             // Popups.
             UIBuildWidget(id: "rolls", type: .rollFrame, anchor: .top, offset: Vec2(0, 150), event: "roll", bind: "rolls", cellSize: 40),
             UIBuildWidget(id: "dialog", type: .dialog, anchor: .fill, event: "dialog", bind: "dialog", visibleWhen: "dialog"),
@@ -387,10 +475,20 @@ extension UIBuild {
                 UIBuildWidget(id: "logAuras", type: .button, parent: "logFilters", text: "Auras", event: "logFilterAuras"),
                 UIBuildWidget(id: "logSearch", type: .textField, anchor: .bottomLeft, width: 396, bind: "combatLogSearch",
                               placeholder: "Search the log"),
-                UIBuildWidget(id: "logLines", type: .list, anchor: .topLeft, offset: Vec2(0, 34), width: 396, height: 170, event: "logLine",
-                              bind: "combatLog", cellSize: 18, filter: "{combatLogFilter} {combatLogSearch}",
-                              tableColumns: [UIBuildColumn(key: "text")], follow: true),
+                // Colored lines with ability and unit links (hover for the ability's tooltip, shift-click to link it in chat).
+                UIBuildWidget(id: "logLines", type: .chatBox, anchor: .topLeft, offset: Vec2(0, 34), width: 396, height: 170, event: "logLine",
+                              bind: "combatLog", cellSize: 13, filter: "{combatLogFilter} {combatLogSearch}", variant: "log noFade"),
                ], values: ["combatLog": MMOSamples.combatLog, "combatLogFilter": s(""), "combatLogSearch": s("")])
+    }
+
+    /// The world map (M): the zone the player is in, or the continent of zone maps, with fog of
+    /// war, quest areas, flight routes, place names, the player and the party. Drag pans, the
+    /// wheel zooms, the buttons in its corner switch zone / continent; click pings.
+    public static var mmoMap: UIBuild {
+        window("map", title: "{worldMap.title}", anchor: .center, width: 820, height: 600, close: "closeMap", body: [
+            UIBuildWidget(id: "worldMap", type: .worldMap, anchor: .fill, offset: Vec2(0, 34), cornerRadius: 6, event: "worldMap", bind: "worldMap",
+                          cellSize: 16, variant: "zone"),
+        ], values: ["worldMap": MMOSamples.worldMap])
     }
 
     /// The spellbook: the player's abilities; drag one onto an action bar.
@@ -467,7 +565,71 @@ enum MMOSamples {
             "questTracker": .array([o(["text": s("Wolf Cull")]), o(["text": s("  Wolves slain: 3/5")]),
                                     o(["text": s("Pelts for Ilsa")]), o(["text": s("  Wolf pelt: 1/4")])]),
             "combatText": .array([]), "nameplates": .array([]), "rolls": .array([]), "moneyText": s("12g 34s 56c"),
+            "chat": chat, "chatNames": .array(["Brann", "Ilsa", "Tobin", "Mara"].map(s)), "chatChannels": .array([s("traders")]),
+            "combatLog": combatLog,
+            "minimap": minimap,
         ]
+    }
+
+    static func marker(_ kind: String, _ x: Double, _ z: Double, label: String, state: String = "", tracked: Bool = false, radius: Double = 0)
+        -> JSONValue {
+        var fields: [String: JSONValue] = ["kind": s(kind), "x": n(x), "z": n(z), "label": s(label)]
+        if !state.isEmpty { fields["state"] = s(state) }
+        if tracked { fields["tracked"] = b(true) }
+        if radius > 0 { fields["radius"] = n(radius) }
+        return o(fields)
+    }
+
+    /// A minimap with no zone baked (the preview draws its plain backdrop) and a few markers.
+    static var minimap: JSONValue {
+        o(["zoneName": s("Elmsbrook Vale"), "player": o(["x": n(0), "z": n(0), "heading": n(0.6)]), "markers": minimapMarkers])
+    }
+
+    static var minimapMarkers: JSONValue {
+        .array([
+            marker("party", 18, -12, label: "Brann"), marker("party", 30, 22, label: "Ilsa"), marker("party", -140, 60, label: "Mara", tracked: true),
+            marker("questGiver", -26, -30, label: "Ranger Ilsa\nWolf Cull", state: "available"),
+            marker("questTurnIn", 40, -40, label: "Old Brann\nPelts for Ilsa", state: "ready"),
+            marker("questArea", -50, 45, label: "Wolf Cull\nWolves slain", state: "active", radius: 28),
+            marker("vendor", 10, 40, label: "Blacksmith"), marker("flightMaster", -55, -10, label: "Gryphon Master"),
+            marker("gathering", 60, 10, label: "Copper Vein"),
+        ])
+    }
+
+    static var worldMap: JSONValue {
+        o(["title": s("Elmsbrook Vale"), "zone": s("Elmsbrook Vale"), "continent": s("Eastlands"), "player": o(["x": n(0), "z": n(0), "heading": n(0.6)]),
+           "zones": .array([o(["name": s("Elmsbrook Vale"), "bounds": .array([n(-256), n(-256), n(256), n(256)]), "tileSize": i(256), "zooms": i(3)])]),
+           "markers": minimapMarkers,
+           "current": i(0)])
+    }
+
+    /// A chat line in the shape `GameplayHUD` writes.
+    static func chatLine(_ id: Int, _ channel: String, sender: String = "", text: String, channelName: String = "", target: String = "",
+                         echo: Bool = false, links: [JSONValue] = []) -> JSONValue {
+        o(["id": i(id), "channel": s(channel), "channelName": s(channelName), "sender": s(sender), "target": s(target), "text": s(text),
+           "time": n(1_764_670_000 + Double(id) * 37), "echo": b(echo), "links": .array(links)])
+    }
+
+    static func link(_ kind: String, _ id: String, _ text: String, quality: String = "", tooltip: [JSONValue] = []) -> JSONValue {
+        var fields: [String: JSONValue] = ["kind": s(kind), "id": s(id), "text": s(text)]
+        if !quality.isEmpty { fields["quality"] = s(quality) }
+        if !tooltip.isEmpty { fields["tooltip"] = .array(tooltip) }
+        return o(fields)
+    }
+
+    static var chat: JSONValue {
+        let axe = link("item", "greatAxe", "[Great Axe]", quality: "epic", tooltip: [
+            o(["text": s("Great Axe"), "color": s("#A335EE")]), o(["text": s("Two-Hand")]), o(["text": s("+22 Strength"), "color": s("#1EFF00")]),
+        ])
+        return .array([
+            chatLine(1, "system", text: "Welcome to the Ember Vale. Type /help for chat commands."),
+            chatLine(2, "say", sender: "Brann", text: "Pull the ogre to the bridge, I'll hold it there."),
+            chatLine(3, "party", sender: "Ilsa", text: "Mana at 40%, give me a moment."),
+            chatLine(4, "trade", sender: "Mara", text: "WTS [Great Axe], 5g or best offer", channelName: "Ember Vale", links: [axe]),
+            chatLine(5, "whisper", sender: "Tobin", text: "Can you help with [Wolf Cull]?", links: [link("quest", "wolfCull", "[Wolf Cull]")]),
+            chatLine(6, "guild", sender: "Brann", text: "Raid tonight, bring potions!", channelName: "Ember Knights"),
+            chatLine(7, "system", text: "Doug rolls 87 (1-100)"),
+        ])
     }
 
     static func item(_ name: String, quality: String, count: Int = 1, location: String) -> JSONValue {

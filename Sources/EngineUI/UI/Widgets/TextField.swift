@@ -231,6 +231,23 @@ public final class TextField: Widget {
         touch()
     }
 
+    /// Types `text` at the caret (replacing the selection) as the user would, within
+    /// `maxLength`; calls `onChange`. Returns false when nothing fit.
+    @discardableResult
+    public func insertText(_ text: String) -> Bool {
+        let changed = buffer.insert(text)
+        edited(changed)
+        return changed
+    }
+
+    /// Replaces the text and puts the caret at `caret` (the end when nil); calls `onChange`.
+    public func setText(_ text: String, caret: Int? = nil) {
+        buffer.setText(text)
+        let end = buffer.count
+        buffer.select(min(caret ?? end, end)..<min(caret ?? end, end))
+        edited(true)
+    }
+
     public override var acceptsFocus: Bool { true }
     public override var accessibilityRole: UIAccessibilityRole { .textField }
     /// The placeholder names the field; the text is its value.

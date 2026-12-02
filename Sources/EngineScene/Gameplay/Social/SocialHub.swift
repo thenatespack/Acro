@@ -57,6 +57,11 @@ public final class SocialHub {
     public private(set) var channels: [String: ChatChannelRecord] = [:]
     private var rate: [String: RateState] = [:]
     private var nextMessage: UInt64 = 1
+    private var rollCounter: UInt64 = 0
+    /// An optional server-side chat filter (ACRO_NEEDS 28): sees every line after the length and
+    /// link checks (with the speaker's owner key) and allows it, replaces its text (masked words:
+    /// `ChatProfanityFilter.serverHook()`) or refuses it. Nil: no filter.
+    public var chatFilter: (@Sendable (ChatMessage, String) -> ChatFilterVerdict)?
     private var nextGroup = 1
     private var nextReadyCheck: UInt32 = 1
     private var outbox: [String: [String: [SocialEvent]]] = [:]
@@ -339,6 +344,7 @@ public final class SocialHub {
         case .presence: return presence(c)
         case .memberStatus: return memberStatus(c)
         case .chat: return chat(c)
+        case .roll: return roll(c)
         case .mute, .unmute: return mute(c)
         case .leaveTrade, .joinTrade:
             return updateCharacter(c.owner) { $0.leftTrade = c.op == .leaveTrade }
@@ -563,7 +569,7 @@ public final class SocialHub {
 
     /// Cleans a chat line: control characters become spaces, ends trimmed.
     public static func clean(_ text: String) -> String {
-        String(String.UnicodeScalarView(text.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) ? " " : $0 }))
+        String(String.UnicodeScalarView(text.unicodeScalars.map { [.control, .format].contains($0.properties.generalCategory) && $0 != "\u{200D}" ? " " : $0 }))
             .trimmingCharacters(in: .whitespaces)
     }
 
@@ -585,6 +591,17 @@ public final class SocialHub {
               message.links.allSatisfy({ $0.kind.utf8.count <= 32 && $0.id.utf8.count <= 128 && $0.text.utf8.count <= 256 && $0.data.utf8.count <= 1024 })
         else { return strike(c.owner, .tooLong, "too many or too long links") }
         guard message.channel != .system else { return .refused(.notAllowed, "only the server sends system messages") }
+        if let chatFilter {
+            switch chatFilter(message, c.owner) {
+            case .allow: break
+            case .replace(let text):
+                message.text = Self.clean(text)
+                guard !message.text.isEmpty, message.text.count <= settings.maxMessageLength else { stats.chatRefused += 1; return .refused(.notAllowed, "filtered") }
+            case .refuse(let reason):
+                stats.chatRefused += 1
+                return .refused(.notAllowed, reason)
+            }
+        }
         if !gm {
             var state = rate[c.owner] ?? RateState(tokens: settings.chatBurst, last: now)
             state.tokens = min(settings.chatBurst, state.tokens + (now - state.last) * settings.chatPerSecond)
@@ -668,6 +685,38 @@ public final class SocialHub {
         stats.chatRouted += 1
         onChat?(message, recipients)
         return SocialResult()
+    }
+
+    /// "/roll": a number from the command's `text` range ("1-100") for the roller's group (its
+    /// online members), else for the roller and its `audience` (within say range on its node).
+    private func roll(_ c: SocialCommand) -> SocialResult {
+        guard let me = online[c.owner] else { return .refused(.notLoggedIn, "not online") }
+        let parts = c.text.split(separator: "-").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        let low = parts.count == 2 ? parts[0] : 1, high = parts.count == 2 ? parts[1] : parts.first ?? 100
+        guard low >= 0, high >= low, high <= 1_000_000 else { return .refused(.badRequest, "roll between 0 and 1000000") }
+        // The rate limit of chat applies (a roll is a line others see).
+        let now = clock()
+        if !isGM(c.owner) {
+            var state = rate[c.owner] ?? RateState(tokens: settings.chatBurst, last: now)
+            state.tokens = min(settings.chatBurst, state.tokens + (now - state.last) * settings.chatPerSecond)
+            state.last = now
+            guard state.tokens >= 1 else { rate[c.owner] = state; return strike(c.owner, .rateLimited, "you are rolling too fast") }
+            state.tokens -= 1
+            rate[c.owner] = state
+        }
+        rollCounter &+= 1
+        var random = LootRandom(seed: UInt64(bitPattern: Int64(now * 1000)) ^ rollCounter &* 0x9E37_79B9 ^ UInt64(truncatingIfNeeded: c.owner.hashValue))
+        let result = low + Int(random.next() % UInt64(high - low + 1))
+        let recipients: [String]
+        if let group = group(of: c.owner) {
+            recipients = group.members.filter(\.online).map(\.owner)
+        } else {
+            recipients = [c.owner] + (c.audience ?? []).filter { $0 != c.owner && online[$0] != nil && !ignores($0, c.owner) }
+        }
+        let text = "\(me.name) rolls \(result) (\(low)-\(high))"
+        let id = takeMessageID()
+        for owner in recipients { emit(owner, .chat(ChatMessage(id: id, channel: .system, sender: me.name, senderOwner: me.owner, text: text, time: now))) }
+        return SocialResult(message: text)
     }
 
     /// Sends `message` to each recipient, scrambling say / yell / emote for listeners who don't

@@ -351,6 +351,13 @@ public final class GameUILayer {
         updateGameplayHUD()
     }
 
+    /// Renders the live top-down view the minimap shows where no zone map is baked (ACRO_NEEDS
+    /// 30), when the gameplay HUD wants one. Hosts call it in `renderOffscreen`, before the scene's
+    /// own rendering (`renderer.renderOffscreen`).
+    public func renderMapView(renderer: SceneRenderer, frame: Frame) {
+        gameplayHUD?.map.renderLiveView(renderer: renderer, frame: frame)
+    }
+
     /// Makes the gameplay HUD when a layout needs one, and updates it.
     func updateGameplayHUD() {
         if gameplayHUD == nil, automaticGameplayHUD, let world, views.contains(where: { $0.build.widgets.contains { $0.type.isHUD } }) {
@@ -443,6 +450,8 @@ extension World {
         removeGameUI()
         let layer = GameUILayer(world: self, assets: assets)
         GameUILayer.set(layer, for: self)
+        // The minimap and world map read the project's zone maps.
+        if maps.loader == nil { useMapZones(from: assets) }
         host?.addChild(layer.container)
         addSystem(GameUILayer.systemName, stage: .update) { _ in layer.update() }
         return layer

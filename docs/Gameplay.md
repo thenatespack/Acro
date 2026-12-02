@@ -3,7 +3,7 @@
 Gameplay building blocks that live in `EngineScene/Gameplay` (components and world API) and
 `Engine/Gameplay` (the play-mode systems `world.addGameplay` installs). Damage, hitboxes and
 interaction are described in [Tools.md](../Tools.md) ("Combat and interaction"); this page covers
-stats, abilities, targeting, threat and combat state, items, loot and vendors, MMO NPC behavior (aggro, leash, spawners, encounters), quests with per-player phasing, the HUD that shows them (HUD bindings) and the keybinds that drive it (Keybinds, at the end).
+stats, abilities, targeting, threat and combat state, items, loot and vendors, MMO NPC behavior (aggro, leash, spawners, encounters), quests with per-player phasing, the HUD that shows them (HUD bindings), its minimap and world map, and the keybinds that drive it (Keybinds, at the end).
 
 stats, abilities, targeting, threat and combat state, items, loot and vendors, MMO NPC behavior (aggro, leash, spawners, encounters), quests with per-player phasing, social services (chat, friends, groups, guilds, mail) and the HUD that shows them (HUD bindings, at the end).
 
@@ -1367,8 +1367,8 @@ online in the speaker's zone), `trade` (the same, minus those who left it: `leav
 A line is a `ChatMessage`, the model the chat UI (item 28) renders: `id` (the hub's sequence),
 `channel`, `channelName` (custom channel, guild or zone), `sender` and `senderOwner`,
 `senderFaction`, `target` (a whisper's recipient on the sender's `echo` copy), `text`, `time`
-(server wall clock), `links` (`ChatLink {kind, id, text, data}`, opaque to the server apart from
-sizes: at most 8), `scrambled`, `echo`, `gameMaster`; `plainText` formats it ("[Party] Doug: hi").
+(server wall clock), `links` (`ChatLink {kind, id, text, data}`, resolved again by the zone server from their ids, see
+[Chat UI, links and text](#chat-ui-links-and-text-acro_needs-28); at most 8), `scrambled`, `echo`, `gameMaster`; `plainText` formats it ("[Party] Doug: hi").
 
 The hub checks, in order: a mute (`mutedUntil` on the character's record, by a game master or the
 spam filter), control characters (become spaces), empty and too long lines (255 characters), links,
@@ -1542,6 +1542,115 @@ return). In play mode they act as the player through `world.social` (a hub of th
 there is no network play); with `client: N` in network play they send that client's typed request
 and wait for the reply, and playtests record them as tool steps. See [MCPTools.md](MCPTools.md).
 
+## Chat UI, links and text (ACRO_NEEDS 28)
+
+The chat window is the `chatBox` `.ui` widget ([Builders.md](Builders.md#mmo-hud-kit)); the
+`GameplayHUD` fills it from the social services and sends what the player types. Sources:
+`EngineScene/Gameplay/Social/ChatInput.swift` (slash commands, history, completion),
+`ChatLinks.swift` (link payloads, spans, server resolution, the profanity filter),
+`Engine/UI/HUD/HUDChatBox.swift` (the widget), `GameplayHUDChat.swift` (values, events, keybinds,
+combat log spans), `EngineText/Text/Font.swift` and `TextLayout.swift` (fallback fonts, color
+emoji, right-to-left display). Tests: `ChatTests`.
+
+![The chat box with several channels, an item link's tooltip and the edit box mid-composition](images/chat-box.png)
+
+### Links
+
+A line's text is plain and safe: a link shows in it as its display text, `[Great Axe of the
+Ogre]`, and its ids travel out of band in `ChatMessage.links`. Link `k` belongs to the first
+occurrence of its `text` after link `k - 1`'s (`ChatText.spans`, `ChatText.ranges`), so a client
+without link support still reads the line.
+
+| Kind (`ChatLinkKind`) | `id` | `data` |
+|---|---|---|
+| `item` | the item definition | `ChatItemLink` JSON: `item`, `name`, `quality`, `icon`, `instance` (0: the definition), `count`, `durability`, `properties` |
+| `quest` | the quest id | |
+| `ability` | the ability key | |
+| `player` | the character name | |
+
+Clients build requests with `ChatLink.item(id:name:quality:instance:)`, `.quest(id:title:)`,
+`.ability(key:name:)`, `.player(_:)`. **Nothing in them is trusted:** the zone server hosting the
+speaker resolves every link again (`SocialNode.resolveLinks`, called by `world.social.chat`, so
+`NetSocialServer` and the tools get it too) before the line reaches the hub. An item link's
+definition must exist for the speaker's item table; an `instance` must be in the speaker's bags or
+equipment and be that item. The server then rebuilds the display text, quality, icon, count,
+durability and properties from its tables and the inventory and replaces the client's text in the
+line ("look [Axe of Godslaying]" with the great axe's id arrives as "look [Great Axe of the
+Ogre]"). Quests and abilities must be known, names valid (`ChatText.isValidName`). Anything that
+doesn't resolve (an unknown id, someone else's instance, a link whose text isn't in the line, an
+unknown kind) is dropped and its text stays plain (`world.social.stats.linksDropped`). Games resolve
+their own kinds with `world.social.linkResolvers["achievement"] = { link, owner in … }`.
+
+Readers build tooltips from their own tables (`GameplayHUD.linkValue`: `itemTooltip` with the
+instance's durability and properties and the comparison with what the reader has equipped,
+`questTooltip` with the reader's progress, `abilityTooltip`).
+
+### The edit box
+
+Enter (`chatOpen`), `/` (`chatSlash`, opens with "/") and R (`chatReply`, a whisper to the last
+whisperer) open it through the gameplay HUD's keymap (only when no other widget has focus). It is a
+text field with the channel prompt ("Say:", "[1. General]:", "To Ilsa:"): Enter sends and closes,
+Esc closes, Up / Down walk the history (`ChatHistory`, 50 lines), Tab completes the name before the
+caret from friends, the group, the guild and recent speakers (again: the next match), at most 255
+characters (the server's `maxMessageLength`). While it has focus the field owns text input, so the
+game's keys (movement, action bars) don't fire. Shift-clicking an item in the bags, equipment, loot
+or a vendor, an ability in the spellbook or action bar, a quest in the log, or a link or name in the
+chat puts a link (or the name) at the caret (`GameplayHUD.insertChatLink`, HUD events carry
+`shift`).
+
+`ChatInput.parse` turns a line into a `ChatCommand`:
+
+| Command | Does |
+|---|---|
+| `/s`, `/y`, `/e` (`/me`, `/em`), `/p`, `/raid`, `/g`, `/o` | Say, yell, emote, party, raid, guild, officer |
+| `/w name text` (`/t`, `/tell`), `/r text` | Whisper; reply to the last whisperer |
+| `/1` … `/9`, `/c name text` | 1 zone chat ("General"), 2 trade, 3+ the custom channels in the order listed; a custom channel by name |
+| `/join name [password]`, `/leave name or number` | `channelJoin`, `channelLeave` (`/leave 2` leaves trade) |
+| `/invite name`, `/kick name`, `/ignore name`, `/unignore name`, `/friend name [note]`, `/unfriend name` | The social requests |
+| `/roll`, `/roll 50`, `/roll 10-20` | A server roll (`SocialOp.roll`): "Doug rolls 42 (1-100)" to the group, else within say range |
+| `/who` | A stub ("isn't available yet") |
+| `/help`, `/clear` | The command list (a local line); clears the window |
+
+A channel command without text switches the box's channel ("/p " switches as it is typed). Say,
+yell, party, raid, guild, officer, whispers and numbered channels are sticky; emotes are not.
+Refused lines and requests ("You aren't in a group.") show as local lines.
+
+### Input methods and text
+
+The edit box is EngineUI's `TextField`, so input methods work as in every field: macOS through
+`NSTextInputClient` (marked text drawn underlined at the caret, the candidate window at the caret
+rect); GLFW (Linux, Windows) through the char callback (committed text only: GLFW 3.4 has no
+preedit API, so nothing shows while composing); the web through a hidden `<textarea>` the canvas
+window focuses during text input, whose `compositionupdate` / `compositionend` events become
+`Input.composition` and committed text (keys that drive a composition aren't treated as game keys).
+
+Text layout looks scalars up in the font, then its `fallbacks` (`Font.bundledUI()` adds the
+platform's, loaded the first time a scalar needs them: macOS Arial Unicode for CJK and Hangul, SF
+Hebrew, SF Arabic, Apple Symbols and Apple Color Emoji; Windows Microsoft YaHei, Yu Gothic, Malgun
+Gothic, Arial, Segoe UI Symbol and Emoji; Linux Noto CJK, DejaVu, Noto Hebrew / Arabic / Emoji when
+installed). Color emoji come from `sbix` PNG bitmaps and are drawn as image quads in the UI.
+`TextLayout(rightToLeft: true)` (the chat box uses it) shows right-to-left runs in visual order;
+there is no Arabic joining, mark positioning or full bidi. The limits are in Tools.md.
+
+### Profanity filter
+
+`ChatProfanityFilter(words:)` masks listed words with asterisks (any case, letter swaps such as
+"@" and "3", repeated letters, longer words starting with a listed word of 4+ letters), never
+inside link text. On the client it is a display option, off by default:
+`hud.profanityFilter = ChatProfanityFilter()` (a short English `defaultWords` list; games pass
+their own). On the server, `SocialHub.chatFilter` sees every line after the length and link checks
+and allows it, replaces its text or refuses it: `hub.chatFilter = ChatProfanityFilter(words:
+list).serverHook()`, or any closure returning `ChatFilterVerdict`.
+
+### The combat log
+
+The combat log window (`mmoCombatLog`) is a read-only chat box (`variant: "log noFade"`) over the
+`combatLog` rows, which now carry `spans`: names colored by reaction (you, friends, enemies), the
+ability as a link with its tooltip (hover; shift-click links it in chat), auras and amounts
+highlighted. The chat box's Combat Log tab shows the same rows.
+
+![The combat log window with colored spans](images/combat-log-spans.png)
+
 ## HUD bindings (ACRO_NEEDS 27)
 
 The MMO HUD widgets of `.ui` layouts (action bars, unit frames, cast bars, auras, bags, lists,
@@ -1579,9 +1688,12 @@ It writes only the keys the attached layouts read (a layout without nameplates c
 | `rolls` | `{roll, item, name, icon, quality, count, remaining, timeout, canNeed, choice}` | `NetLootClient.rolls`, else `world.loot.rolls` the player is eligible for |
 | `vendor` | `{open, name, greeting, repairCost, repairText, offers: [{index, item, name, priceText, stockText, …}], buyback: […]}` | `NetVendorClient.window`, else `vendorOffers` / `vendorBuyback` / `repairCost` |
 | `quests`, `questTracker`, `questSelected` | Log rows `{quest, title, status, progress, selected}`, tracker lines, the selected quest's `{title, description, objectives}` | `NetQuestClient.record`, else `questRecord(owner)`, and the quest definitions |
-| `combatLog` | `{sequence, text, kind, category (damage, heal, aura, cast, other), mine}`, the last `combatLogLines` (300) | `world.abilities.entries(after:)`, `combatLogText` |
+| `combatLog` | `{sequence, text, kind, category (damage, heal, aura, cast, other), mine, spans: [{text, color, link}]}`, the last `combatLogLines` (300) | `world.abilities.entries(after:)`, `combatLogText` |
+| `chat` | `{id, channel, channelName, sender, target, text, time, echo, gm, scrambled, links: [{kind, id, text, data, quality, tooltip}]}`, the last `chatLines` (500), masked by `profanityFilter` when set | `client.social.chat`, else `world.social.chatLog[owner]` |
+| `chatNames`, `chatChannels` | Names for Tab completion (friends, group, guild, recent speakers); the custom channels (for `/3` …) | The social mirrors |
 | `combatText` | `{id, text, kind (damage, heal, miss), crit, target (player, target)}` for lines about the player | The combat log |
 | `nameplates` | `{entity, x, y, name, level, health, healthMax, reaction, targeted, cast, scale, alpha, distance}` | Units with `Health` within `nameplateRange` (45 m) of the camera, in front of it, the nearest `maxNameplates` (60), far to near |
+| `minimap`, `worldMap` | The map widgets' values | See [Minimap and world map](#minimap-and-world-map-acro_needs-30) |
 | `dialog`, `errorText`, `uiScale`, `combatLogFilter`, `inCombat`, `hasTarget` | The open dialog, the last cast failure ("Not enough resources", 2.5 s), the UI scale, the log filter | |
 
 A **unit** is `{exists, entity, name, level, health, healthMax, dead, power, powerMax, powerType,
@@ -1612,6 +1724,66 @@ Tests: `MMOHudTests` (bindings from a fight, cast bar interrupts and pushback, c
 target, drag and drop between the bags, equipment, spellbook and action bar windows, dialogs and
 roll popups, cooldown sweep geometry, a 1,000-row list, nameplate culling and caps, UI scale),
 `MMOHudToolsTests` (the UI tab's palette, icons and forms; the presets made and bound over MCP).
+
+## Minimap and world map (ACRO_NEEDS 30)
+
+Zone maps are baked in the editor into `.mapzone` files ([Builders.md](Builders.md#zone-maps)); at
+run time `world.maps` (`MapState`, EngineScene/Gameplay/Map) knows them as `MapZoneInfo`s: read from
+the project by `world.useMapZones(from:)` (the gameplay systems and the game UI layer call it) or
+registered in code (`world.maps.register`). `world.maps.zone(at:)` is the zone a point is in (the
+smallest when they overlap), `zones(of: continent)` a continent's.
+
+**Markers:** `world.mapMarkers(for: player, options:, party:)` lists what a player's map shows, each a
+`MapMarker` {entity, kind, position, label, state, color, tracked, radius, quest}:
+
+| Kind | From |
+|---|---|
+| `party` | The social group's members, live or at their group frames' positions (tracked: they stay on the rim) |
+| `questGiver` | NPCs whose name or tag is the `giver` of a quest the player can take now (`state` available) |
+| `questTurnIn` | Turn-in NPCs of quests in the log: `ready` (objectives done, a gold "?") or `active` (gray; `activeTurnIns`) |
+| `questArea` | Each unfinished objective's place: its `area` entity or `position`, else the creatures, nodes or NPCs it names and their spawners, as a circle (`radius`) |
+| `vendor`, `flightMaster`, `innkeeper`, `trainer`, `gathering` | A `Vendor`; a `Tag` flightMaster / taxi, vendor, innkeeper, trainer, gather / herb / ore / node |
+| `mob` | `MobBehavior` units (only when asked for: `all+mobs`) |
+| `poi`, or any kind | A `MapIcon` component {kind (auto, poi, … or hidden), label, color, minimap, worldMap, track} |
+
+Entities the player can't see (phasing) have no markers. `MapMarkerKind.parse` reads a widget's
+`filter`. Quest states come from the player's quest record, so on a client they follow the
+mirrored log.
+
+**Fog of war:** a player's discovered areas are a `MapDiscovery` component (a `MapFog` bit grid of
+`discoveryCells`² per zone). The "map" gameplay system (`world.updateMapDiscovery()`, every
+`maps.interval` 0.25 s) gives players (`Caster.player` with an `Inventory.owner`) one and reveals
+the cells within `maps.revealRadius` (40 m) of them; `world.revealMap(for:at:radius:)` reveals more
+(a quest that shows a region). A character that discovered something is saved with the next
+periodic save: the record's `values["map.discovered"]` (JSON of zone → "cells:base64"), restored by
+`loadCharacter`. `MapDiscovery` is `ReplicationScoped` with audience `.owner`: list it in the
+player's `Replicated` components and only its owner receives it. A client's world doesn't reveal by
+itself (`maps.isAuthority` false once its gameplay client is registered).
+
+**HUD values** (`GameplayHUD.map`, `GameplayHUDMap`): only written while a layout reads them.
+
+| Key | Value |
+|---|---|
+| `minimap` | `{zoneName, player: {x, z, heading}, zone: {name, asset, bounds [minX, minZ, maxX, maxZ], tileSize, zooms} \| live: {texture, bounds}, markers: [{kind, x, z, label, state, color, tracked, radius, quest, entity}]}`: markers within `minimapRange` (250 m), tracked ones and quest areas always |
+| `worldMap` | `{title, zone, continent, current, view, player, markers, zones: [{name, asset, bounds, tileSize, zooms, discovered: "cells:base64", labels: [{text, x, z, size}], routes: [{name, kind, points: [x, z, …]}]}]}`: the continent's zones |
+
+Headings are radians clockwise from north (-Z), from the player's facing (`abilities.forward`).
+A click on a map sends `{action: ping, x, z}`: the HUD shows a ping for `pingDuration` (4 s) and
+calls `onPing` (a game sends it to its party); a click on a unit's marker targets it. The `toggleMap`
+keybind action (M in the `mmo` map) and the HUD's Map button open the `mmoMap` window.
+
+**Networking:** the minimap reads replicated positions, so a client sees markers for what is
+replicated to it: entities beyond its relevance (interest management) aren't in its world. Party
+members come from the player's social group (`world.mapPartyMarkers(for:)`, ACRO_NEEDS 18): a member
+whose entity this world has is drawn live, one beyond relevance or on another zone server at the
+position its group frame (`GroupMemberStatus`) last carried, labeled with its zone when that isn't
+the player's. Without a social group, the loot group's members in this world. Pings are local.
+On the world map, markers off the map image sit on its edge as arrows (party and tracked ones) or
+aren't drawn; routes and quest areas are cut to the image.
+
+Tests: `MapTests` (transforms, tiles, edge clamping, baking and the importer, fog of war reveal,
+persistence and audience, markers by quest state and kind, the minimap's placements and zoom, the
+HUD's values and the world map window), `MapToolsTests` (`map.*` over MCP).
 
 ## Keybinds (ACRO_NEEDS 29)
 
@@ -1684,9 +1856,9 @@ pressed. A layout's `keybinds` text is only the editor preview's labels now.
 **Standard actions** the layer answers (`GameKeybindActions`): `targetNearestEnemy` /
 `targetPreviousEnemy` (tab-targeting from the camera), `targetSelf`, `targetParty1`…`4`,
 `focusTarget`, `targetFocus`, `targetLastTarget`, the HUD windows (`toggleBags`, `toggleCharacter`,
-`toggleQuestLog`, `toggleSpellbook`), `toggleUI`, and `gameMenu` (closes the top window, else
-clears the target, else opens the settings screen). `onAction` reports every press; movement,
-chat, the map, the camera and screenshots are the game's to read.
+`toggleQuestLog`, `toggleSpellbook`, `toggleMap`: the world map), `toggleUI`, and `gameMenu` (closes
+the top window, else clears the target, else opens the settings screen). `onAction` reports every
+press; movement, chat, the camera and screenshots are the game's to read.
 
 **Screens:** `world.gameUI?.showKeybinds()` and `showSettings()` show the `keybinds` and `settings`
 presets (see [Builders.md](Builders.md#settings-and-keybind-screens)), run by `KeybindSettings` and

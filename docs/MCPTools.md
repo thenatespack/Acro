@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 405 tools.
+named by its id (see README › Use the editor › AI control). 411 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -50,6 +50,7 @@ optional arguments.
 | `log` | [`log.clear`](#logclear), [`log.read`](#logread) |
 | `loot` | [`loot.edit`](#lootedit), [`loot.examples`](#lootexamples), [`loot.get`](#lootget), [`loot.group`](#lootgroup), [`loot.new`](#lootnew), [`loot.preview`](#lootpreview), [`loot.set`](#lootset), [`loot.state`](#lootstate) |
 | `mail` | [`mail.send`](#mailsend), [`mail.state`](#mailstate) |
+| `map` | [`map.bake`](#mapbake), [`map.discovery`](#mapdiscovery), [`map.edit`](#mapedit), [`map.get`](#mapget), [`map.list`](#maplist), [`map.markers`](#mapmarkers) |
 | `material` | [`material.get`](#materialget), [`material.set`](#materialset) |
 | `materialGraph` | [`materialGraph.assign`](#materialgraphassign), [`materialGraph.edit`](#materialgraphedit), [`materialGraph.get`](#materialgraphget), [`materialGraph.new`](#materialgraphnew), [`materialGraph.nodes`](#materialgraphnodes), [`materialGraph.open`](#materialgraphopen), [`materialGraph.set`](#materialgraphset) |
 | `meshBuild` | [`meshBuild.compare`](#meshbuildcompare), [`meshBuild.edit`](#meshbuildedit), [`meshBuild.examples`](#meshbuildexamples), [`meshBuild.get`](#meshbuildget), [`meshBuild.new`](#meshbuildnew), [`meshBuild.open`](#meshbuildopen), [`meshBuild.preview`](#meshbuildpreview), [`meshBuild.set`](#meshbuildset), [`meshBuild.viewCamera`](#meshbuildviewcamera) |
@@ -3915,6 +3916,157 @@ Result:
 - `mutedUntil?`: number
 - `ok`: boolean
 - `owner`: string
+
+## map
+
+### `map.bake`
+
+**Bake Map** · _undoable_, _deferred_
+
+Bakes a zone map (.mapzone) for the minimap and world map: a tile pyramid of `zooms` levels of `tileSize` px tiles over the zone's square `bounds`, in `style` stylized (height tints, hill shading, contour lines, water below `waterLevel`, roads, rivers, rails and walls from .path files, buildings from the scene's meshes; works headless) or realistic (a top-down orthographic render of the scene: its materials, lighting and water; needs the editor window, else a shaded albedo of the terrain). `source` scene (the open scene, its placed .terrain and .path files, footprints of meshes 1.5 m tall or more, meshes named or tagged water, flight routes from paths placed by entities tagged route / flightPath / taxi, MapIcon {kind: label} place names) or terrain (one `terrain` centered at the origin and the paths that follow it). Writes `path` (default Maps/<name>.mapzone; baking over an existing file keeps its labels and continent unless given, as one undo step). Returns the zone's summary, bounds, warnings and the level-0 tile as a PNG. A .mapzone file: name (the zone; fog of war and the world map key on it), continent (zones of one continent make the world map's continent view), style (stylized | realistic), bounds {minX, minZ, maxX, maxZ} (world meters, square; north is -Z, east +X), tileSize (pixels, a power of two 64…1024), zooms (levels: level 0 is the zone in one tile, level k has 2^k x 2^k), discoveryCells (the fog-of-war grid per side, 32), source (what it was baked from), waterLevel, labels [{text, position [x, z], size}] (place names, shown where discovered), routes [{name, kind: flight, points [[x, z]…]}] (flight routes: paths placed by an entity tagged route / flightPath / taxi), tiles {"z/x/y": base64 PNG}. The importer makes each tile a texture (asset:<id>#tile_z_x_y) that the minimap and world map widgets draw on the GPU. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `bounds?`: [number]
+- `continent?`: string
+- `discoveryCells?`: integer
+- `name?`: string
+- `path?`: string
+- `source?`: string
+- `style?`: "stylized" \| "realistic"
+- `terrain?`: string
+- `tileSize?`: integer
+- `waterLevel?`: number
+- `zooms?`: integer
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `bounds`: {maxX: number, maxZ: number, minX: number, minZ: number}
+- `continent`: string
+- `image?`: {data?: string, height: integer, mimeType: string, width: integer}
+- `labels`: [{position?: number[2], size?: number, text?: string}]
+- `name`: string
+- `path`: string
+- `routes`: [string]
+- `style`: string
+- `summary`: string
+- `tileSize`: integer
+- `tiles`: integer
+- `warnings`: [string]
+- `zooms`: integer
+
+### `map.discovery`
+
+**Map Discovery**
+
+While playing: a player's discovered map areas (fog of war, the MapDiscovery component the "map" gameplay system fills as it explores; saved with the character, replicated to its owner only): per zone the share discovered. op reveal (around `position` [x, z] within `radius`, default the world's reveal radius), revealAll, reset (`zone` limits them to one zone).
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `op?`: string
+- `position?`: [number]
+- `radius?`: number
+- `zone?`: string
+
+Result:
+
+- `current`: string
+- `zones`: [{cells: integer, discovered: number, zone: string}]
+
+### `map.edit`
+
+**Edit Zone Map** · _undoable_
+
+Changes a .mapzone without baking it again (one undo step): name, continent, discoveryCells, place `labels` (replace) / `addLabels` / `removeLabels` (by text), flight `routes`, and `bounds` [minX, minZ, maxX, maxZ] (moves the tiles). Returns the result of map.get without the image. A .mapzone file: name (the zone; fog of war and the world map key on it), continent (zones of one continent make the world map's continent view), style (stylized | realistic), bounds {minX, minZ, maxX, maxZ} (world meters, square; north is -Z, east +X), tileSize (pixels, a power of two 64…1024), zooms (levels: level 0 is the zone in one tile, level k has 2^k x 2^k), discoveryCells (the fog-of-war grid per side, 32), source (what it was baked from), waterLevel, labels [{text, position [x, z], size}] (place names, shown where discovered), routes [{name, kind: flight, points [[x, z]…]}] (flight routes: paths placed by an entity tagged route / flightPath / taxi), tiles {"z/x/y": base64 PNG}. The importer makes each tile a texture (asset:<id>#tile_z_x_y) that the minimap and world map widgets draw on the GPU. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `addLabels?`: [{position?: number[2], size?: number, text?: string}]
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `bounds?`: [number]
+- `continent?`: string
+- `discoveryCells?`: integer
+- `labels?`: [{position?: number[2], size?: number, text?: string}]
+- `name?`: string
+- `path?`: string
+- `removeLabels?`: [string]
+- `routes?`: [{kind?: string, name?: string, points?: [number[2]]}]
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `bounds`: {maxX: number, maxZ: number, minX: number, minZ: number}
+- `continent`: string
+- `image?`: {data?: string, height: integer, mimeType: string, width: integer}
+- `labels`: [{position?: number[2], size?: number, text?: string}]
+- `name`: string
+- `path`: string
+- `routes`: [string]
+- `style`: string
+- `summary`: string
+- `tileSize`: integer
+- `tiles`: integer
+- `warnings`: [string]
+- `zooms`: integer
+
+### `map.get`
+
+**Get Zone Map** · _read-only_, _idempotent_
+
+Reads a .mapzone: name, continent, style, bounds, tile size and levels, labels, routes, warnings (missing or unreadable tiles, bad sizes) and one tile as a PNG (`tile` "z/x/y", default the level-0 tile; "" for none). A .mapzone file: name (the zone; fog of war and the world map key on it), continent (zones of one continent make the world map's continent view), style (stylized | realistic), bounds {minX, minZ, maxX, maxZ} (world meters, square; north is -Z, east +X), tileSize (pixels, a power of two 64…1024), zooms (levels: level 0 is the zone in one tile, level k has 2^k x 2^k), discoveryCells (the fog-of-war grid per side, 32), source (what it was baked from), waterLevel, labels [{text, position [x, z], size}] (place names, shown where discovered), routes [{name, kind: flight, points [[x, z]…]}] (flight routes: paths placed by an entity tagged route / flightPath / taxi), tiles {"z/x/y": base64 PNG}. The importer makes each tile a texture (asset:<id>#tile_z_x_y) that the minimap and world map widgets draw on the GPU.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+- `tile?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `bounds`: {maxX: number, maxZ: number, minX: number, minZ: number}
+- `continent`: string
+- `image?`: {data?: string, height: integer, mimeType: string, width: integer}
+- `labels`: [{position?: number[2], size?: number, text?: string}]
+- `name`: string
+- `path`: string
+- `routes`: [string]
+- `style`: string
+- `summary`: string
+- `tileSize`: integer
+- `tiles`: integer
+- `warnings`: [string]
+- `zooms`: integer
+
+### `map.list`
+
+**List Zone Maps** · _read-only_, _idempotent_
+
+Lists the project's .mapzone files: path, zone name, continent, world bounds and tile count. The world map's continent view puts a continent's zones together by their bounds.
+
+Arguments: none.
+
+Result:
+
+- `zones`: [{bounds: object, continent: string, name: string, path: string, tiles: integer}]
+
+### `map.markers`
+
+**Map Markers** · _read-only_
+
+While playing: the markers a player's minimap and world map show: party members (its social group's, those beyond relevance or on other zone servers at their group frames' positions; else its loot group), quest givers with quests it can take (state available), turn-in NPCs (ready / active), quest areas of unfinished objectives, vendors, flight masters (Tag flightMaster / taxi), innkeepers, trainers, gathering nodes (Tag gather / herb / ore / node), mobs (kinds all+mobs) and MapIcon entities, filtered by the player's phase.
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `kinds?`: string
+- `range?`: number
+
+Result:
+
+- `markers`: [{kind: string, label: string, position: [number], quest: string, radius: number, state: string}]
 
 ## material
 
@@ -8248,7 +8400,7 @@ Changes part of a .ui file in one undoable step, in this order: removeWidgets, a
 
 Arguments:
 
-- `addWidgets?`: [{align?: "auto" \| "start" \| "center" \| "end" \| "stretch", anchor?: string (10 cases), background?: string, bind?: string, borderColor?: string, cellSize?: number, color?: string, columns?: integer, cornerRadius?: number, event?: string, filter?: string, fit?: "fit" \| "fill" \| "stretch", follow?: boolean, fontSize?: number, grow?: number, height?: number, hidden?: boolean, hide?: object, id?: string, image?: string, justify?: "start" \| "center" \| "end" \| "spaceBetween", keybinds?: string, kind?: "progress" \| "health", max?: number, maxBind?: string, maxLength?: integer, min?: number, navDown?: string, navLeft?: string, navRight?: string, navUp?: string, offset?: number[2], on?: boolean, opacity?: number, padding?: number, parent?: string, placeholder?: string, primary?: boolean, segments?: integer, shadow?: boolean, show?: object, slots?: integer, spacing?: number, step?: number, tableColumns?: [object], text?: string, textAlign?: "left" \| "center" \| "right", toggleStyle?: "checkbox" \| "switch", trail?: boolean, tween?: number, type?: string (23 cases), value?: number, variant?: string, visibleWhen?: string, width?: number, wrap?: boolean}]
+- `addWidgets?`: [{align?: "auto" \| "start" \| "center" \| "end" \| "stretch", anchor?: string (10 cases), background?: string, bind?: string, borderColor?: string, cellSize?: number, color?: string, columns?: integer, cornerRadius?: number, event?: string, filter?: string, fit?: "fit" \| "fill" \| "stretch", follow?: boolean, fontSize?: number, grow?: number, height?: number, hidden?: boolean, hide?: object, id?: string, image?: string, justify?: "start" \| "center" \| "end" \| "spaceBetween", keybinds?: string, kind?: "progress" \| "health", mapRadius?: number, max?: number, maxBind?: string, maxLength?: integer, min?: number, navDown?: string, navLeft?: string, navRight?: string, navUp?: string, offset?: number[2], on?: boolean, opacity?: number, padding?: number, parent?: string, placeholder?: string, primary?: boolean, segments?: integer, shadow?: boolean, show?: object, slots?: integer, spacing?: number, step?: number, tableColumns?: [object], text?: string, textAlign?: "left" \| "center" \| "right", toggleStyle?: "checkbox" \| "switch", trail?: boolean, tween?: number, type?: string (26 cases), value?: number, variant?: string, visibleWhen?: string, width?: number, wrap?: boolean}]
 - `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
 - `bindings?`: object
 - `colors?`: object
@@ -8300,7 +8452,7 @@ Result:
 
 **New UI Layout**
 
-Writes a .ui file (a game menu or HUD) in `folder` (default: the Assets root) from a `preset` (hud, menu, dialogue, empty; the MMO HUD: mmoHud, mmoBags, mmoCharacter, mmoQuestLog, mmoVendor, mmoLoot, mmoCombatLog, mmoSpellbook; the settings screens: settings, keybinds) plus optional `widgets`, and imports it. Returns the widget ids, value keys, events and warnings. Change it with uiLayout.edit (add/update/move/remove widgets, bindings, sample values) or uiLayout.set. A .ui file is a game menu or HUD: `theme` (game|dark|light|highContrast), `colors` (theme color name → "#RRGGBB[AA]"; names: text, secondaryText, accent, accentText, panel, panelBorder, control, controlHover, barBackground, health, warning, danger, hudText, hudShadow), `fontSize`, `safeArea` (points kept clear of the screen edges), `size` (design screen size [w, h]), `scaleMode` (none|fit|fill|width|height: how the whole layout scales with the screen from `size`; default none), `values` (sample values by key for the preview) and `widgets`, a flat list. Each widget: `id` (unique), `type` (panel|vstack|hstack|label|image|button|bar|spacer|slider|toggle|textField, or an MMO HUD widget: actionBar|castBar|unitFrame|unitGrid|auraRow|itemGrid|list|combatText|nameplates|dialog|rollFrame, or the keybind screen's keybindList), `parent` (a container id; "" is the screen). The screen and panels place children by `anchor` (topLeft|top|topRight|left|center|right|bottomLeft|bottom|bottomRight|fill) and `offset` [x, y] points in from the anchored edges; stacks line them up (`spacing`, `align` auto|start|center|end|stretch, `justify` start|center|end|spaceBetween, children's `grow`). Also: width/height (omit to fit content), padding, background/borderColor/color ("#hex" or a theme color name), cornerRadius, opacity, hidden; label/button `text` with `{key}` placeholders, fontSize, textAlign, wrap, shadow; image `image` (path under Assets/), fit fit|fill|stretch; bar value, max, kind progress|health, segments, trail; button primary, event (default: the id); slider value, min, max, step; toggle text, on, toggleStyle checkbox|switch; textField text, placeholder, maxLength. Animation: the layout's and any widget's `show` / `hide` transitions ({kind: none|fade|slide|scale, duration, delay, easing, from: left|right|top|bottom, distance, scale}; a widget's play when visibleWhen / hidden change, the layout's when the game shows or hides it) and a bar's, label's or button's `tween` (seconds its numbers take to move to a new value). Gamepad / arrow-key focus: the layout's `navigation` (widget ids that Down / Right step through, Up / Left back, wrapping) and `focus` (focused first); a button's or input's navUp / navDown / navLeft / navRight override it. Sliders and toggles send their event when the player changes them, text fields on Enter, with the new value. `bind` ties a widget to a value key (bar fill = value / max; label/button text; image path; slider / toggle / text field value, written back as the player changes it) and `visibleWhen` shows it only while a key is truthy ("!key": falsy). In a game, a UILayoutPlayer component (uiLayout.place) shows a layout with no code; game code uses world.gameUI: set("health", 64), on("pause") { event, entity in ... }. MMO HUD widgets show structured gameplay values their `bind` names (dotted paths reach inside: target.cast, loot.items), which the gameplay HUD fills every frame from the world (offline or as a network client): units player, target, targetTarget, focus, pet; party, raid (lists of units); actionBar1…actionBar5; spellbook, bags, equipment, stats, quests, questTracker, combatLog, combatText, nameplates, rolls (lists); loot, vendor, dialog, questSelected (objects); money, moneyText, uiScale, errorText. Their fields: slots, columns, cellSize (icon / cell / row size), variant (unit looks: player|target|small|party|raid), filter (aura rows: buffs|debuffs|mine|all; lists: "field:a,b" tokens and words, {key} placeholders), keybinds (preview labels of an action bar, space separated; in a game the labels and key presses come from the keymap: input.bindings.*), tableColumns ([{key, title, width, align}], key "icon" draws the row's icon), follow (a list keeps its newest row in view), and a bar's maxBind (a key for its max). They send their event with an object value {action: use|alternate|drop|dropOutside|confirm|cancel|need|greed|pass, bind, index, …the cell's fields}. Presets mmoHud (the whole HUD), mmoBags, mmoCharacter, mmoQuestLog, mmoVendor, mmoLoot, mmoCombatLog, mmoSpellbook are the default layout and its windows; settings (UI scale, volumes, quality, mouse, invert Y, click-to-move, subtitles) and keybinds (categories, search, conflicts, keyboard and gamepad tabs) are the settings screens (world.gameUI?.showSettings() / showKeybinds() in code). Warnings flag HUD widgets with no binding, bindings the gameplay HUD doesn't set and that have no sample value, and sample values of the wrong shape.
+Writes a .ui file (a game menu or HUD) in `folder` (default: the Assets root) from a `preset` (hud, menu, dialogue, empty; the MMO HUD: mmoHud, mmoBags, mmoCharacter, mmoQuestLog, mmoVendor, mmoLoot, mmoCombatLog, mmoSpellbook; the settings screens: settings, keybinds) plus optional `widgets`, and imports it. Returns the widget ids, value keys, events and warnings. Change it with uiLayout.edit (add/update/move/remove widgets, bindings, sample values) or uiLayout.set. A .ui file is a game menu or HUD: `theme` (game|dark|light|highContrast), `colors` (theme color name → "#RRGGBB[AA]"; names: text, secondaryText, accent, accentText, panel, panelBorder, control, controlHover, barBackground, health, warning, danger, hudText, hudShadow), `fontSize`, `safeArea` (points kept clear of the screen edges), `size` (design screen size [w, h]), `scaleMode` (none|fit|fill|width|height: how the whole layout scales with the screen from `size`; default none), `values` (sample values by key for the preview) and `widgets`, a flat list. Each widget: `id` (unique), `type` (panel|vstack|hstack|label|image|button|bar|spacer|slider|toggle|textField, or an MMO HUD widget: actionBar|castBar|unitFrame|unitGrid|auraRow|itemGrid|list|combatText|nameplates|dialog|rollFrame|chatBox, or the keybind screen's keybindList), `parent` (a container id; "" is the screen). The screen and panels place children by `anchor` (topLeft|top|topRight|left|center|right|bottomLeft|bottom|bottomRight|fill) and `offset` [x, y] points in from the anchored edges; stacks line them up (`spacing`, `align` auto|start|center|end|stretch, `justify` start|center|end|spaceBetween, children's `grow`). Also: width/height (omit to fit content), padding, background/borderColor/color ("#hex" or a theme color name), cornerRadius, opacity, hidden; label/button `text` with `{key}` placeholders, fontSize, textAlign, wrap, shadow; image `image` (path under Assets/), fit fit|fill|stretch; bar value, max, kind progress|health, segments, trail; button primary, event (default: the id); slider value, min, max, step; toggle text, on, toggleStyle checkbox|switch; textField text, placeholder, maxLength. Animation: the layout's and any widget's `show` / `hide` transitions ({kind: none|fade|slide|scale, duration, delay, easing, from: left|right|top|bottom, distance, scale}; a widget's play when visibleWhen / hidden change, the layout's when the game shows or hides it) and a bar's, label's or button's `tween` (seconds its numbers take to move to a new value). Gamepad / arrow-key focus: the layout's `navigation` (widget ids that Down / Right step through, Up / Left back, wrapping) and `focus` (focused first); a button's or input's navUp / navDown / navLeft / navRight override it. Sliders and toggles send their event when the player changes them, text fields on Enter, with the new value. `bind` ties a widget to a value key (bar fill = value / max; label/button text; image path; slider / toggle / text field value, written back as the player changes it) and `visibleWhen` shows it only while a key is truthy ("!key": falsy). In a game, a UILayoutPlayer component (uiLayout.place) shows a layout with no code; game code uses world.gameUI: set("health", 64), on("pause") { event, entity in ... }. MMO HUD widgets show structured gameplay values their `bind` names (dotted paths reach inside: target.cast, loot.items), which the gameplay HUD fills every frame from the world (offline or as a network client): units player, target, targetTarget, focus, pet; party, raid (lists of units); actionBar1…actionBar5; spellbook, bags, equipment, stats, quests, questTracker, combatLog, combatText, nameplates, rolls (lists); loot, vendor, dialog, questSelected (objects); money, moneyText, uiScale, errorText. Their fields: slots, columns, cellSize (icon / cell / row size), variant (unit looks: player|target|small|party|raid), filter (aura rows: buffs|debuffs|mine|all; lists: "field:a,b" tokens and words, {key} placeholders), keybinds (preview labels of an action bar, space separated; in a game the labels and key presses come from the keymap: input.bindings.*), tableColumns ([{key, title, width, align}], key "icon" draws the row's icon), follow (a list keeps its newest row in view), and a bar's maxBind (a key for its max). They send their event with an object value {action: use|alternate|drop|dropOutside|confirm|cancel|need|greed|pass, bind, index, …the cell's fields}. A chatBox binds chat (lines: {id, channel, channelName, sender, target, text, time, echo, links: [{kind: item|quest|ability|player, id, text, tooltip}]}) and also reads chatNames, chatChannels and combatLog; its tableColumns are its tabs (title; key: comma-separated channels, combat or all), variant its options (timestamps, log: read-only, noFade), maxLength its edit box limit (255), placeholder its hint; it sends {action: send|request|roll|link, …}. Presets mmoHud (the whole HUD), mmoBags, mmoCharacter, mmoQuestLog, mmoVendor, mmoLoot, mmoCombatLog, mmoSpellbook are the default layout and its windows; settings (UI scale, volumes, quality, mouse, invert Y, click-to-move, subtitles) and keybinds (categories, search, conflicts, keyboard and gamepad tabs) are the settings screens (world.gameUI?.showSettings() / showKeybinds() in code). Warnings flag HUD widgets with no binding, bindings the gameplay HUD doesn't set and that have no sample value, and sample values of the wrong shape.
 
 Arguments:
 
@@ -8308,7 +8460,7 @@ Arguments:
 - `name?`: string
 - `preset?`: string
 - `theme?`: string
-- `widgets?`: [{align?: "auto" \| "start" \| "center" \| "end" \| "stretch", anchor?: string (10 cases), background?: string, bind?: string, borderColor?: string, cellSize?: number, color?: string, columns?: integer, cornerRadius?: number, event?: string, filter?: string, fit?: "fit" \| "fill" \| "stretch", follow?: boolean, fontSize?: number, grow?: number, height?: number, hidden?: boolean, hide?: object, id?: string, image?: string, justify?: "start" \| "center" \| "end" \| "spaceBetween", keybinds?: string, kind?: "progress" \| "health", max?: number, maxBind?: string, maxLength?: integer, min?: number, navDown?: string, navLeft?: string, navRight?: string, navUp?: string, offset?: number[2], on?: boolean, opacity?: number, padding?: number, parent?: string, placeholder?: string, primary?: boolean, segments?: integer, shadow?: boolean, show?: object, slots?: integer, spacing?: number, step?: number, tableColumns?: [object], text?: string, textAlign?: "left" \| "center" \| "right", toggleStyle?: "checkbox" \| "switch", trail?: boolean, tween?: number, type?: string (23 cases), value?: number, variant?: string, visibleWhen?: string, width?: number, wrap?: boolean}]
+- `widgets?`: [{align?: "auto" \| "start" \| "center" \| "end" \| "stretch", anchor?: string (10 cases), background?: string, bind?: string, borderColor?: string, cellSize?: number, color?: string, columns?: integer, cornerRadius?: number, event?: string, filter?: string, fit?: "fit" \| "fill" \| "stretch", follow?: boolean, fontSize?: number, grow?: number, height?: number, hidden?: boolean, hide?: object, id?: string, image?: string, justify?: "start" \| "center" \| "end" \| "spaceBetween", keybinds?: string, kind?: "progress" \| "health", mapRadius?: number, max?: number, maxBind?: string, maxLength?: integer, min?: number, navDown?: string, navLeft?: string, navRight?: string, navUp?: string, offset?: number[2], on?: boolean, opacity?: number, padding?: number, parent?: string, placeholder?: string, primary?: boolean, segments?: integer, shadow?: boolean, show?: object, slots?: integer, spacing?: number, step?: number, tableColumns?: [object], text?: string, textAlign?: "left" \| "center" \| "right", toggleStyle?: "checkbox" \| "switch", trail?: boolean, tween?: number, type?: string (26 cases), value?: number, variant?: string, visibleWhen?: string, width?: number, wrap?: boolean}]
 
 Result:
 

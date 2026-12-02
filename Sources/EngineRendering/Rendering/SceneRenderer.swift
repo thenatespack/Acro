@@ -571,6 +571,9 @@ public final class SceneRenderer {
         return TextureHandle(key)
     }
 
+    /// The texture registered under `key` (`registerTexture`), nil if none (not reported).
+    public func registeredTexture(_ key: String) -> GPUTexture? { textures[key] }
+
     /// The texture registered under `handle`'s key, or the project texture asset it names
     /// (uploaded on first use); nil if neither exists (reported once) or it is still loading.
     public func texture(_ handle: TextureHandle) -> GPUTexture? {

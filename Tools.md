@@ -2853,12 +2853,15 @@ Not done:
   first 40 members.
 - **Quest log** abandons and shares; accepting and turning in (with reward choices) stay in
   dialogues. No quest markers over NPCs. The tracker is a plain list.
-- **Combat log** lines are plain text: no colored spans, links or timestamps (item 28).
+- **Combat log** ~~lines are plain text~~ is a read-only `chatBox` since item 28: colored names,
+  abilities as links with tooltips, auras and amounts highlighted. No timestamps in the window yet
+  (the chat box's `timestamps` option works there too).
 - **UI scale** is the `uiScale` value / `GameplayHUD.uiScale`, and the `settings` preset's slider
   since item 29. The default layout fits 1280x720 points at scale 1; at 1.25 on a 720p screen its
   pieces collide (the buffs reach the target-of-target frame, the bags and buttons the action bars),
   because anchored widgets don't reflow. The editor edits `tableColumns` as `key:Title:width>` text.
-- The minimap (item 30) and chat (item 28) are placeholder panels in the default layout.
+- The minimap (item 30) is a placeholder panel in the default layout; the chat slot is the real
+  `chatBox` since item 28.
 
 ### Input remapping and keybinds (`KeybindMap`, `Keybinds`, `.input`, ACRO_NEEDS item 29)
 
@@ -2910,6 +2913,123 @@ Not done:
 - The editor has no keymap tab (agents use `input.bindings.*`; people edit the `.input` JSON); the
   keybind screen isn't shown in the editor's Game view unless the game opens it.
 - Screenshots come from the Demo app over the MMO HUD showcase, not GameRunner.
+
+### Minimap and world map (`.mapzone`, `minimap` / `worldMap` widgets, ACRO_NEEDS item 30)
+
+Zone maps baked in the editor (`map.bake`, **Bake Map** on a `.terrain`, **Rebake** on a `.mapzone`)
+from the open scene (placed terrains, paths, building footprints, water, flight routes from paths
+tagged route / flightPath / taxi, `MapIcon` labels) or one terrain: a stylized look (height tints,
+hill shading, contours, water, roads, rivers, rails, walls, buildings; CPU, works headless) or a
+realistic top-down orthographic render of the scene (editor window). `.mapzone` holds bounds, a
+tile pyramid (base64 PNGs), name, continent, style, labels, routes, fog grid size; the importer makes
+each tile a texture. World ↔ map ↔ tile math (`MapTransform`, `MapProjection`, `MapEdge`). Runtime:
+`world.maps` zones, `world.mapMarkers` (party, quest givers "!" when available, turn-ins "?" ready /
+active, quest areas, vendors, flight masters, innkeepers, trainers, gathering nodes, optional mobs,
+`MapIcon`; phasing respected), fog of war (`MapDiscovery`, revealed by the "map" gameplay system,
+saved in `CharacterRecord.values["map.discovered"]`, owner-only replication). Widgets: `minimap`
+(round or square, north up or rotating, zoom buttons and wheel, arrow, markers, tracked markers on
+the rim, tooltips, click to ping; tiles as GPU quads cut to the circle by the UI shader; a live
+top-down render where no zone is baked) and `worldMap` (zone / continent views, pan, zoom, fog,
+quest areas, routes, place names, party, player); the `mmoHud` minimap placeholder replaced; the
+`mmoMap` window opened by the `toggleMap` keybind (M) and a Map button. MCP `map.bake / get / edit /
+list / discovery / markers`. Docs: docs/Builders.md "Zone maps" and "Minimap and world map",
+docs/Gameplay.md "Minimap and world map". Tests `MapTests` (8), `MapToolsTests`. Screenshots (Metal,
+`Demo --scene worldmap`): docs/images/minimap-hud.png, worldmap.png, worldmap-continent.png.
+
+Cost (release Demo, Apple M5, 2560x1440, 16 markers, 180 frames): the HUD's map values 0.11–0.15 ms
+CPU per frame; UI paint 1.2 ms with the minimap vs 0.6 ms with it hidden (about 0.6 ms for the
+minimap's paint, the whole layout included in the first number); GPU, the scene pass (UI drawn in
+it) 4.45 vs 4.25 ms (about 0.2 ms, within run-to-run noise). The live fallback costs a 0.68 ms GPU
+pass on the frames it refreshes (3 in 180). Frame time is presentation-bound and not used.
+
+Not done:
+- **Party members** beyond relevance or on other zone servers are drawn at their social group
+  frames' last positions (sent each social update, not interpolated). Pings are local only
+  (`GameplayHUDMap.onPing` is the hook to send them).
+- **Fog of war** is a coarse grid (32 cells per side by default) drawn as hard-edged dark cells; no
+  soft edges, and the minimap shows no fog. Cell size is per zone; changing `discoveryCells`
+  resets that zone's discovery.
+- **Baking:** a terrain's rotation and scale are ignored (its position is used); building footprints
+  are world-space bounding boxes of meshes, so rotated buildings become boxes and odd props can
+  slip through the height / area heuristics; labels and routes are baked into the file (no route
+  is read live from `.path` taxi data: item 26 isn't on main). The realistic render uses the first
+  chunk's shadow focus (zones over 2048 px per side may lose shadows in other chunks), and is only
+  a shaded albedo without the editor window or from a terrain alone. Tiles are base64 PNGs inside
+  the JSON (a 3-level 256 px zone is a few MB); no streaming or per-region packs (items 19/20).
+- **Live fallback** re-gathers the world on its refresh frames (an extra render-prep pass) and was
+  only checked on Metal in the Demo; WebGPU / Vulkan and the editor Game view path are untested.
+- **Continent view** places zones by their world bounds only; there is no world view above
+  continents, no zone-to-zone hover highlights beyond a tooltip, and no map of instances / indoor
+  levels.
+- **Editor:** no map tab; labels and routes are edited with `map.edit` or the JSON, not by
+  clicking on the map. The UI tab previews the widgets with sample markers (no baked tiles unless
+  the layout's sample value names a zone asset).
+- Measured in the Demo over `MMOHUDShowcase`, not GameRunner or a networked session; the networked
+  behavior (owner-only `MapDiscovery`, markers from replicated entities) is covered by design and
+  unit tests, not an end-to-end client test.
+### Chat input, links and text (`chatBox`, `ChatInput`, `ChatLink`, ACRO_NEEDS item 28)
+
+The `chatBox` `.ui` widget (UI tab palette "Chat Box", `uiLayout` fields, warnings; the `mmoHud`
+preset's chat slot and the `mmoCombatLog` window use it): tabs with channel filters (`tableColumns`:
+General = all, Combat Log, Whispers, custom), virtualized scrollback (only lines in view are laid
+out and drawn; wheel scrolls; laid-out lines cached), idle fade of the background, tabs and old
+lines, optional timestamps, colored spans per channel, clickable names (click whispers, right click:
+Whisper / Invite / Add Friend / Ignore through the social requests), item / quest / ability links
+with tooltips on hover, click pins, shift-click into the edit box. The edit box (Enter / R / `/`
+keybinds through `GameplayHUD`): an EngineUI `TextField` (IME composition, caret rect for the
+candidate window), channel prompt, slash commands and sticky channels (`ChatInput`: /s /y /e /w /r
+/p /raid /g /o /1-/9 /c /join /leave /invite /kick /ignore /unignore /friend /unfriend /roll /who
+/help /clear; "/p " switches as typed), Up / Down history (`ChatHistory`), Tab name completion
+cycling, shift-click links from bags, equipment, loot, vendor, spellbook, quest log and chat, 255
+characters. While it has focus the game's keys don't fire (text input owns them). Links: the text
+holds "[Great Axe of the Ogre]", ids travel in `ChatLink` (`ChatItemLink` JSON for items: definition
+id, instance id, name, quality, durability, properties); the zone server re-resolves every link
+from ids and its own tables / the speaker's inventory (`SocialNode.resolveLinks`, `linkResolvers`
+for game kinds); spoofs are rewritten or dropped (`stats.linksDropped`). `/roll` is a new `SocialOp`
+answered by the hub to the group or say range. Profanity: `ChatProfanityFilter` (word list, letter
+swaps, repeated letters, prefixes; link text untouched) as `GameplayHUD.profanityFilter` (off by
+default) and `SocialHub.chatFilter` (`serverHook()`, or any allow / replace / refuse closure).
+Text: `Font.fallbacks` (lazy platform fallbacks: CJK, Hangul, Hebrew, Arabic, symbols, color emoji
+from `sbix` drawn as image quads), `TextLayout(rightToLeft:)` visual order for RTL runs. Web: the
+canvas window focuses a hidden textarea during text input, so browser IMEs run (composition events
+to `Input.composition`). Docs: docs/Gameplay.md "Chat UI, links and text", docs/Builders.md "MMO HUD
+kit". Tests `ChatTests` (9, incl. the HUD end to end with IME and a networked link + spoofs),
+`Spikes/WebInputSmoke` (Playwright Chromium composition). Screenshots (Metal, `Demo --scene mmohud`
+with `MMOHUD_CHAT=1`, `MMOHUD_CHAT_LOG=1`): docs/images/chat-box.png, chat-box-crop.png,
+combat-log-spans.png.
+
+Not done:
+- **Shaping:** no Arabic joining (letters show isolated forms), no combining-mark positioning, no
+  ligatures, no bidi algorithm (RTL runs are reversed in place; mixed-direction paragraphs that
+  wrap aren't reordered per line). Text fields keep logical order (an RTL caret moves "backwards").
+- **Fonts:** macOS's CJK faces (Hiragino, PingFang, Apple SD Gothic) are CFF and stb_truetype's SDF
+  draws them garbled, so they are skipped; CJK comes from Arial Unicode (glyf), which lacks CJK
+  extension blocks and looks plainer. Color emoji only from `sbix` (Apple); Windows' COLR and Linux's
+  CBDT emoji show outline glyphs when the font has them (Segoe UI Emoji's monochrome glyphs), else
+  `.notdef`. ZWJ sequences and skin tones show as their parts. World-space `TextMesh` / `TextRenderer`
+  draw color emoji as silhouettes (SDF only). The web build has no fallback fonts (CJK and emoji
+  boxes) unless a game ships them and sets `Font.fallbacks`. Arial Unicode is ~23 MB in memory once
+  a scalar needs it.
+- **GLFW (Linux, Windows):** GLFW 3.4 has no preedit API, so input methods commit through the char
+  callback (final text works, nothing shows while composing; the candidate window isn't placed at
+  the caret). Untested here (macOS only).
+- **Web IME** checked in Chromium through the DevTools protocol's `Input.imeSetComposition`, not a
+  real OS input method; Firefox and Safari untested. The candidate window follows the caret rect.
+- **Edit box:** links show as plain bracketed text while typing (not colored); deleting part of a
+  link's text drops the link; no undo, no multi-line, no per-channel color remapping, no chat
+  bubbles, no copy of a line. `/who` is a stub (no player directory), no `/afk` `/dnd`, no emote
+  list (`/dance`), no `/invite` from a raid assistant check client-side. Numbered channels: 1 is zone
+  chat ("General"), 2 trade, 3+ custom channels in the order the server lists them.
+- **Window:** tabs aren't user-editable at run time (no new tab / rename / drag), no resizing or
+  docking, one chat box gets the keybinds (the first in the layouts), the name menu has no "Report"
+  or "Who". Scrollback is `GameplayHUD.chatLines` (500) plus 50 local lines; line fade timings are
+  code properties (`fadeDelay` 10 s, `lineLifetime` 45 s), not layout fields.
+- **Quest links** show the definition and the reader's own progress; item links on a client need
+  the item table (else name and quality only); ability tooltips use the reader's stats.
+- **Profanity default list** is a short English placeholder; no per-language lists, no server-side
+  word-list hot reload.
+- **Combat log** spans highlight by text search in the formatted line (a name equal to an ability
+  name can color the wrong word).
 
 ## Follow-ups
 
