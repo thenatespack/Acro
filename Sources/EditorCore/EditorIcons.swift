@@ -87,6 +87,7 @@ public enum EditorIcons {
         Threat.componentName: "triangle-alert",
         Inventory.componentName: "package",
         EquipmentVisuals.componentName: "box",
+        CharacterAppearance.componentName: "person-standing",
         Loot.componentName: "package-open",
         LootDropper.componentName: "dices",
         Vendor.componentName: "coins",
@@ -401,7 +402,7 @@ public enum EditorIcons {
         case "tilemap": return .texture
         case "ui": return .data
         case "mapzone": return .texture
-        case "loot", "vendor", "quest": return .data
+        case "loot", "vendor", "quest", "race": return .data
         case "dialogue": return .text
         case "vscript": return .text
         case "gltf", "glb", "obj", "fbx", "meshbuild", "terrain": return .model

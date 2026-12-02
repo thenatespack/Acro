@@ -193,21 +193,27 @@ public enum AcroLoginRequests {
 /// read by the game server (`DedicatedServer` uses `ownerKey` as the owner of the player's
 /// character, inventory and quests). The client can't read or change it.
 ///
-/// Encoding: `"ACID"` | version 1 | account id u64 | character id u64 | realm u32 | owner key (u8
-/// length, utf8) | character name (u8 length, utf8), little-endian; at most 256 bytes.
+/// Encoding: `"ACID"` | version (1, or 2 with an appearance) | account id u64 | character id u64 |
+/// realm u32 | owner key (u8 length, utf8) | character name (u8 length, utf8) | version 2: the
+/// character's appearance (u8 length, `CharacterAppearance.compactBytes`), little-endian; at most
+/// 256 bytes.
 public struct NetTokenIdentity: Equatable, Sendable {
     public var accountID: UInt64
     public var characterID: UInt64
     public var realmID: UInt32
     public var ownerKey: String
     public var characterName: String
+    /// The character's appearance in its compact form (`CharacterAppearance(compactBytes:)`);
+    /// empty: none. The game server puts it on the player's character.
+    public var appearance: [UInt8]
 
-    public init(accountID: UInt64, characterID: UInt64, realmID: UInt32, ownerKey: String, characterName: String) {
+    public init(accountID: UInt64, characterID: UInt64, realmID: UInt32, ownerKey: String, characterName: String, appearance: [UInt8] = []) {
         self.accountID = accountID
         self.characterID = characterID
         self.realmID = realmID
         self.ownerKey = ownerKey
         self.characterName = characterName
+        self.appearance = appearance
     }
 
     static let magic: [UInt8] = Array("ACID".utf8)
@@ -218,7 +224,8 @@ public struct NetTokenIdentity: Equatable, Sendable {
     public func encoded() -> [UInt8] {
         var w = ByteWriter()
         w.bytes(Self.magic)
-        w.u8(1)
+        let look = appearance.count <= 160 ? appearance : []
+        w.u8(look.isEmpty ? 1 : 2)
         w.u64(accountID)
         w.u64(characterID)
         w.u32(realmID)
@@ -228,19 +235,28 @@ public struct NetTokenIdentity: Equatable, Sendable {
         let name = Array(characterName.utf8.prefix(100))
         w.u8(UInt8(name.count))
         w.bytes(name)
+        if !look.isEmpty {
+            w.u8(UInt8(look.count))
+            w.bytes(look)
+        }
         return w.data
     }
 
     /// The identity in a token's user data, or nil when it holds something else.
     public init?(userData: [UInt8]) {
         var r = ByteReader(userData)
-        guard let magic = try? r.bytes(4), magic == Self.magic, (try? r.u8()) == 1,
+        guard let magic = try? r.bytes(4), magic == Self.magic, let version = try? r.u8(), version == 1 || version == 2,
               let account = try? r.u64(), let character = try? r.u64(), let realm = try? r.u32(),
               let ownerLength = try? r.u8(), let owner = try? r.bytes(Int(ownerLength)),
               let nameLength = try? r.u8(), let name = try? r.bytes(Int(nameLength)),
               let ownerKey = String(acroUTF8: owner), !ownerKey.isEmpty,
               let characterName = String(acroUTF8: name) else { return nil }
-        self.init(accountID: account, characterID: character, realmID: realm, ownerKey: ownerKey, characterName: characterName)
+        var appearance: [UInt8] = []
+        if version == 2 {
+            guard let count = try? r.u8(), let bytes = try? r.bytes(Int(count)) else { return nil }
+            appearance = bytes
+        }
+        self.init(accountID: account, characterID: character, realmID: realm, ownerKey: ownerKey, characterName: characterName, appearance: appearance)
     }
 }
 

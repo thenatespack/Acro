@@ -243,7 +243,7 @@ public enum GamePlayer {
         client.deviceName = "desktop"
         let browser = false
         #endif
-        return AcroLoginGame(login: client, title: name) { selection in
+        let loginGame = AcroLoginGame(login: client, title: name) { selection in
             guard let server = selection.server(forBrowser: browser) else {
                 throw GamePlayerError.badArguments("the realm has no address this client can use (\(selection.servers.joined(separator: ", ")))")
             }
@@ -253,6 +253,8 @@ public enum GamePlayer {
             game.token = try selection.connectToken()
             return game
         }
+        loginGame.assets = assets
+        return loginGame
     }
 
     /// How the pack's textures load on `device`: sampled as cooked, or, for the formats of the
