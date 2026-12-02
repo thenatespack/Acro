@@ -774,11 +774,13 @@ pushes its shadowing depth back; no step at edges over 2%) and by less than the 
 usual "every pixel is this thick" heuristic, so a ray passing in front of a far background, e.g. behind an ear,
 doesn't shadow it: no halos). As in Bend's code the first samples shadow fully on their own and the rest are
 dealt to four interleaved sets whose occlusions are averaged (partial shadows instead of hit/miss pixel
-patterns); the last quarter of the ray fades. Half resolution (one ray per 2x2) below ultra. Lit shaders
+patterns); the last quarter of the ray fades. Half resolution (one ray per 2x2) below ultra. Then a separable
+bilateral Gaussian over the words (contact_shadows_blur.comp, rows into a second buffer and columns back; only
+words within 0.5% + 1 mm of the center's depth), radius 4 words without a temporal filter, 2 with one. Lit shaders
 (contact_shadows.glsl) take a 1.5-word tent over the 3x3 words around the pixel, counting only words whose depth
-is within 1% + 2 mm of the fragment's (depth-aware upsampling and dither smoothing; edge fragments of the surface
-behind a silhouette find their own surface's words), fade it out where geometric N.L < 0.1 (no acne at the
-terminator of smooth curved skin) and multiply it into the sun's shadow. Temporal: `SceneRenderHost.temporalNoiseFrame`
+is within 0.5% + 1 mm of the fragment's (depth-aware upsampling; edge fragments of the surface behind a
+silhouette find their own surface's words; a sliver too thin to own a word takes the nearest word within 10%
+in depth), fade it out where the shading N.L < 0.05 and multiply it into the sun's shadow. Temporal: `SceneRenderHost.temporalNoiseFrame`
 (Engine: `frameCount` while a temporal upscaler runs, else nil) goes into `shadowParams.w` mod 64 and shifts the
 IGN of both the disk PCF and the march by 5.588238 px per frame (Jimenez); without TAAU / FSR 3 it is 0, so
 stills are unchanged frame to frame. Results (shadowface, Realistic Human, 3x crops in the session scratchpad):
@@ -794,6 +796,18 @@ prepass (particles, volumetric fog, depth of field) don't pay it again. Before t
 with per-sample clip-space lerps and a dynamically indexed vec4 cost 1.5-2 ms at high; screen-space stepping,
 depth linearized from z alone, half resolution and skipping the mask read where the shadow map is already
 black or the surface faces away brought it down. Low quality (no contact shadows) is unchanged.
+Review fix pass (same day): the first version showed a blocky checker on the sclera and a mottled upper lid
+(the half-resolution march's per-word noise, which a 3x3 tent couldn't hide, with lid and eyeball words mixed
+by the loose 1% depth tolerance), coarse stair-stepped dither on the nose shadow's edges without TAA, and a thin
+light line along the nose's underside. Fixes: the bilateral blur above and the tighter tolerance (sclera smooth,
+softly shadowed by the lid; shadow edges soft at 1x without TAA); the line was the N.L fade, not the march (a
+debug view of the mask showed the shadow reaching the crease): the fade used the geometric normal over 0..0.1,
+which switched the contact shadow off in the crease where the shading still had light; it now uses the shading
+normal over 0..0.05. Tried and dropped: treating samples at the ray's depth but in front of the receiver's
+extrapolated plane as occluders (it shadowed the shadow-side cheek), and a 2%-of-depth thickness (it holed the
+nose's shadow). Cost after the fix pass (min of 3 runs, the machine at load 15-22, so rough): shadowface medium
++0.76 ms (march and blur 0.62), high +1.39 (0.87), ultra +3.16 (2.94: full resolution march plus blur; ultra
+could go to half resolution too if that's too much).
 Sources: Bend Studio, "Inside Bend: Screen Space Shadows" (bendstudio.com/blog/inside-bend-screen-space-shadows;
 the page itself is an intro, the details are in its SIGGRAPH 2023 talk and the Apache-2.0 sample code
 bend_sss_gpu.h in code_final_candidate.zip: hard samples, four averaged sample sets, fade-out samples, surface
@@ -803,7 +817,7 @@ count, so longer rays are noisier); Jimenez 2014 (IGN and its per-frame 5.588238
 Not done: contact shadows only on the `prepare` camera (not `renderView` views such as the Mesh Builder
 preview, reflections or probe bakes), and only for the sun (not point / spot lights); decals, fur and lit
 particles don't read the mask; a crease where occluder and receiver meet at nearly the same depth (the nose's
-underside against the lip) stays lit for a pixel or two (no depth difference to detect); occluders off screen or
+underside against the lip) can still leave a faint one-pixel seam at 3x; occluders off screen or
 hidden behind nearer geometry cast nothing (screen-space limit); rays are world-length, so on close-ups 16
 samples spread over ~200 px and thin occluders can be missed between samples (TAAU fills them in); the
 `ENGINE_VULKAN_VALIDATION=1` run failed to create an instance on this machine (layer present but

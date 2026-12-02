@@ -1,7 +1,7 @@
 #version 300 es
 // Generated from mesh_probes.frag by Scripts/compile-shaders.sh — do not edit.
 // Edit the GLSL and rerun the script (needs glslc and spirv-cross).
-// spirv-fnv1a64: d0c727bc4f18b233
+// spirv-fnv1a64: a88bb8ed20de3120
 // glsl-fnv1a64: cb0126831d9ecb2b
 // acro-ubo acro_fs_u0_0 0 0
 // acro-ubo acro_fs_u2_2 2 2

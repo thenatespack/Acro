@@ -659,7 +659,7 @@ void main() {
         vec3 cascadeTint;
         shadow = directionalShadow(vWorldPos, ng, cascadeTint);
         // The contact shadow only where the shadow map leaves some light.
-        if (shadow > 0.0) shadow *= contactShadow(vWorldPos, ng, l);
+        if (shadow > 0.0) shadow *= contactShadow(vWorldPos, n, l);
         albedo *= cascadeTint;
     }
     vec3 light = frame.lightColor.rgb * frame.lightDir.w;
