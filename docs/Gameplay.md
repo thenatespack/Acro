@@ -406,3 +406,149 @@ for the tab and [MCPTools.md](MCPTools.md).
 Visual Script nodes: Cast Ability, Cancel Cast, Interrupt Cast, Apply Aura, Remove Aura, Get Cast
 Bar, Get Cooldown, Has Aura, Get Crowd Control, and the events On Cast Start, On Cast End, On Aura
 Applied, On Aura Removed, On Combat Log.
+
+## Items, inventory and equipment (ACRO_NEEDS 10)
+
+Item definitions live in a data table; each character's items are an `Inventory` component
+(backpack, equipped bags, equipment) of item instances. Every change goes through the World API,
+which checks it, commits it to an inventory store and only then writes the component, the
+equipment's stat modifiers and what others see, so a request is all or nothing. A server runs the
+same API for typed client requests. Sources: `EngineScene/Gameplay/Items/` (`ItemDefinition.swift`,
+`Inventory.swift`, `InventoryOperations.swift` the rules, `InventoryWorld.swift` the API,
+`InventoryStore.swift`), `EngineAssets/Assets/ItemTable.swift`, `EngineNet/Net/InventoryNet.swift`,
+tools in `EditorCore/EditorInventoryCommands.swift`. Tests: `InventoryTests`, `InventoryNetTests`,
+`InventoryToolsTests`.
+
+### Item tables
+
+A `.table` with a number column `stackSize` and a column `slot` is an item table; each row is an
+item named by its id. `item.newTable` writes a starter one (weapons, armor, a class-restricted
+robe, a unique ring, two bags, a potion, trade goods). Every column but `stackSize` and `slot` is
+optional:
+
+| Column | Type | Meaning |
+|---|---|---|
+| `name`, `description` | text | Shown to players (the id when empty) |
+| `icon` | asset | An image |
+| `quality` | enum | poor, common, uncommon, rare, epic, legendary, artifact |
+| `stackSize` | number | How many fit in a slot (1: doesn't stack) |
+| `slot` | enum | none, head, neck, shoulders, back, chest, shirt, tabard, wrists, hands, waist, legs, feet, finger (finger1/2), trinket (trinket1/2), oneHand (either hand), mainHand, offHand, twoHand (main hand, empties the off hand), ranged, bag |
+| `stats` | text | Modifiers while equipped: `strength +10, critChance +5%, armor x1.1, moveSpeed =7` (add, percent, multiply, override) |
+| `useAbility` | asset | An `.ability` cast when used (potions, scrolls) |
+| `consumeOnUse` | bool (true) | Using it takes one |
+| `bind` | enum | none, pickup (when it enters an inventory), equip (first equipped), use (first used): soulbound to `Inventory.owner` |
+| `unique` | bool | Only one may be owned |
+| `durability` | number | The most durability (0: doesn't wear); at 0 the item's stats stop applying |
+| `sellPrice` | number | For vendors (item 11) |
+| `level` | number | The `level` stat needed to equip or use it |
+| `classes` | text | `warrior, paladin`: classes that may equip or use it (`Inventory.characterClass`) |
+| `requires` | text | A stat formula condition: `strength >= 20` |
+| `bagSlots` | number | A bag's slots |
+| `visual`, `bone` | asset, text | A `.meshbuild` attached to the bone when equipped (default bone by slot: head, chest, hand.R, hand.L, hips, foot.L) |
+
+Warnings (at import, in the Data Table tab, in `table.*` and `inventory.get`): unknown slots,
+binds and qualities, stats that don't parse, a use ability, icon or visual that doesn't exist (or
+isn't an `.ability` / `.meshbuild`), stacking equipment, unique items that stack, bags without
+`bagSlots`, stats or visuals on items that can't be equipped, a `requires` that doesn't parse.
+Code can register definitions without a table: `world.items.register(ItemDefinition(...))`.
+
+### Instances and inventories
+
+An `ItemInstance` is `id` (unique on the server: a split makes a new id, a merge retires one, a
+moved, dropped or looted item keeps its id), `item` (the row id), `count`, `durability`,
+`boundTo` and `properties` (free-form per-instance data: a random suffix, enchants, a crafter).
+
+`Inventory`: `owner` (the store key and who bound items belong to), `table`, `backpackSize` (16),
+`bagSlotCount` (4), `characterClass`, `containers` (`[0]` the backpack, `[k]` the bag equipped in
+`bag<k>`, sized by its `bagSlots`), `equipment` (slot name → instance) and `revision`. A location
+(`ItemLocation`) is a container slot (`"0:3"`) or an equipment slot (`"mainHand"`).
+
+```swift
+let hero = world.spawn(Transform(), Attributes(table: "Data/stats.table"),
+                       Inventory(owner: "character-42", table: "Data/Items.table", characterClass: "warrior"))
+world.grantItems([ItemGrant("copperSword"), ItemGrant("linenCloth", count: 30)], to: hero)  // loot, rewards: all or nothing
+world.equipItem(from: .bag(0, 0), in: hero)                 // stats as "item:<id>" modifiers on Attributes
+world.moveItem(from: .bag(0, 1), to: .bag(0, 5), count: 10, in: hero)   // a split
+world.moveItem(from: .bag(0, 5), to: .bag(0, 1), in: hero)               // a merge (or a swap)
+world.equipItem(from: .bag(0, 2), in: hero)                 // a bag into bag1 adds container 1
+world.unequipItem("mainHand", in: hero)
+world.sortInventory(of: hero)                               // merge stacks, best quality first
+world.useItem(at: .bag(0, 3), target: ally, by: hero)       // casts useAbility, takes one
+world.dropItem(at: .bag(0, 1), count: 5, from: hero)        // a Loot entity on the ground
+world.lootItem(from: corpse, index: 0, by: hero)            // dead (Health), in range, allowed
+world.addLoot([ItemGrant("wolfPelt", count: 2)], to: corpse)  // loot tables (item 11) call this
+world.damageEquipment(5, of: hero); world.repairItems(of: hero)
+let result = world.destroyItem(at: .bag(0, 4), count: 1, in: hero)
+if let failure = result.failure { print(failure, result.message) }   // .inventoryFull, .staleItem…
+```
+
+Rules: moving onto the same item merges up to the stack size (the rest stays); onto a different
+item swaps whole stacks; part of a stack into an empty slot splits. An equipment slot as a
+destination equips (slot kind, `level`, `classes` and `requires` checked; bind on equip); a
+two-hand weapon sends the off-hand item to the bags (refused if they're full). A bag can't leave
+its bag slot while it holds items, or go inside itself. Unique items are refused when one is owned;
+soulbound items can't be dropped (destroy them). Every operation takes an optional `expect`: the
+instance id the requester saw at the source, refused as `staleItem` if another is there now.
+
+Equipped items give their `stats` as modifiers with source `item:<instance id>` and the item's
+name as label (broken ones give none), so `attributes.get` breakdowns show them.
+`EquipmentVisuals` (replicated to everyone) lists each equipped item, its visual and bone; the
+"items" system (`world.addGameplay`) attaches visuals with `world.items.attachVisual`, which
+`useItemTables` sets to spawn the `.meshbuild` under the bone entity of that name
+(`attachEquipmentVisual`). It is a basic hook: item 31 will replace it with equipment that hides or
+covers body regions. The system also applies inventories changed outside the API (a scene file,
+the inspector).
+
+### Persistence
+
+`world.items.store` is an `InventoryStore`: `load(owner:)`, `commit([InventoryCommit])` (all or
+none, each with the revision it was read at: a store that moved on refuses, as a second server
+process would cause) and `allocateInstanceIDs`. Each operation is one commit; if the store refuses
+or fails, the operation is refused (`storeFailed`) and nothing changes in the world.
+`MemoryInventoryStore` keeps them in memory (`failNextCommits` simulates an outage);
+`SaveGameInventoryStore(saves:slot:)` rewrites a `SaveGames` slot atomically after each commit.
+`world.loadInventory(for:)` replaces an entity's inventory with its owner's stored one (and applies
+its stats); `world.storeInventory(of:)` writes a new character's kit. The database (ACRO_NEEDS 14)
+implements the same protocol with one SQL transaction per commit; a trade or mail (several
+inventories in one commit) fits the same `commit([...])`.
+
+### Networking
+
+Server-authoritative, nothing predicted. `NetInventoryServer` (on a `NetServerMessages`) handles
+`InventoryRequest {request, op, from, to, slot, count, expect, target, index}` from a client's
+player entity: `op` is move, split, equip, unequip, destroy, use, sort, drop or loot. A request
+number at or below the client's last one is refused as `duplicateRequest`; locations, counts and
+`expect` are checked by the item rules; then it runs the World API and replies `InventoryReply`
+(accepted or the `ItemFailure`, the revision, items removed). After each change, and in
+`update()`, the owner alone gets an `InventoryUpdate`: the changed slots, or the whole inventory
+when the layout changed (a bag equipped) or on joining. Inventories are owner-only
+(`ReplicationAudience.owner`), but per-client snapshot filtering (ACRO_NEEDS 2) doesn't exist yet,
+so don't list `Inventory` in `Replicated.components`: the typed updates already reach only the
+owner. List `EquipmentVisuals` there so others see what a character wears.
+
+`NetInventoryClient` sends requests (`move`, `split`, `equip`, `unequip`, `destroy`, `use`, `sort`,
+`drop`, `loot`), filling `expect` from its mirror, and writes the mirror (`inventory`) to its
+`player` entity's `Inventory`; the update for a request arrives before its reply.
+
+`InventoryNetTests` runs a server and a client in process at 150 ms each way: the player loots a
+dead mob (refused while it lives), equips a sword (+10 strength on the server, others see it in
+`EquipmentVisuals`), swaps it for a mace, can't drop the now-soulbound sword, drops cloth, and a
+replayed request number is refused; a loot round trip takes 300-400 ms. Then a fuzz: 10,000
+requests over 150 ms latency with 20 ms jitter, 5% loss and 5% duplication, up to 24 in flight:
+random moves, splits, merges, equips, unequips, drops, loots of ground items, destroys, uses and
+sorts at occupied, empty, out-of-range and invented locations, about 300 replayed request numbers
+and 200 garbage requests, while the server grants loot about 260 times. Every item is accounted
+for (per item, what is in the inventory and on the ground equals what was granted minus what was
+destroyed or used), instance ids stay unique, stacks stay within their size, equipment fits its
+slots, bag containers match their bags, and the equipment's modifiers, the store and the client's
+mirror all equal the server's inventory. A run: 1,686 accepted, 8,020 refused, 294 duplicates,
+1,942 updates (3 full), 201 s simulated in 12 s.
+
+### Tools
+
+`item.newTable` (a starter item table), `inventory.get` (items, equipment, counts, the equipment's
+modifiers, visuals, log, warnings), `inventory.give` (grants; `table` adds an Inventory),
+`inventory.move` (move, split, merge, swap, equip by moving to a slot; `sort: true`),
+`inventory.equip` (equip, or `unequip: slot`) and `inventory.remove` (destroy, drop or use). In
+edit mode each change is one undo step on the Inventory; while playing it changes the live world.
+See [MCPTools.md](MCPTools.md).

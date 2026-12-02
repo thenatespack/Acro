@@ -2169,6 +2169,67 @@ Not done:
   has no casters. Playtests don't record `ability.cast` calls, so a recorded playtest drives
   abilities through input actions and visual scripts.
 
+### Items, inventory and equipment (`Inventory`, ACRO_NEEDS item 10)
+
+Item tables (a `.table` with `stackSize` and `slot` columns: name, description, icon, quality,
+stats as modifier text, use ability, consume on use, bind on pickup / equip / use, unique,
+durability, sell price, level, classes, a `requires` stat condition, bag slots, a `.meshbuild`
+visual and bone) with warnings for unknown slots / binds / qualities, stats that don't parse,
+missing or wrong-kind abilities, icons and visuals, and inconsistent rows. `ItemInstance` (unique
+id, count, durability, bound owner, free-form properties); the `Inventory` component (backpack,
+bags in bag slots adding containers, equipment slots, owner, class, revision); `EquipmentVisuals`
+(everyone) and `Loot` (dropped items, corpses, chests). World API (EngineScene/Gameplay/Items):
+`grantItems` (the hook loot, rewards and vendors call: all or nothing), `moveItem` (move, merge,
+swap, split, equip by destination), `splitItem`, `equipItem` (slot kinds, level, class and
+`requires` checks, two-hand weapons empty the off hand), `unequipItem`, `destroyItem`, `useItem`
+(casts the use ability, consumes one), `dropItem`, `lootItem` (dead, in range, allowed looter),
+`addLoot`, `sortInventory`, `damageEquipment`, `repairItems`, `loadInventory`, `storeInventory`;
+each runs as one edit on a copy, committed to an `InventoryStore` (`MemoryInventoryStore`,
+`SaveGameInventoryStore`; revision-checked) before the world changes. Equipment gives its stats as
+`item:<instance id>` modifiers on `Attributes`; the "items" system attaches visuals
+(`items.attachVisual`, `attachEquipmentVisual`: the `.meshbuild` under the named bone).
+Networking: `InventoryRequest` (move, split, equip, unequip, destroy, use, sort, drop, loot),
+`InventoryReply`, `InventoryUpdate` (changed slots or the whole inventory, to the owner only),
+`InventorySyncRequest`; `NetInventoryServer` (per-client increasing request numbers, so replays are
+refused) and `NetInventoryClient` (a mirror, no prediction). Tools `item.newTable`,
+`inventory.get`, `.give`, `.move`, `.equip`, `.remove`. See docs/Gameplay.md. Tests:
+`InventoryTests` (grants, stacking, unique, binding, moves / splits / merges / swaps, stale
+requests, requirements, two-hand weapons, bags, sort, durability, drop / loot / use, store
+atomicity and conflicts, save-game round trip, the visual hook, item tables), `InventoryNetTests`
+(loot, equip, swap and drop at 150 ms each way; 10,000 fuzzed requests at 150 ms with jitter, loss
+and duplication, including ~300 replays and ~200 garbage requests: items conserved per item,
+instance ids unique, mirror == server == store), `InventoryToolsTests`.
+
+Not done:
+- Crafting (5B), loot tables, group loot and vendors (item 11: they call `grantItems` /
+  `addLoot`; `sellPrice` is only data), trading and mail between players (item 18: a
+  multi-inventory `commit` is there, no API uses it yet), money / currencies, a bank.
+- The database store is item 14 (`InventoryStore` is the seam). `SaveGameInventoryStore` rewrites
+  the whole slot on each commit, fine for one player or a small server, not for many. Items on the
+  ground (`Loot`) are only in the world: they aren't stored, so a server restart loses drops.
+  A use's ability effect happens before the consumption is committed: if the store fails right
+  then, the effect happened and the item stays.
+- Equipment visuals are a basic hook: a `.meshbuild` spawned under the bone entity with the
+  item's bone name, at the bone's origin with no offset, rotation or scale per item, no hiding or
+  covering of body regions, no sheathed weapons or color variants (item 31). Clients attach what
+  `EquipmentVisuals` names, so they need the same item tables only for names and icons.
+- Bags are WoW-style (bag items in bag slots add containers); bags don't nest inside bag items, and
+  there are no special bags (profession, ammo), no bank or keyring, no weight or volume limits.
+- `twoHand` empties the off hand, but titan grip, dual-wield rules and ranged / ammo slots beyond a
+  `ranged` slot aren't modelled; `uniqueEquipped`, item sets, sockets and random-suffix generation
+  are not built in (`properties` holds whatever a game puts there).
+- Networking: clients predict nothing (a move shows after a round trip, ~300 ms at 150 ms
+  latency); the mirror is sent by typed messages to the owner because per-client snapshot
+  filtering (item 2) doesn't exist; ground loot entities replicate to everyone with their contents.
+  No game-module or `GameRunner --server` hook creates `NetInventoryServer` (like abilities).
+  Requests carry numbers that must increase, so a client that reconnects starts a new sequence on
+  a new connection (the server forgets a client's last number when it disconnects).
+- The interaction system's `Pickup` and `Container` still add names to `Interactor.items`; they
+  don't grant inventory items. No Visual Script nodes, no inventory tab or default inventory `.ui`
+  layout (the HUD kit is item 27), no item tooltips beyond `attributes.get` breakdowns.
+- Agent playtests drive inventories with the `inventory.*` tools while playing; no recorded
+  playtest is committed (SampleGame has no inventories).
+
 ## Follow-ups
 
 Connections between builders: all of the 0.15.0 list is done in 0.16.0 (`.sprite` tile sets,

@@ -128,6 +128,10 @@ public enum EditorComponentCatalog {
         // Abilities (Gameplay/Abilities): a caster's spellbook, a summoned pet.
         register(Caster.self) { Caster() }
         register(Pet.self) { Pet() }
+        // Items (Gameplay/Items): a character's bags and equipment, what others see of it, items to loot.
+        register(Inventory.self) { Inventory() }
+        register(EquipmentVisuals.self) { EquipmentVisuals() }
+        register(Loot.self) { Loot() }
         ComponentRegistry.register(VisualScript.self)
         register(VisualScript.self) { VisualScript() }
         // Visual scripts list component fields from the same defaults Add Component uses.
