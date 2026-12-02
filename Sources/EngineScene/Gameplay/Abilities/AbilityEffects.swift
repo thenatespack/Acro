@@ -44,7 +44,7 @@ extension World {
                 guard test(entity, p) else { return }
                 switch targeting.resolvedAffects {
                 case .enemies: guard isHostile(caster, entity) else { return }
-                case .allies: guard !isHostile(caster, entity) else { return }
+                case .allies: guard isFriendly(caster, entity) else { return }
                 case .all: break
                 }
                 found.append((entity, length(p - origin)))
@@ -136,6 +136,11 @@ extension World {
             state.record(CombatLogEntry(kind: kind, source: caster, target: target ?? recipient, ability: key, name: name, amount: amount,
                                         overflow: overflow, school: school, duration: duration, castID: castID, reason: reason, killed: killed))
         }
+        // Anything an ability does to an enemy is a hostile action: it enters combat with it
+        // (and onto its threat table, with no threat yet).
+        if recipient != caster, state.isAuthority, let unit = damageable(recipient), isHostile(caster, unit) {
+            noteHostileAction(by: caster, against: unit)
+        }
         switch effect.type {
         case .damage:
             let school = effect.school.isEmpty ? definition.school : effect.school
@@ -182,7 +187,7 @@ extension World {
                 log(.miss, reason: "nothing to interrupt")
             }
         case .dispel:
-            let friendly = !isHostile(caster, recipient)
+            let friendly = isFriendly(caster, recipient)
             let unit = damageable(recipient) ?? recipient
             var removed = 0
             for aura in state.auras[unit] ?? [] where removed < effect.count {
@@ -197,6 +202,13 @@ extension World {
             let unit = damageable(recipient) ?? recipient
             state.taunts[unit] = (caster, effect.duration)
             log(.taunt, duration: effect.duration, target: unit)
+            taunt(unit, by: caster, duration: effect.duration)
+        case .threat:
+            let unit = damageable(recipient) ?? recipient
+            let amount = effect.formula.isEmpty ? effect.amount : effectAmount(effect, caster: caster, rank: rank)
+            if !changeThreat(of: caster, on: unit, percent: effect.percent, add: amount * threatMultiplier(of: caster), reason: name) {
+                log(.miss, reason: "no threat table")
+            }
         case .summon:
             let unit = summon(effect, by: caster, aim: aim)
             log(.summon, duration: effect.duration, reason: effect.prefab, target: unit)
@@ -229,6 +241,9 @@ extension World {
         state.record(CombatLogEntry(kind: kind, source: caster, target: unit, ability: ability, name: name, aura: aura?.key ?? "",
                                     auraName: aura?.name ?? "", auraID: aura?.id ?? 0, amount: hit.damage, overflow: Swift.max(hit.damage - before, 0), school: school,
                                     stacks: aura?.stacks ?? 0, castID: castID, killed: hit.killed))
+        if let caster, state.isAuthority {
+            noteDamage(hit, by: caster, abilityThreat: ability.isEmpty ? 1 : Swift.max(state.ability(ability)?.threat ?? 1, 0))
+        }
         if hit.killed {
             state.record(CombatLogEntry(kind: .death, source: caster, target: unit, ability: ability, name: name, school: school, castID: castID))
             clearAuras(on: unit, reason: "death")
@@ -252,6 +267,9 @@ extension World {
         }
         let after = heal(Swift.max(amount, 0), unit) ?? health.current
         let healed = after - health.current
+        if let caster, abilities.isAuthority {
+            noteHealing(healed, by: caster, on: unit, abilityThreat: ability.isEmpty ? 1 : Swift.max(abilities.ability(ability)?.threat ?? 1, 0))
+        }
         abilities.record(CombatLogEntry(kind: kind, source: caster, target: unit, ability: ability, name: name, aura: aura?.key ?? "",
                                         auraName: aura?.name ?? "", auraID: aura?.id ?? 0, amount: healed, overflow: Swift.max(amount - healed, 0), stacks: aura?.stacks ?? 0,
                                         castID: castID))
@@ -280,8 +298,9 @@ extension World {
         modify(Transform.self, for: unit) { $0.position += offset }
     }
 
-    /// The unit a taunt forces to attack `unit`, while it lasts (until threat exists: ACRO_NEEDS 9).
+    /// The unit a taunt (or a fixate) forces `unit` to attack, while it lasts.
     public func tauntedBy(_ unit: Entity) -> Entity? {
+        if let fixate = targeting.tables[unit]?.fixate, isAlive(fixate.unit) { return fixate.unit }
         guard let taunt = abilities.taunts[unit], isAlive(taunt.by) else { return nil }
         return taunt.by
     }

@@ -3,7 +3,7 @@
 Gameplay building blocks that live in `EngineScene/Gameplay` (components and world API) and
 `Engine/Gameplay` (the play-mode systems `world.addGameplay` installs). Damage, hitboxes and
 interaction are described in [Tools.md](../Tools.md) ("Combat and interaction"); this page covers
-stats and abilities.
+stats, abilities, and targeting, threat and combat state.
 
 ## Stats, attributes and modifiers (ACRO_NEEDS 7)
 
@@ -95,7 +95,7 @@ full pool stays full and any other keeps its amount (clamped). Each `ResourceReg
 | `amount` / `amountStat` | Per second, or per tick with an `interval`; or a stat giving it (mana regen from Spirit) |
 | `percentOfMax` | The amount is a percentage of the pool's max |
 | `toward` | Decay: move toward this value (rage to 0) instead of filling toward max |
-| `when` | `always`, `inCombat` or `outOfCombat` (`Attributes.inCombat`, which game code sets) |
+| `when` | `always`, `inCombat` or `outOfCombat` (`Attributes.inCombat`, which the "targeting" system sets from the combat state; see below) |
 | `interval` | Seconds between discrete ticks (runes: 1 every 10 s); 0 is continuous |
 | `delay` | Seconds after the last spend before it runs (the "five second rule") |
 
@@ -240,7 +240,7 @@ Every key is optional; files list only what differs from the defaults. Frost Bol
 | `channel`, `ticks` | 0, 1 | A channel: the effects land `ticks` times, evenly over `channel` seconds |
 | `range`, `minRange` | 30, 0 | Meters to the target or aimed point (0 range: no limit) |
 | `targeting` | `{type: unit}` | `type`: `self`, `unit` (an enemy), `friendlyUnit` (yourself when none is given), `ground` (an aimed point, `radius`), `cone` (`angle` degrees, `range` long), `line` (`width`, `range` long); `radius` on a unit ability splashes around the target; `maxTargets` (nearest first); `affects` enemies / allies / all |
-| `requirements` | none | Conditions; every set field must hold: `pool` or `stat` with `min` / `max` (on `caster` or `target`), `behindTarget`, `aura` (+ `missing`, `on`), `stance`, `form`, `flag` (the caster's `Caster.stance` / `.form` / `.flags`), `targetHealthBelow` (%), `message` |
+| `requirements` | none | Conditions; every set field must hold: `pool` or `stat` with `min` / `max` (on `caster` or `target`), `behindTarget`, `aura` (+ `missing`, `on`), `stance`, `form`, `flag` (the caster's `Caster.stance` / `.form` / `.flags`), `targetHealthBelow` (%), `combat` (`in` or `out`: Charge), `message` |
 | `interruptible` | true | Interrupts can stop it |
 | `pushback` | 0.5 | Seconds each hit takes back from a cast (a channel loses that much), at most 2 per cast |
 | `castWhileMoving` | false | Moving doesn't cancel it |
@@ -248,6 +248,8 @@ Every key is optional; files list only what differs from the defaults. Frost Bol
 | `effects` | none | What it does, in order (below) |
 | `auras` | none | Auras its effects (and other files) apply by `id` (below) |
 | `ranks` | none | Ranks 2, 3…: `level` needed (the `level` stat), and `cost`, `castTime`, `cooldown`, `range`, `amounts` (per effect) overrides; rank n applies ranks 2…n in order. Formulas can read `rank` |
+| `lineOfSight` | true | The target (or aimed point) must be in line of sight when the cast starts and when it finishes |
+| `threat` | 1 | Multiplies the threat its damage and healing cause (a tank's Sunder Armor: 2) |
 
 Effects (`type` plus the keys it uses; `on: caster` targets the caster instead, `chance` is a
 percentage, rolled from a seeded generator):
@@ -262,9 +264,10 @@ percentage, rolled from a seeded generator):
 | `teleport` | `to`, `distance` | Moves the caster: `aim` (the ground point), `forward`, `behindTarget`, `target` |
 | `interrupt` | `lockout` (4) | Stops the target's interruptible cast and locks its school out |
 | `dispel` | `dispelType`, `count` | Removes debuffs from friends, buffs from enemies, of that dispel type (empty: any dispellable) |
-| `taunt` | `duration` | Logs a taunt and records it (`World.tauntedBy`); threat tables are item 9 |
+| `taunt` | `duration` | Raises the caster's threat on the target to the top of its threat table and fixates it on the caster for `duration` (see Threat below); a pet obeys it too |
 | `summon` | `prefab`, `duration`, `pet` | Spawns the prefab (or a plain unit) next to the caster on its team; with `pet` or a duration a `Pet` |
 | `triggerAbility` | `ability`, `rank` | Runs another ability's effects on the same target at once (no cost, cast time or cooldown; at most 8 deep) |
+| `threat` | `percent`, `amount`, `formula` | Changes the caster's threat on the target: by `percent` of it, then adds `amount` (times the caster's threat multiplier). `percent: -100` drops it from the table (Feign Death), `-50` halves it (Fade) |
 
 `formula` uses the stat formula language (see Formulas above) over the caster's stats and pools'
 current amounts, plus `amount`, `rank` and `stacks`: `"comboPoints * 12"`,
@@ -335,8 +338,10 @@ On failure nothing changes. Then:
 - With a `projectile` the effects land when it reaches the target (it follows a moving target).
 
 Units without a `Caster` cast with rank 1 and any ability; units without `Health` can't be targeted.
-Hostility: `Health.team` (an empty team is everyone's enemy), a pet is never hostile to its owner
-or the owner's other pets (`world.isHostile`). Units face +Z in their own space
+Hostility comes from factions (see Factions below): `unit` abilities and `affects: enemies` hit
+units that are hostile or neutral (`world.isHostile`), `friendlyUnit` and `affects: allies` only
+friendly ones (`world.isFriendly`); a pet is never hostile to its owner or the owner's other pets.
+A target out of line of sight fails with `lineOfSight` ("Target not in line of sight"). Units face +Z in their own space
 (`abilities.forward`, used by behind-target checks, cones, lines and knockbacks without a direction).
 
 ### Pets and summons
@@ -344,8 +349,9 @@ or the owner's other pets (`world.isHostile`). Units face +Z in their own space
 A `summon` effect with `pet` settings spawns a unit owned by the caster (`Pet`: `owner`,
 `settings` {mode assist / passive / stay, followDistance, attackRange, speed, attackAbility,
 attackDamage, attackInterval, attackSchool}, `remaining`). In assist mode it follows its owner and
-attacks the owner's target (`world.abilityTarget(of:)`: the unit the owner last cast a hostile
-unit ability at, or `setAbilityTarget`), with `attackAbility` when it has one (cast like any other)
+attacks the owner's target (`world.abilityTarget(of:)`: while the owner is in combat, the unit it
+has selected (`Target.current`) if that is an enemy; else the unit it last cast a hostile unit
+ability at, or `setAbilityTarget`), with `attackAbility` when it has one (cast like any other)
 or a plain attack of `attackDamage` every `attackInterval` seconds. A taunt makes it attack the
 taunter. It walks straight there (no pathfinding) unless it has a `BehaviorTreeRunner`: then the
 "abilities" system points the runner's `target` at what it should attack (else its owner) and
@@ -406,3 +412,161 @@ for the tab and [MCPTools.md](MCPTools.md).
 Visual Script nodes: Cast Ability, Cancel Cast, Interrupt Cast, Apply Aura, Remove Aura, Get Cast
 Bar, Get Cooldown, Has Aura, Get Crowd Control, and the events On Cast Start, On Cast End, On Aura
 Applied, On Aura Removed, On Combat Log.
+
+## Targeting, threat and combat state (ACRO_NEEDS 9)
+
+Who a unit has selected, who an NPC attacks, and who is in combat. Sources:
+`EngineScene/Gameplay/Targeting/` (`Targeting.swift` the `Target` component, tab-targeting and line
+of sight, `Threat.swift` threat tables and combat state, `Factions.swift` reactions),
+`EngineAssets/Assets/FactionTable.swift` (faction tables), `Engine/Gameplay/Gameplay.swift` (the
+"targeting" system, the physics line-of-sight test, behavior trees) and `TargetSelection.swift`
+(click- and camera tab-targeting), `EngineNet/Net/TargetNet.swift`, tools in
+`EditorCore/EditorTargetingCommands.swift`. Tests: `TargetingTests`, `TargetNetTests`,
+`TargetingToolsTests`. `world.targeting` holds the state and its settings.
+
+### Targets
+
+A `Target` component holds a unit's selected target (`current`) and focus target (`focus`), as
+entity references. `world.setTarget(unit, for: player)` (or `focus: true`) selects any unit (it or
+an ancestor has `Health`; a hit on a weapon or body part selects its unit; dead units can be
+selected) within `targeting.maxTargetDistance` (100 m), adding the component when needed, and
+returns a `TargetFailure` (`noUnit`, `gone`, `tooFar`) otherwise. `world.target(of:)`,
+`focusTarget(of:)` and `targetOfTarget(of:)` (what your target targets: a boss's victim) read it.
+
+- **Click-targeting** (Engine): `world.clickTarget(ray, picker: scenePicker, for: player)` picks
+  with `ScenePicker` (the editor's mesh picking): the first thing the ray hits, so a wall in front
+  hides a unit behind it; a click on nothing that is a unit leaves the target as it was.
+- **Tab-targeting**: `world.tabTarget(for: player, eye:, forward:)` (or `camera:` an entity) picks
+  the next candidate of `world.tabTargetCandidates`: living units the player can attack (hostile or
+  neutral), within `tabRange` (40 m) of the player, inside a cone of `tabAngle` (120°) around the
+  camera's flattened forward, and in line of sight. Candidates are scored distance × (1 +
+  `tabAngleWeight` × angle / half the cone), best (nearest, most centered) first. Presses within
+  `tabResetTime` (5 s) of each other visit candidates without repeats, best first, so a pack is
+  walked through once even as it moves; when every one has had a turn a new cycle starts from the
+  best (skipping the current target). With nothing in front the target doesn't change.
+
+### Line of sight
+
+`world.hasLineOfSight(viewer, unit)` and `hasLineOfSight(viewer, to: point)` test the segment
+between eyes (`targeting.eyeHeight`, 1.5 m above the origin) with `targeting.lineOfSight`.
+`addGameplay` (or `world.useLineOfSight { physics }`) sets a physics raycast in which only bodies
+of non-units block (a unit's own colliders don't hide what is behind them; a body with no entity,
+such as level geometry added in code, does). Without a test everything is in sight. Casts check it
+at the start and again when a cast-time spell finishes (`lineOfSight: false` in an `.ability`
+turns it off); tab-targeting skips units out of sight.
+
+### Threat
+
+An NPC with a `Threat` component (`meleeRange` 5 m, `followsThreat` true) keeps a threat table
+once it is engaged:
+
+| Source | Threat |
+|---|---|
+| Damage | 1 per point dealt × the attacker's threat multiplier × the ability's `threat`. Ability damage, pet attacks, hitboxes and `applyDamage(from:)` all count |
+| Healing | `healingThreat` (0.5) per point of effective healing (not overhealing) × the healer's multipliers, split evenly across every NPC fighting the healer or the healed unit |
+| Taunt | The taunter's threat rises to the top of the table, and the NPC is fixated on it for the taunt's duration |
+| `threat` effect | `percent` of the current threat, then `amount`; -100% drops the unit from the table |
+| Other hostile actions | A debuff, an interrupt, a knockback: onto the table with no threat yet |
+| The NPC attacking | Its victim goes onto its table (no threat) |
+
+The **threat multiplier** of a unit is its `threat` stat (`targeting.threatStat`) when its stat
+sheet defines one; otherwise 1 with the modifiers on `threat` applied, so a tank stance is just an
+aura or modifier: `{"stat": "threat", "kind": "multiply", "value": 2}`.
+
+The NPC's **victim** (who it attacks) is the fixated unit while a fixate lasts; otherwise it keeps
+its victim until another unit has **more than 110%** of the victim's threat while within
+`meleeRange` of the NPC, or **more than 130%** from farther away (`meleeOvertake`,
+`rangedOvertake`); without a victim it takes the top. An NPC that `followsThreat` targets its
+victim (`Target.current`, which replicates), its pets assist against it, and Engine points its
+`BehaviorTreeRunner` at it (the tree's `chase` / `attack` leaves go after it) and back at the
+runner's own target when the fight ends. Trees can also ask explicitly: a
+`{"type": "custom", "leaf": "topThreatTarget"}` node writes the victim to the blackboard `target`
+(or `key`) and fails when the NPC has no threat.
+
+The table loses units that die, despawn or become friendly, and goes away when it is empty or the
+NPC dies. API: `threatList(of:)` (highest first), `threatTable(of:)`, `threatVictim(of:)`,
+`threat(of:on:)`, `threatTables(containing:)`, `threatMultiplier(of:)`, `addThreat(_:from:on:)`,
+`changeThreat(of:on:percent:add:)`, `dropThreat(of:on:)`, `clearThreat(of:)`, `taunt(_:by:duration:)`,
+`fixate(_:on:duration:)`; `tauntedBy(_:)` answers the fixate. Threat changes from effects and
+taunts are combat log lines (`threat`).
+
+```swift
+let ogre = world.spawn(Transform(position: Vec3(0, 0, 10)), Name("Ogre"), Health(max: 5000, team: "mobs"),
+                       Threat(), Target(), BehaviorTreeRunner(tree: "AI/Brute.behavior"))
+world.addModifier(.multiply("threat", 2, source: "aura:defensiveStance"), to: tank)
+world.cast("Spells/Sunder.ability", by: tank, target: ogre)
+world.threatVictim(of: ogre)                      // tank
+world.threatList(of: ogre).map(\.threat)
+```
+
+### Combat state
+
+A unit is **in combat** (`world.isInCombat(_:)`) while it has a threat table, is on one, has a pet
+that is, or for `combatTimeout` (5 s) after a hostile action between units that have no `Threat`
+(players fighting players, a duel; healing someone in such a fight joins it). Any hostile action
+counts: damage, a debuff, an interrupt, a taunt; casting at an enemy enters combat when the
+ability lands. So killing (or dropping from) the last NPC that fights you leaves combat at once.
+The "targeting" system logs `enterCombat` and `leaveCombat` lines and writes
+`Attributes.inCombat`, which picks a pool's in- or out-of-combat regen rules
+(`targeting.drivesAttributes`; set it false to drive `inCombat` yourself), and
+`requirements: [{"combat": "out"}]` makes an ability usable only out of combat (Charge).
+
+### Factions
+
+A unit's faction is its `Health.team`. A **faction table** is a data table (Data Table tab,
+`table.*` tools, `factions.newTable` for a starter) with a `reaction` column and no `base` column;
+each row is a faction:
+
+| id | reaction | friendly | hostile | neutral | display |
+|---|---|---|---|---|---|
+| players | neutral | guards, merchants | wolves, bandits | | Adventurers |
+| guards | neutral | players, merchants | wolves, bandits | | City Guard |
+| merchants | friendly | | wolves, bandits | | Traders' Guild |
+| wolves | hostile | | | | Wolves |
+
+`reaction` is the default toward other factions (empty: hostile); `friendly` / `hostile` /
+`neutral` list the factions it treats differently (separated by commas or spaces). A faction is
+friendly to itself, and between two factions the less friendly direction wins (so reactions are
+symmetric). Warnings at import, in the tab and in `factions.get`: an unknown reaction, an override
+naming a faction that doesn't exist or listing one twice, two factions that disagree about each
+other. The project's faction table is `factions.table` (anywhere), else the first faction table by
+path; `addGameplay` uses it (`world.useFactions(from:)`), or set `targeting.factions` in code.
+
+`world.reaction(a, b)` is `friendly`, `neutral` or `hostile`: friendly for a unit and itself, a pet
+and its owner, pets of one owner; else the table's reaction between their factions; for a faction
+the table doesn't list (or without a table), the old team rule: the same non-empty team is
+friendly, anything else hostile. Hostile and neutral units can be attacked (`isHostile`), only
+friendly ones are allies (`isFriendly`). Whether an NPC attacks on sight (hostile) or only when
+attacked (neutral) is aggro, ACRO_NEEDS 13.
+
+### Networking
+
+The server decides; clients ask and show. List `Target` in `Replicated.components`: every client
+sees each player's and NPC's target (an NPC's follows its threat victim on the server), and so
+target of target. `NetTargetClient.setTarget(_:focus:)` and `tab(eye:forward:)` select at once in
+the client world (the target frame doesn't wait) and send a `TargetRequest`; `NetTargetServer`
+validates it with `world.setTarget` (a unit within `maxTargetDistance`) and replies `TargetReply`.
+The client keeps its selection over snapshots older than the request, and a refusal puts it back
+on the server's target. `NetTargetServer.update()` broadcasts an NPC's threat table when it changes
+(`ThreatListEvent`, at most every `threatInterval` 0.25 s per NPC; an empty one when it goes) and
+units entering and leaving combat (`CombatStateEvent`); `NetTargetClient` mirrors them
+(`world.targeting.isAuthority = false`), so `threatList`, `threatVictim` and `isInCombat` work on
+clients for threat meters and combat indicators. Call `update()` on both after each frame, like
+the ability server and client.
+
+`TargetNetTests` runs a server and a client with 100 ms latency each way: the client's selection
+shows at once and reaches the server one latency later; a tank (on the server) engages and the
+client sees the ogre target it and its threat table; the client's mage nukes (through
+`NetAbilityClient`) past 130% of the tank's threat and the client sees the ogre turn to it; a
+target the server refuses is rolled back; the ogre dies and everyone leaves combat on the client.
+
+### Tools
+
+`target.get` (target, focus, target of target, reaction, distance, line of sight, faction, in
+combat), `target.set`, `target.tab` (from the scene camera, an explicit eye and forward, or the
+unit's facing; returns every candidate with its score) and `target.click` (a pixel of a view, as
+`view.pick`) while playing; `threat.get` (an NPC's table highest first with each unit's percentage
+of the victim's threat, melee range and the threat it needs to pull; the tables a unit is on and
+its multiplier), `combat.state` (in combat and why: own table, on tables, timer, pet; the tables;
+`Attributes.inCombat`; every unit in combat without an entity), `factions.get` (the table, every
+pair's reaction, warnings, two units' reaction) and `factions.newTable`. See [MCPTools.md](MCPTools.md).

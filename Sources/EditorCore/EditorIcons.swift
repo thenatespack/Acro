@@ -81,6 +81,8 @@ public enum EditorIcons {
         Attributes.componentName: "sliders-horizontal",
         Caster.componentName: "sparkles",
         Pet.componentName: "bot",
+        Target.componentName: "circle-dot",
+        Threat.componentName: "triangle-alert",
         VisibleStats.componentName: "list",
         "Pulse": "gauge",
     ]

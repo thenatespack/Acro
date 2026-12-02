@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 348 tools.
+named by its id (see README › Use the editor › AI control). 356 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -24,12 +24,13 @@ optional arguments.
 | `builder` | [`builder.select`](#builderselect) |
 | `cameraRig` | [`cameraRig.activate`](#camerarigactivate), [`cameraRig.setTarget`](#camerarigsettarget), [`cameraRig.state`](#camerarigstate) |
 | `character` | [`character.action`](#characteraction), [`character.bones`](#characterbones), [`character.combat`](#charactercombat), [`character.edit`](#characteredit), [`character.get`](#characterget), [`character.ik`](#characterik), [`character.new`](#characternew), [`character.open`](#characteropen), [`character.ragdoll`](#characterragdoll), [`character.set`](#characterset), [`character.state`](#characterstate) |
-| `combat` | [`combat.inspect`](#combatinspect), [`combat.overlay`](#combatoverlay), [`combat.simulateHit`](#combatsimulatehit) |
+| `combat` | [`combat.inspect`](#combatinspect), [`combat.overlay`](#combatoverlay), [`combat.simulateHit`](#combatsimulatehit), [`combat.state`](#combatstate) |
 | `component` | [`component.add`](#componentadd), [`component.remove`](#componentremove), [`component.setField`](#componentsetfield), [`component.types`](#componenttypes) |
 | `diagnostics` | [`diagnostics.get`](#diagnosticsget) |
 | `dialogue` | [`dialogue.edit`](#dialogueedit), [`dialogue.get`](#dialogueget), [`dialogue.new`](#dialoguenew), [`dialogue.open`](#dialogueopen), [`dialogue.play`](#dialogueplay), [`dialogue.set`](#dialogueset) |
 | `edit` | [`edit.batch`](#editbatch), [`edit.beginBatch`](#editbeginbatch), [`edit.endBatch`](#editendbatch), [`edit.redo`](#editredo), [`edit.undo`](#editundo) |
 | `entity` | [`entity.create`](#entitycreate), [`entity.delete`](#entitydelete), [`entity.duplicate`](#entityduplicate), [`entity.find`](#entityfind), [`entity.get`](#entityget), [`entity.rename`](#entityrename), [`entity.reparent`](#entityreparent) |
+| `factions` | [`factions.get`](#factionsget), [`factions.newTable`](#factionsnewtable) |
 | `file` | [`file.openInCodeEditor`](#fileopenincodeeditor), [`file.reveal`](#filereveal) |
 | `files` | [`files.list`](#fileslist), [`files.newScene`](#filesnewscene), [`files.open`](#filesopen) |
 | `game` | [`game.build`](#gamebuild), [`game.buildServer`](#gamebuildserver), [`game.info`](#gameinfo), [`game.load`](#gameload), [`game.reload`](#gamereload), [`game.unload`](#gameunload) |
@@ -64,7 +65,9 @@ optional arguments.
 | `sprite` | [`sprite.draw`](#spritedraw), [`sprite.edit`](#spriteedit), [`sprite.get`](#spriteget), [`sprite.importSheet`](#spriteimportsheet), [`sprite.new`](#spritenew), [`sprite.open`](#spriteopen), [`sprite.set`](#spriteset) |
 | `stats` | [`stats.get`](#statsget) |
 | `table` | [`table.edit`](#tableedit), [`table.exportCsv`](#tableexportcsv), [`table.get`](#tableget), [`table.importCsv`](#tableimportcsv), [`table.new`](#tablenew), [`table.open`](#tableopen), [`table.query`](#tablequery), [`table.set`](#tableset) |
+| `target` | [`target.click`](#targetclick), [`target.get`](#targetget), [`target.set`](#targetset), [`target.tab`](#targettab) |
 | `terrain` | [`terrain.edit`](#terrainedit), [`terrain.get`](#terrainget), [`terrain.new`](#terrainnew), [`terrain.open`](#terrainopen), [`terrain.paint`](#terrainpaint), [`terrain.scatter`](#terrainscatter), [`terrain.sculpt`](#terrainsculpt), [`terrain.set`](#terrainset) |
+| `threat` | [`threat.get`](#threatget) |
 | `tilemap` | [`tilemap.edit`](#tilemapedit), [`tilemap.erase`](#tilemaperase), [`tilemap.fill`](#tilemapfill), [`tilemap.get`](#tilemapget), [`tilemap.new`](#tilemapnew), [`tilemap.open`](#tilemapopen), [`tilemap.paint`](#tilemappaint), [`tilemap.set`](#tilemapset) |
 | `timeline` | [`timeline.edit`](#timelineedit), [`timeline.get`](#timelineget), [`timeline.new`](#timelinenew), [`timeline.open`](#timelineopen), [`timeline.sample`](#timelinesample), [`timeline.set`](#timelineset) |
 | `tool` | [`tool.set`](#toolset), [`tool.snapping`](#toolsnapping) |
@@ -109,8 +112,8 @@ Changes part of an .ability file in one undoable step, in this order: fields (to
 Arguments:
 
 - `addAuras?`: [{breakOnDamage?: boolean, crowdControl?: string, description?: string, dispelType?: string, duration?: number, harmful?: boolean, icon?: string, id?: string, maxStacks?: integer, modifiers?: [object], name?: string, period?: number, refresh?: "duration" \| "pandemic" \| "add" \| "none", school?: string, stacking?: "perCaster" \| "shared", tick?: [object]}]
-- `addEffects?`: [{ability?: string, amount?: number, aura?: string, chance?: number, count?: integer, dispelType?: string, distance?: number, duration?: number, formula?: string, lockout?: number, on?: "target" \| "caster", pet?: object, pool?: string, prefab?: string, rank?: integer, school?: string, stacks?: integer, to?: "aim" \| "forward" \| "behindTarget" \| "target", type?: string (11 cases)}]
-- `addRequirements?`: [{aura?: string, behindTarget?: boolean, flag?: string, form?: string, max?: number, message?: string, min?: number, missing?: boolean, on?: "caster" \| "target", pool?: string, stance?: string, stat?: string, targetHealthBelow?: number}]
+- `addEffects?`: [{ability?: string, amount?: number, aura?: string, chance?: number, count?: integer, dispelType?: string, distance?: number, duration?: number, formula?: string, lockout?: number, on?: "target" \| "caster", percent?: number, pet?: object, pool?: string, prefab?: string, rank?: integer, school?: string, stacks?: integer, to?: "aim" \| "forward" \| "behindTarget" \| "target", type?: string (12 cases)}]
+- `addRequirements?`: [{aura?: string, behindTarget?: boolean, combat?: string, flag?: string, form?: string, max?: number, message?: string, min?: number, missing?: boolean, on?: "caster" \| "target", pool?: string, stance?: string, stat?: string, targetHealthBelow?: number}]
 - `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
 - `fields?`: any — Any JSON value.
 - `path?`: string
@@ -160,7 +163,7 @@ Arguments:
 
 Result:
 
-- `ability`: {auras?: [object], castTime?: number, castWhileMoving?: boolean, channel?: number, charges?: integer, cooldown?: number, cost?: [object], description?: string, effects?: [object], gcd?: number, gcdCategory?: string, icon?: string, interruptible?: boolean, minRange?: number, name?: string, projectile?: {prefab?: string, speed?: number}, pushback?: number, range?: number, ranks?: [object], requirements?: [object], school?: string, targeting?: {affects?: string, angle?: number, maxTargets?: integer, radius?: number, type?: "self" \| "unit" \| "friendlyUnit" \| "ground" \| "cone" \| "line", width?: number}, ticks?: integer}
+- `ability`: {auras?: [object], castTime?: number, castWhileMoving?: boolean, channel?: number, charges?: integer, cooldown?: number, cost?: [object], description?: string, effects?: [object], gcd?: number, gcdCategory?: string, icon?: string, interruptible?: boolean, lineOfSight?: boolean, minRange?: number, name?: string, projectile?: {prefab?: string, speed?: number}, pushback?: number, range?: number, ranks?: [object], requirements?: [object], school?: string, targeting?: {affects?: string, angle?: number, maxTargets?: integer, radius?: number, type?: "self" \| "unit" \| "friendlyUnit" \| "ground" \| "cone" \| "line", width?: number}, threat?: number, ticks?: integer}
 - `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
 - `path`: string
 - `summary`: string
@@ -181,17 +184,17 @@ Arguments:
 Result:
 
 - `last`: integer
-- `lines`: [{ability: string, amount: number, aura: string, kind: string (29 cases), school: string, sequence: integer, source?: entity id, target?: entity id, text: string, time: number}]
+- `lines`: [{ability: string, amount: number, aura: string, kind: string (32 cases), school: string, sequence: integer, source?: entity id, target?: entity id, text: string, time: number}]
 
 ### `ability.new`
 
 **New Ability**
 
-Writes an .ability file in `folder` (default: the Assets root) and imports it: `ability` as given, else the example `example` (ability.examples), else Frost Bolt. Returns a summary, effects, auras and warnings. Change it with ability.edit, try it with ability.preview. An .ability file (every key optional): name, description, icon, school (damage school: frost, fire, physical…; silence blocks non-physical), cost [{pool (any resource pool: mana, rage, energy, comboPoints…), amount, percentOfMax}], cooldown (s; with charges > 1 the recharge per charge), charges, gcdCategory ("global"; "none" = off the GCD), gcd (s; default the Caster's globalCooldown 1.5), castTime (s, 0 = instant), channel (s) + ticks, range, minRange, targeting {type self|unit|friendlyUnit|ground|cone|line, radius (ground area / splash), angle (cone degrees), width (line), maxTargets, affects enemies|allies|all}, requirements [{pool|stat + min/max, behindTarget, aura (+ on caster|target, missing), stance, form, flag, targetHealthBelow (%), message}], interruptible, pushback (s per hit, max 2), castWhileMoving, projectile {speed m/s, prefab}, effects [{type damage|heal|applyAura|resource|knockback|teleport|interrupt|dispel|taunt|summon|triggerAbility, amount, formula (over the caster's stats and pools, with amount, rank, stacks: "amount + spellPower * 0.8"), school, on target|caster, chance (%), aura (an id in `auras` or a .aura path), stacks, pool, distance, to aim|forward|behindTarget|target (teleport), lockout (interrupt s), dispelType + count, duration (taunt/summon), prefab + pet {mode assist|passive|stay, followDistance, attackRange, speed, attackAbility, attackDamage, attackInterval, attackSchool} (summon), ability + rank (trigger)}], auras [{id, name, description, icon, duration (0 = until removed), period + tick [damage/heal/resource effects, × stacks], harmful, dispelType (magic, curse, poison, disease…), maxStacks, refresh duration|pandemic|add|none, stacking perCaster|shared, modifiers [{stat, kind add|percent|multiply|override, value, perStack}] (applied to the unit's Attributes with the aura as source), crowdControl stun|root|silence|fear|slow (diminishing returns on players: 100/50/25%/immune within 18 s), breakOnDamage, school}], ranks [{level, cost, castTime, cooldown, range, amounts (per effect)}]. Units cast with a Caster component (spellbook, globalCooldown, stance/form/flags, player); game code calls world.cast(path, by:target:aim:). Problems come back as `warnings`.
+Writes an .ability file in `folder` (default: the Assets root) and imports it: `ability` as given, else the example `example` (ability.examples), else Frost Bolt. Returns a summary, effects, auras and warnings. Change it with ability.edit, try it with ability.preview. An .ability file (every key optional): name, description, icon, school (damage school: frost, fire, physical…; silence blocks non-physical), cost [{pool (any resource pool: mana, rage, energy, comboPoints…), amount, percentOfMax}], cooldown (s; with charges > 1 the recharge per charge), charges, gcdCategory ("global"; "none" = off the GCD), gcd (s; default the Caster's globalCooldown 1.5), castTime (s, 0 = instant), channel (s) + ticks, range, minRange, targeting {type self|unit|friendlyUnit|ground|cone|line, radius (ground area / splash), angle (cone degrees), width (line), maxTargets, affects enemies|allies|all}, requirements [{pool|stat + min/max, behindTarget, aura (+ on caster|target, missing), stance, form, flag, targetHealthBelow (%), combat in|out, message}], interruptible, pushback (s per hit, max 2), castWhileMoving, projectile {speed m/s, prefab}, effects [{type damage|heal|applyAura|resource|knockback|teleport|interrupt|dispel|taunt|summon|triggerAbility|threat, amount, formula (over the caster's stats and pools, with amount, rank, stacks: "amount + spellPower * 0.8"), school, on target|caster, chance (%), aura (an id in `auras` or a .aura path), stacks, pool, distance, to aim|forward|behindTarget|target (teleport), lockout (interrupt s), dispelType + count, duration (taunt/summon), percent (threat: -100 drops it), prefab + pet {mode assist|passive|stay, followDistance, attackRange, speed, attackAbility, attackDamage, attackInterval, attackSchool} (summon), ability + rank (trigger)}], auras [{id, name, description, icon, duration (0 = until removed), period + tick [damage/heal/resource effects, × stacks], harmful, dispelType (magic, curse, poison, disease…), maxStacks, refresh duration|pandemic|add|none, stacking perCaster|shared, modifiers [{stat, kind add|percent|multiply|override, value, perStack}] (applied to the unit's Attributes with the aura as source), crowdControl stun|root|silence|fear|slow (diminishing returns on players: 100/50/25%/immune within 18 s), breakOnDamage, school}], ranks [{level, cost, castTime, cooldown, range, amounts (per effect)}], lineOfSight (default true: the target must be in sight), threat (multiplies the threat its damage and healing cause). Units cast with a Caster component (spellbook, globalCooldown, stance/form/flags, player); game code calls world.cast(path, by:target:aim:). Problems come back as `warnings`.
 
 Arguments:
 
-- `ability?`: {auras?: [object], castTime?: number, castWhileMoving?: boolean, channel?: number, charges?: integer, cooldown?: number, cost?: [object], description?: string, effects?: [object], gcd?: number, gcdCategory?: string, icon?: string, interruptible?: boolean, minRange?: number, name?: string, projectile?: {prefab?: string, speed?: number}, pushback?: number, range?: number, ranks?: [object], requirements?: [object], school?: string, targeting?: {affects?: string, angle?: number, maxTargets?: integer, radius?: number, type?: "self" \| "unit" \| "friendlyUnit" \| "ground" \| "cone" \| "line", width?: number}, ticks?: integer}
+- `ability?`: {auras?: [object], castTime?: number, castWhileMoving?: boolean, channel?: number, charges?: integer, cooldown?: number, cost?: [object], description?: string, effects?: [object], gcd?: number, gcdCategory?: string, icon?: string, interruptible?: boolean, lineOfSight?: boolean, minRange?: number, name?: string, projectile?: {prefab?: string, speed?: number}, pushback?: number, range?: number, ranks?: [object], requirements?: [object], school?: string, targeting?: {affects?: string, angle?: number, maxTargets?: integer, radius?: number, type?: "self" \| "unit" \| "friendlyUnit" \| "ground" \| "cone" \| "line", width?: number}, threat?: number, ticks?: integer}
 - `example?`: string
 - `folder?`: string
 - `name?`: string
@@ -262,7 +265,7 @@ Replaces an .ability file's whole contents and reimports it (running games pick 
 
 Arguments:
 
-- `ability`: {auras?: [object], castTime?: number, castWhileMoving?: boolean, channel?: number, charges?: integer, cooldown?: number, cost?: [object], description?: string, effects?: [object], gcd?: number, gcdCategory?: string, icon?: string, interruptible?: boolean, minRange?: number, name?: string, projectile?: {prefab?: string, speed?: number}, pushback?: number, range?: number, ranks?: [object], requirements?: [object], school?: string, targeting?: {affects?: string, angle?: number, maxTargets?: integer, radius?: number, type?: "self" \| "unit" \| "friendlyUnit" \| "ground" \| "cone" \| "line", width?: number}, ticks?: integer}
+- `ability`: {auras?: [object], castTime?: number, castWhileMoving?: boolean, channel?: number, charges?: integer, cooldown?: number, cost?: [object], description?: string, effects?: [object], gcd?: number, gcdCategory?: string, icon?: string, interruptible?: boolean, lineOfSight?: boolean, minRange?: number, name?: string, projectile?: {prefab?: string, speed?: number}, pushback?: number, range?: number, ranks?: [object], requirements?: [object], school?: string, targeting?: {affects?: string, angle?: number, maxTargets?: integer, radius?: number, type?: "self" \| "unit" \| "friendlyUnit" \| "ground" \| "cone" \| "line", width?: number}, threat?: number, ticks?: integer}
 - `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
 - `path?`: string
 
@@ -1769,6 +1772,20 @@ Result:
 - `hit?`: {attacker?: entity id, bone: string, damage: number, health: number, hitbox: string, killed: boolean, normal: number[3], point: number[3], region: string, sequence: integer, type: string, victim?: entity id, victimName: string}
 - `ragdoll?`: string
 
+### `combat.state`
+
+**Combat State** · _read-only_, _idempotent_
+
+Whether a unit is in combat and why: it has a threat table, it is on one, its pet is, or its combat timer runs (5 s after a hostile action against a unit without a threat table). Killing or losing every enemy leaves combat at once. Also the tables it is on and Attributes.inCombat (in-/out-of-combat regen). Without `entity`: every unit in combat.
+
+Arguments:
+
+- `entity?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `units`: [{attributesInCombat?: boolean, entity: entity id, inCombat: boolean, name: string, reasons: [string], tables: [entity id], timer: number}]
+
 ## component
 
 ### `component.add`
@@ -2145,6 +2162,47 @@ Arguments:
 - `entities`: [entity id]
 - `index?`: integer
 - `parent?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+## factions
+
+### `factions.get`
+
+**Get Factions** · _read-only_, _idempotent_
+
+The project's faction table (a .table with a `reaction` column; `factions.table`, else the first by path): each faction (a unit's Health.team) with its default reaction and overrides, every pair's reaction (the less friendly direction wins; a faction is friendly to itself), warnings, and with `a` and `b` the two units' reaction. Without a table: the same non-empty team is friendly, anything else hostile. Hostile and neutral units can be attacked; only friendly ones are allies.
+
+Arguments:
+
+- `a?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `b?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `factions`: [{display: string, friendly: [string], hostile: [string], id: string, neutral: [string], reaction: "hostile" \| "neutral" \| "friendly"}]
+- `path?`: string
+- `reaction?`: "hostile" \| "neutral" \| "friendly"
+- `reactions`: object
+- `warnings`: [string]
+
+### `factions.newTable`
+
+**New Faction Table**
+
+Writes a starter faction table (a .table with columns reaction (hostile/neutral/friendly: the default toward other factions), friendly, hostile, neutral (factions it treats differently, comma separated) and display; rows players, guards, merchants, wolves, bandits) and imports it. A row id is a faction: units belong to the faction named by their Health.team. Edit it with table.edit like any data table. Warnings report unknown reactions, overrides naming factions that don't exist and factions that disagree about each other.
+
+Arguments:
+
+- `folder?`: string
+- `name?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `columns`: [string]
+- `path`: string
+- `rowCount`: integer
+- `rows`: [string]
+- `warnings`: [string]
 
 ## file
 
@@ -5990,6 +6048,108 @@ Result:
 - `rows`: [string]
 - `warnings`: [string]
 
+## target
+
+### `target.click`
+
+**Click Target**
+
+While playing: clicks pixel (`x`, `y`) of a view (as view.pick; default the game camera) for `entity`: the unit the click hits first (a hit on its body parts or gear counts; a wall in front hides it) becomes its target. Returns what it hit, what it selected and target.get's result.
+
+Arguments:
+
+- `camera?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `eye?`: number[3] — [x, y, z]
+- `fov?`: number
+- `height?`: integer
+- `maxSize?`: integer
+- `source?`: "viewport" \| "game" \| "camera" \| "window" \| "panel" \| "thumbnail"
+- `target?`: number[3] — [x, y, z]
+- `width?`: integer
+- `x`: number
+- `y`: number
+
+Result:
+
+- `hit?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `selected?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `target`: {distance?: number, entity: entity id, faction: string, focus?: entity id, focusName?: string, inCombat: boolean, lineOfSight?: boolean, reaction?: "hostile" \| "neutral" \| "friendly", target?: entity id, targetName?: string, targetOfTarget?: entity id, targetOfTargetName?: string}
+
+### `target.get`
+
+**Get Target** · _read-only_, _idempotent_
+
+An entity's selected target and focus target (Target component), target of target, the target's reaction to it (hostile/neutral/friendly, from the faction table or teams), distance, line of sight, its faction (Health.team) and whether it is in combat.
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `distance?`: number
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `faction`: string
+- `focus?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `focusName?`: string
+- `inCombat`: boolean
+- `lineOfSight?`: boolean
+- `reaction?`: "hostile" \| "neutral" \| "friendly"
+- `target?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `targetName?`: string
+- `targetOfTarget?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `targetOfTargetName?`: string
+
+### `target.set`
+
+**Set Target**
+
+While playing: selects `target` (null clears) as the entity's target, or its focus target with `focus: true`, with the checks a server makes (a unit with Health, within 100 m). A hit on a child selects the unit it belongs to. Returns what target.get does.
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `focus?`: boolean
+- `target?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `distance?`: number
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `faction`: string
+- `focus?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `focusName?`: string
+- `inCombat`: boolean
+- `lineOfSight?`: boolean
+- `reaction?`: "hostile" \| "neutral" \| "friendly"
+- `target?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `targetName?`: string
+- `targetOfTarget?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `targetOfTargetName?`: string
+
+### `target.tab`
+
+**Tab Target**
+
+While playing: presses tab for `entity`: selects the next attackable (hostile or neutral), living unit in line of sight within `range` (40 m) and a cone of `angle` degrees (120) in front of the camera, best score first (distance × (1 + angle off center / half the cone)). Presses within 5 s of each other walk the candidates without repeats until each had its turn. Returns the selection, every candidate with its score, and target.get's result.
+
+Arguments:
+
+- `angle?`: number
+- `camera?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `eye?`: number[3] — [x, y, z]
+- `forward?`: number[3] — [x, y, z]
+- `range?`: number
+
+Result:
+
+- `candidates`: [{angle: number, distance: number, entity: entity id, name: string, score: number}]
+- `selected?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `selectedName?`: string
+- `target`: {distance?: number, entity: entity id, faction: string, focus?: entity id, focusName?: string, inCombat: boolean, lineOfSight?: boolean, reaction?: "hostile" \| "neutral" \| "friendly", target?: entity id, targetName?: string, targetOfTarget?: entity id, targetOfTargetName?: string}
+
 ## terrain
 
 ### `terrain.edit`
@@ -6245,6 +6405,25 @@ Result:
 - `scatterCounts`: [integer]
 - `size`: number[2] — [x, y]
 - `warnings`: [string]
+
+## threat
+
+### `threat.get`
+
+**Get Threat** · _read-only_, _idempotent_
+
+An NPC's threat table (highest first, with each unit's percentage of the victim's threat, whether it is in melee range and the threat it needs to pull), its victim (who it attacks) and fixate; and the tables `entity` is on, with its threat multiplier. Threat: damage 1 per point × the attacker's threat multiplier (its `threat` stat, or the modifiers on it: a tank stance aura `multiply 1.5`) × the ability's `threat`; healing 0.5 per effective point split across the NPCs fighting the healer or the healed; a taunt raises the taunter to the top and fixates the NPC for its duration. The NPC keeps its victim until another unit has more than 110% of the victim's threat in melee range (Threat.meleeRange, 5 m) or 130% farther away.
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `keepsThreat`: boolean
+- `onTables`: [{entries: [object], fixate?: entity id, fixateRemaining?: number, name: string, npc: entity id, victim?: entity id, victimName?: string}]
+- `table?`: {entries: [object], fixate?: entity id, fixateRemaining?: number, name: string, npc: entity id, victim?: entity id, victimName?: string}
+- `threatMultiplier`: number
 
 ## tilemap
 

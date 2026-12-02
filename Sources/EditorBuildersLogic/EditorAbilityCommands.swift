@@ -22,19 +22,20 @@ public enum EditorAbilityCommands {
         the GCD), gcd (s; default the Caster's globalCooldown 1.5), castTime (s, 0 = instant), channel (s) + ticks, range, \
         minRange, targeting {type self|unit|friendlyUnit|ground|cone|line, radius (ground area / splash), angle (cone \
         degrees), width (line), maxTargets, affects enemies|allies|all}, requirements [{pool|stat + min/max, behindTarget, \
-        aura (+ on caster|target, missing), stance, form, flag, targetHealthBelow (%), message}], interruptible, pushback \
+        aura (+ on caster|target, missing), stance, form, flag, targetHealthBelow (%), combat in|out, message}], interruptible, pushback \
         (s per hit, max 2), castWhileMoving, projectile {speed m/s, prefab}, effects [{type damage|heal|applyAura|resource|\
-        knockback|teleport|interrupt|dispel|taunt|summon|triggerAbility, amount, formula (over the caster's stats and pools, \
+        knockback|teleport|interrupt|dispel|taunt|summon|triggerAbility|threat, amount, formula (over the caster's stats and pools, \
         with amount, rank, stacks: "amount + spellPower * 0.8"), school, on target|caster, chance (%), aura (an id in \
         `auras` or a .aura path), stacks, pool, distance, to aim|forward|behindTarget|target (teleport), lockout \
-        (interrupt s), dispelType + count, duration (taunt/summon), prefab + pet {mode assist|passive|stay, followDistance, \
+        (interrupt s), dispelType + count, duration (taunt/summon), percent (threat: -100 drops it), prefab + pet {mode assist|passive|stay, followDistance, \
         attackRange, speed, attackAbility, attackDamage, attackInterval, attackSchool} (summon), ability + rank \
         (trigger)}], auras [{id, name, description, icon, duration (0 = until removed), period + tick [damage/heal/resource \
         effects, × stacks], harmful, dispelType (magic, curse, poison, disease…), maxStacks, refresh \
         duration|pandemic|add|none, stacking perCaster|shared, modifiers [{stat, kind add|percent|multiply|override, value, \
         perStack}] (applied to the unit's Attributes with the aura as source), crowdControl stun|root|silence|fear|slow \
         (diminishing returns on players: 100/50/25%/immune within 18 s), breakOnDamage, school}], ranks [{level, cost, \
-        castTime, cooldown, range, amounts (per effect)}]. Units cast with a Caster component (spellbook, globalCooldown, \
+        castTime, cooldown, range, amounts (per effect)}], lineOfSight (default true: the target must be in sight), threat \
+        (multiplies the threat its damage and healing cause). Units cast with a Caster component (spellbook, globalCooldown, \
         stance/form/flags, player); game code calls world.cast(path, by:target:aim:). Problems come back as `warnings`.
         """
 }
