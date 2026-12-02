@@ -84,6 +84,15 @@ public final class GameplayHUD {
     /// Layout files the window buttons open, by window ("bags", "character", "questLog",
     /// "vendor", "loot", "combatLog", "spellbook"); missing ones use the built-in presets.
     public var windowLayouts: [String: String] = [:]
+    /// Chat lines kept for the chat box (ACRO_NEEDS 28).
+    public var chatLines = 500
+    /// The client-side profanity filter for chat (a display option, off by default: nil).
+    public var profanityFilter: ChatProfanityFilter? { didSet { chatRows.removeAll(); lastChatID = 0 } }
+
+    // Chat (GameplayHUDChat.swift).
+    var chatRows: [JSONValue] = []
+    var lastChatID: UInt64 = 0
+    var chatRequests: [UInt32] = []
 
     /// Action bars 1…5, 12 slots each.
     public private(set) var actionBars: [[GameplayHUDSlot]] = Array(repeating: Array(repeating: GameplayHUDSlot(), count: 12),
@@ -164,7 +173,7 @@ public final class GameplayHUD {
     }
 
     /// Every layout the HUD writes to.
-    private var targets: [UIBuildView] {
+    var targets: [UIBuildView] {
         (layer?.views ?? []) + views.compactMap(\.view)
     }
 
@@ -192,7 +201,7 @@ public final class GameplayHUD {
         return found
     }
 
-    private var owner: String { resolvedPlayer.flatMap { world.get(Inventory.self, for: $0)?.owner } ?? "" }
+    var owner: String { resolvedPlayer.flatMap { world.get(Inventory.self, for: $0)?.owner } ?? "" }
 
     // MARK: Update
 
@@ -287,6 +296,7 @@ public final class GameplayHUD {
         }
         if wants("nameplates") { out["nameplates"] = nameplates(player: player) } else { nameplateStats = (0, 0) }
         if wants("combatLog") { out["combatLog"] = .array(logRows) }
+        if wants("chat") || wants("chatNames") || wants("chatChannels") { chatValues(&out, player: player) }
         if wants("combatText") {
             combatTextRows.removeAll { clock - $0.time > HUDCombatText.lifetime * 1.5 }
             out["combatText"] = .array(combatTextRows.map(\.row))
@@ -451,8 +461,10 @@ public final class GameplayHUD {
             default: "other"
             }
             let mine = player != nil && (entry.source == player || entry.target == player)
-            logRows.append(.object(["sequence": .int(Int64(entry.sequence)), "text": .string(world.combatLogText(entry)),
-                                    "kind": .string(entry.kind.rawValue), "category": .string(category), "mine": .bool(mine)]))
+            let logText = world.combatLogText(entry)
+            logRows.append(.object(["sequence": .int(Int64(entry.sequence)), "text": .string(logText),
+                                    "kind": .string(entry.kind.rawValue), "category": .string(category), "mine": .bool(mine),
+                                    "spans": combatLogSpans(entry, text: logText, category: category, player: player)]))
             // Cast bar feedback.
             if let source = entry.source {
                 switch entry.kind {
@@ -622,7 +634,10 @@ public final class GameplayHUD {
 
     /// Casts the slots whose keybind actions were pressed this frame (`keybinds` updates first).
     private func handleKeys() {
-        guard let keybinds, resolvedPlayer != nil else { return }
+        checkChatReplies()
+        guard let keybinds else { return }
+        handleChatKeys(keybinds)
+        guard resolvedPlayer != nil else { return }
         for id in keybinds.actionsPressed.sorted() {
             guard let (bar, slot) = Self.actionBarSlot(id) else { continue }
             pressSlot(bar: bar, slot - 1)
@@ -1120,6 +1135,8 @@ public final class GameplayHUD {
 
     private func handleHUD(action: String, value: JSONValue) -> Bool {
         let type = value.text("type"), bind = value.text("bind")
+        if type == "chatBox" { return handleChat(action: action, value: value) }
+        if value.flag("shift"), action == UIBuildHUD.use, linkInChat(value) { return true }
         guard let player = resolvedPlayer else { return false }
         switch (type, action) {
         case ("actionBar", UIBuildHUD.use), ("actionBar", UIBuildHUD.alternate):

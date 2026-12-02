@@ -50,7 +50,7 @@ public enum UIBuildHUD {
     public static func actionBar(_ number: Int) -> String { "actionBar\(number)" }
     /// Arrays.
     public static let listKeys = ["party", "raid", "nameplates", "spellbook", "bags", "equipment", "rolls", "quests", "questTracker",
-                                  "combatLog", "combatText", "stats"]
+                                  "combatLog", "combatText", "stats", "chat", "chatNames", "chatChannels"]
     /// Objects.
     public static let objectKeys = ["loot", "vendor", "dialog", "questSelected"]
     /// Numbers, text and flags.
@@ -75,7 +75,7 @@ public enum UIBuildHUD {
 
     public static func shape(of type: UIBuildWidgetType) -> Shape? {
         switch type {
-        case .actionBar, .unitGrid, .itemGrid, .list, .combatText, .nameplates, .rollFrame: .array
+        case .actionBar, .unitGrid, .itemGrid, .list, .combatText, .nameplates, .rollFrame, .chatBox: .array
         case .unitFrame, .castBar, .dialog: .object
         case .auraRow: .arrayOrObject
         default: nil
@@ -96,6 +96,7 @@ public enum UIBuildHUD {
         case .nameplates: "nameplates"
         case .dialog: "dialog"
         case .rollFrame: "rolls"
+        case .chatBox: "chat"
         default: ""
         }
     }
@@ -104,6 +105,53 @@ public enum UIBuildHUD {
     public static let unitVariants = ["player", "target", "small", "party", "raid"]
     /// Aura row filters.
     public static let auraFilters = ["all", "buffs", "debuffs", "mine"]
+    /// Chat box options (`variant`, space-separated): "timestamps" shows each line's time,
+    /// "log" is read-only (no edit box: the combat log window), "noFade" never fades.
+    public static let chatOptions = ["timestamps", "log", "noFade"]
+    /// What a chat tab's key may name (comma-separated): chat channels, "combat" (the combat
+    /// log lines) and "all" (every chat channel). An empty key is "all".
+    public static var chatTabKeys: [String] { ChatChannel.allCases.map(\.rawValue) + ["combat", "all"] }
+    /// The chat box's default tabs.
+    public static let chatTabs = [UIBuildColumn(key: "all", title: "General"), UIBuildColumn(key: "combat", title: "Combat Log")]
+
+    /// The color of a chat channel's lines, "#RRGGBB".
+    public static func chatColor(_ channel: String) -> String {
+        switch channel {
+        case "say": "#FFFFFF"
+        case "yell": "#FF4040"
+        case "emote": "#FF9050"
+        case "whisper": "#FF80FF"
+        case "party": "#AAAAFF"
+        case "raid": "#FF7F00"
+        case "guild": "#40FF40"
+        case "officer": "#40C040"
+        case "zone", "trade", "custom": "#FFC0C0"
+        case "system": "#FFFF00"
+        default: "#E0E0E0"
+        }
+    }
+
+    /// The color of a link kind ("item" takes its quality's), "#RRGGBB".
+    public static func linkColor(kind: String, quality: String = "") -> String {
+        switch kind {
+        case "item": qualityColor(quality)
+        case "quest": "#FFD100"
+        case "ability": "#71D5FF"
+        case "player": "#C8DCFF"
+        default: "#9BD4FF"
+        }
+    }
+
+    /// The color of a combat log category ("damage", "heal", "aura", "cast", "other").
+    public static func combatLogColor(_ category: String) -> String {
+        switch category {
+        case "damage": "#FF8A70"
+        case "heal": "#7CFC7C"
+        case "aura": "#8FD3FF"
+        case "cast": "#FFD27F"
+        default: "#D8D8D8"
+        }
+    }
 
     // MARK: Actions (the `action` field of a HUD widget's event value)
 
@@ -187,6 +235,24 @@ extension UIBuild {
                 issues.append(UIBuildIssue(widget: name, "column \(i + 1) has no key"))
             }
         }
+        if w.type == .chatBox {
+            let known = Set(UIBuildHUD.chatTabKeys)
+            for (i, tab) in w.tableColumns.enumerated() {
+                if tab.title.isEmpty { issues.append(UIBuildIssue(widget: name, "tab \(i + 1) has no title")) }
+                for key in tab.key.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }) where !known.contains(key) {
+                    issues.append(UIBuildIssue(widget: name, "tab \(i + 1) shows '\(key)', which isn't a chat channel (one of \(UIBuildHUD.chatTabKeys.joined(separator: ", ")))"))
+                }
+            }
+            for option in w.variant.split(separator: " ").map(String.init) where !UIBuildHUD.chatOptions.contains(option) {
+                issues.append(UIBuildIssue(widget: name, "unknown chat option '\(option)' (any of \(UIBuildHUD.chatOptions.joined(separator: ", ")))"))
+            }
+            if w.maxLength > 255 {
+                issues.append(UIBuildIssue(widget: name, "maxLength \(w.maxLength) is longer than the server takes (255): longer lines are refused"))
+            }
+            if (w.width ?? 300) < 200 || (w.height ?? 160) < 80 {
+                issues.append(UIBuildIssue(widget: name, "the chat box is small (at least 200 x 80 shows a few lines and the edit box)"))
+            }
+        }
         return issues
     }
 }
@@ -258,11 +324,10 @@ extension UIBuild {
             // Right: the quest tracker.
             UIBuildWidget(id: "questTracker", type: .list, anchor: .right, offset: Vec2(0, 20), width: 250, height: 220, event: "quest",
                           bind: "questTracker", cellSize: 20, tableColumns: [UIBuildColumn(key: "text")]),
-            // Bottom left: the chat slot.
-            UIBuildWidget(id: "chatSlot", type: .panel, anchor: .bottomLeft, width: 420, height: 170, background: "#0A0E1480",
-                          cornerRadius: 6),
-            UIBuildWidget(id: "chatLabel", type: .label, parent: "chatSlot", anchor: .topLeft, offset: Vec2(10, 8), text: "Chat",
-                          color: "secondaryText"),
+            // Bottom left: the chat box (ACRO_NEEDS 28): General, Combat Log and Whispers tabs; Enter opens its edit box.
+            UIBuildWidget(id: "chat", type: .chatBox, anchor: .bottomLeft, width: 392, height: 210, background: "#0A0E1480",
+                          cornerRadius: 6, event: "chat", bind: "chat", placeholder: "Type a message or /help", maxLength: 255,
+                          tableColumns: UIBuildHUD.chatTabs + [UIBuildColumn(key: "whisper", title: "Whispers")]),
             // Bottom center: action bars and the player's cast bar.
             UIBuildWidget(id: "actionBar1", type: .actionBar, anchor: .bottom, event: "action", bind: "actionBar1", slots: 12, cellSize: 38,
                           keybinds: "1 2 3 4 5 6 7 8 9 0 - ="),
@@ -387,9 +452,9 @@ extension UIBuild {
                 UIBuildWidget(id: "logAuras", type: .button, parent: "logFilters", text: "Auras", event: "logFilterAuras"),
                 UIBuildWidget(id: "logSearch", type: .textField, anchor: .bottomLeft, width: 396, bind: "combatLogSearch",
                               placeholder: "Search the log"),
-                UIBuildWidget(id: "logLines", type: .list, anchor: .topLeft, offset: Vec2(0, 34), width: 396, height: 170, event: "logLine",
-                              bind: "combatLog", cellSize: 18, filter: "{combatLogFilter} {combatLogSearch}",
-                              tableColumns: [UIBuildColumn(key: "text")], follow: true),
+                // Colored lines with ability and unit links (hover for the ability's tooltip, shift-click to link it in chat).
+                UIBuildWidget(id: "logLines", type: .chatBox, anchor: .topLeft, offset: Vec2(0, 34), width: 396, height: 170, event: "logLine",
+                              bind: "combatLog", cellSize: 13, filter: "{combatLogFilter} {combatLogSearch}", variant: "log noFade"),
                ], values: ["combatLog": MMOSamples.combatLog, "combatLogFilter": s(""), "combatLogSearch": s("")])
     }
 
@@ -467,7 +532,38 @@ enum MMOSamples {
             "questTracker": .array([o(["text": s("Wolf Cull")]), o(["text": s("  Wolves slain: 3/5")]),
                                     o(["text": s("Pelts for Ilsa")]), o(["text": s("  Wolf pelt: 1/4")])]),
             "combatText": .array([]), "nameplates": .array([]), "rolls": .array([]), "moneyText": s("12g 34s 56c"),
+            "chat": chat, "chatNames": .array(["Brann", "Ilsa", "Tobin", "Mara"].map(s)), "chatChannels": .array([s("traders")]),
+            "combatLog": combatLog,
         ]
+    }
+
+    /// A chat line in the shape `GameplayHUD` writes.
+    static func chatLine(_ id: Int, _ channel: String, sender: String = "", text: String, channelName: String = "", target: String = "",
+                         echo: Bool = false, links: [JSONValue] = []) -> JSONValue {
+        o(["id": i(id), "channel": s(channel), "channelName": s(channelName), "sender": s(sender), "target": s(target), "text": s(text),
+           "time": n(1_764_670_000 + Double(id) * 37), "echo": b(echo), "links": .array(links)])
+    }
+
+    static func link(_ kind: String, _ id: String, _ text: String, quality: String = "", tooltip: [JSONValue] = []) -> JSONValue {
+        var fields: [String: JSONValue] = ["kind": s(kind), "id": s(id), "text": s(text)]
+        if !quality.isEmpty { fields["quality"] = s(quality) }
+        if !tooltip.isEmpty { fields["tooltip"] = .array(tooltip) }
+        return o(fields)
+    }
+
+    static var chat: JSONValue {
+        let axe = link("item", "greatAxe", "[Great Axe]", quality: "epic", tooltip: [
+            o(["text": s("Great Axe"), "color": s("#A335EE")]), o(["text": s("Two-Hand")]), o(["text": s("+22 Strength"), "color": s("#1EFF00")]),
+        ])
+        return .array([
+            chatLine(1, "system", text: "Welcome to the Ember Vale. Type /help for chat commands."),
+            chatLine(2, "say", sender: "Brann", text: "Pull the ogre to the bridge, I'll hold it there."),
+            chatLine(3, "party", sender: "Ilsa", text: "Mana at 40%, give me a moment."),
+            chatLine(4, "trade", sender: "Mara", text: "WTS [Great Axe], 5g or best offer", channelName: "Ember Vale", links: [axe]),
+            chatLine(5, "whisper", sender: "Tobin", text: "Can you help with [Wolf Cull]?", links: [link("quest", "wolfCull", "[Wolf Cull]")]),
+            chatLine(6, "guild", sender: "Brann", text: "Raid tonight, bring potions!", channelName: "Ember Knights"),
+            chatLine(7, "system", text: "Doug rolls 87 (1-100)"),
+        ])
     }
 
     static func item(_ name: String, quality: String, count: Int = 1, location: String) -> JSONValue {

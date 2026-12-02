@@ -73,13 +73,67 @@ final class MMOHUDScene: DemoScene {
         hud.openWindow("bags")
         // The axe's tooltip (compared to the equipped sword) stays open for the screenshot.
         let axe = world.get(Inventory.self, for: showcase.player)?.containers.first?.slots.firstIndex { $0?.item == "greatAxe" } ?? 0
-        if env["MMOHUD_TOOLTIP"] != "0", env["MMOHUD_KEYBINDS"] == nil, env["MMOHUD_SETTINGS"] == nil { hud.openWindow("bags")?.pinnedTooltip = ("bagGrid", axe) }
+        if env["MMOHUD_CHAT"] == "1" {
+            hud.closeWindow("bags")
+            setUpChat()
+        } else if env["MMOHUD_TOOLTIP"] != "0", env["MMOHUD_KEYBINDS"] == nil, env["MMOHUD_SETTINGS"] == nil {
+            hud.openWindow("bags")?.pinnedTooltip = ("bagGrid", axe)
+        }
         if env["MMOHUD_SETTINGS"] == "1" { layer.showSettings() }
         if let mode = env["MMOHUD_KEYBINDS"], mode != "0" {
             if mode == "conflict" { layer.keybinds.assign(.key(.b), to: KeybindRef("jump", .secondary), resolution: .keepBoth) }
             let screen = layer.showKeybinds()
             if mode == "gamepad" { screen.view.onEvent?(UIBuildEvent(name: "keybinds.gamepad", widget: "keybindsTabGamepad")) }
             if mode == "listen" { screen.listen("jump", column: 1) }
+        }
+    }
+
+    // MARK: Chat (ACRO_NEEDS 28)
+
+    private var chatFrames = -1
+
+    /// `MMOHUD_CHAT=1`: the world's own social hub with the party logged in and a few channels of
+    /// chat (an item link, a quest link, a whisper, a roll, CJK, emoji and Hebrew); then the edit
+    /// box opens with a linked axe and an IME composition in progress, and the axe link's tooltip
+    /// in the chat is pinned. (`MMOHUD_CHAT_LOG=1` opens the colored combat log window too.)
+    private func setUpChat() {
+        let world = showcase.world
+        _ = world.social.startLocalHub()
+        for entity in showcase.party { _ = world.social.login(entity) }
+        _ = world.social.perform(.groupInvite, as: "doug", target: "Ilsa")
+        _ = world.social.perform(.groupAccept, as: "ilsa")
+        _ = world.social.perform(.groupInvite, as: "doug", target: "Brann")
+        _ = world.social.perform(.groupAccept, as: "brann")
+        let axe = world.items.definition("greatAxe").map { ChatLink.item($0) } ?? ChatLink.item(id: "greatAxe", name: "Great Axe of the Ogre")
+        world.social.chat(.say, "Pull the ogre to the bridge, I'll hold it there.", from: "brann")
+        world.social.chat(.party, "Mana at 40%, drinking after this pull. こんにちは! 😀", from: "ilsa")
+        world.social.chat(.trade, "WTS \(axe.text), 5g or best offer", from: "mara", links: [axe])
+        world.social.chat(.whisper, "Can you help with [Wolf Cull]? שלום", from: "tobin", to: "Doug", links: [.quest(id: "wolfCull", title: "Wolf Cull")])
+        world.social.chat(.yell, "Ogre incoming!", from: "brann")
+        world.social.chat(.say, "Use [Frost Nova] when it gets close.", from: "ilsa", links: [.ability(key: "frostNova", name: "Frost Nova")])
+        world.social.roll(as: "doug", low: 1, high: 100)
+        world.social.chat(.whisper, "on my way", from: "doug", to: "Tobin")
+        chatFrames = 0
+        if ProcessInfo.processInfo.environment["MMOHUD_CHAT_LOG"] == "1" { hud.openWindow("combatLog") }
+    }
+
+    private func updateChat(engine: Engine) {
+        guard chatFrames >= 0 else { return }
+        chatFrames += 1
+        if chatFrames == 3 {
+            hud.openChat(text: "WTS ")
+            if let axe = showcase.world.items.definition("greatAxe"),
+               let instance = showcase.world.get(Inventory.self, for: showcase.player)?.allItems.first(where: { $0.item.item == "greatAxe" })?.item {
+                hud.insertChatLink(.item(id: axe.id, name: axe.name, quality: axe.quality.rawValue, instance: instance.id))
+            }
+            if let view = (showcase.world.gameUI?.views.first) {
+                // The axe link in Mara's trade line: the first link with a tooltip.
+                view.pinnedTooltip = ("chat", 0)
+            }
+        }
+        // An IME composition in progress (marked text, as macOS's Japanese input shows it).
+        if chatFrames >= 4, engine.input.isTextInputActive, engine.input.composition == nil {
+            engine.input.setComposition("にほんご", selectedUTF16: 0..<4)
         }
     }
 
@@ -117,6 +171,7 @@ final class MMOHUDScene: DemoScene {
             world.modify(Health.self, for: showcase.player) { $0.current = 812 }
         }
         world.update(dt: Double(dt))
+        updateChat(engine: engine)
         hudSeconds += hud.lastUpdateSeconds
         paintSeconds += ui.stats.paintTime
         layoutSeconds += ui.stats.layoutTime

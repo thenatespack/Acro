@@ -87,6 +87,11 @@ public enum UIBuildWidgetType: String, Codable, CaseIterable, Sendable {
     /// their two bindings, conflicts marked; focusable, so mouse, keyboard and gamepad all work.
     /// `KeybindSettings` (Engine) fills it and answers its events.
     case keybindList
+    /// The chat window (ACRO_NEEDS 28): tabs with channel filters (`tableColumns`: title, key =
+    /// channels), colored lines with clickable names and item / quest / ability links, idle fade,
+    /// and the edit box (slash commands, history, name completion, links, IME). `variant`
+    /// "timestamps" shows times; "log" is a read-only log (the combat log window).
+    case chatBox
 
     /// Whether the player changes its value (slider, toggle, text field): it writes its bound key and sends its event.
     public var isInput: Bool { self == .slider || self == .toggle || self == .textField }
@@ -98,7 +103,7 @@ public enum UIBuildWidgetType: String, Codable, CaseIterable, Sendable {
     public var isHUD: Bool { Self.hudTypes.contains(self) }
     /// The MMO HUD widget types.
     public static let hudTypes: [UIBuildWidgetType] = [.actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list,
-                                                       .combatText, .nameplates, .dialog, .rollFrame]
+                                                       .combatText, .nameplates, .dialog, .rollFrame, .chatBox]
 
     /// Whether children can hang from it.
     public var isContainer: Bool { self == .panel || self == .vstack || self == .hstack }
@@ -570,6 +575,15 @@ public struct UIBuildWidget: Codable, Equatable, Sendable {
         let visible = visibleWhen.hasPrefix("!") ? String(visibleWhen.dropFirst()) : visibleWhen
         if !visible.isEmpty { keys.append(visible) }
         for key in UIBuild.placeholders(in: text) + UIBuild.placeholders(in: filter) where !keys.contains(key) { keys.append(key) }
+        if type == .chatBox, !variant.split(separator: " ").contains("log") {
+            // Name completion, numbered channels and the combat log tab.
+            var extra = ["chatNames", "chatChannels"]
+            let tabs = tableColumns.isEmpty ? UIBuildHUD.chatTabs : tableColumns
+            if tabs.contains(where: { $0.key.split(separator: ",").contains { $0.trimmingCharacters(in: .whitespaces) == "combat" } }) {
+                extra.append("combatLog")
+            }
+            for key in extra where !keys.contains(key) { keys.append(key) }
+        }
         return keys
     }
 }

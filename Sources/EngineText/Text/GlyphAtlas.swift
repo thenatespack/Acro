@@ -18,6 +18,9 @@ public struct GlyphInfo: Sendable {
     /// Multiply by the font size in pixels.
     public var offset: Vec2
     public var extent: Vec2
+    /// A color bitmap (an emoji from an `sbix` font): straight-alpha RGBA to draw as an image,
+    /// not a distance field.
+    public var isColor = false
 }
 
 /// Signed-distance-field glyph bitmaps, rasterized on demand into RGBA8 pages and uploaded as
@@ -97,10 +100,24 @@ public final class GlyphAtlas {
 
     /// Rasterizes every glyph `text` uses, so drawing it later adds nothing to the atlas.
     public func prewarm(_ text: String, font: Font) {
-        for scalar in text.unicodeScalars { _ = info(for: font.glyph(for: scalar), in: font) }
+        for scalar in text.unicodeScalars {
+            let (glyph, fallback) = font.glyphWithFallback(for: scalar)
+            _ = info(for: glyph, in: font.resolve(fallback))
+        }
     }
 
     private func rasterize(_ glyph: Font.Glyph, in font: Font) -> GlyphInfo? {
+        if let color = font.colorBitmap(of: glyph) {
+            // Scaled to at most 64 pixels so emoji don't fill the page.
+            let scale = min(1, 64 / Float(max(color.width, color.height)))
+            let w = max(1, Int((Float(color.width) * scale).rounded())), h = max(1, Int((Float(color.height) * scale).rounded()))
+            let pixels = scale < 1 ? Self.downsample(color.pixels, width: color.width, height: color.height, to: w, h) : color.pixels
+            guard let (index, x, y) = place(width: w, height: h, rgba: pixels) else { return nil }
+            let size = Float(pageSize), ppem = Float(color.ppem)
+            return GlyphInfo(page: index, uvMin: Vec2(Float(x) / size, Float(y) / size), uvMax: Vec2(Float(x + w) / size, Float(y + h) / size),
+                             offset: Vec2(Float(color.originX), -Float(color.originY + color.height)) / ppem,
+                             extent: Vec2(Float(color.width), Float(color.height)) / ppem, isColor: true)
+        }
         guard let bitmap = font.sdf(of: glyph, emPixels: Self.sdfSize, padding: Self.padding, onEdge: Self.onEdgeValue)
         else { return nil }
         let w = bitmap.width, h = bitmap.height
@@ -114,9 +131,35 @@ public final class GlyphAtlas {
             extent: Vec2(Float(w), Float(h)) / Self.sdfSize)
     }
 
-    /// Copies a `width` x `height` single-channel bitmap into a page (all four channels), and
-    /// returns where it went; nil when it doesn't fit an empty page.
-    private func place(width w: Int, height h: Int, values: [UInt8]) -> (page: Int, x: Int, y: Int)? {
+    /// A box-filtered copy of an RGBA bitmap at `w` x `h` (alpha-weighted, so edges don't darken).
+    static func downsample(_ pixels: [UInt8], width: Int, height: Int, to w: Int, _ h: Int) -> [UInt8] {
+        var out = [UInt8](repeating: 0, count: w * h * 4)
+        for oy in 0..<h {
+            let y0 = oy * height / h, y1 = max(y0 + 1, (oy + 1) * height / h)
+            for ox in 0..<w {
+                let x0 = ox * width / w, x1 = max(x0 + 1, (ox + 1) * width / w)
+                var r: Float = 0, g: Float = 0, b: Float = 0, a: Float = 0, n: Float = 0
+                for y in y0..<min(y1, height) {
+                    for x in x0..<min(x1, width) {
+                        let i = (y * width + x) * 4
+                        let alpha = Float(pixels[i + 3])
+                        r += Float(pixels[i]) * alpha; g += Float(pixels[i + 1]) * alpha; b += Float(pixels[i + 2]) * alpha
+                        a += alpha; n += 1
+                    }
+                }
+                let o = (oy * w + ox) * 4
+                if a > 0 {
+                    out[o] = UInt8(min(r / a, 255)); out[o + 1] = UInt8(min(g / a, 255)); out[o + 2] = UInt8(min(b / a, 255))
+                }
+                out[o + 3] = UInt8(min(a / max(n, 1), 255))
+            }
+        }
+        return out
+    }
+
+    /// Copies a `width` x `height` single-channel bitmap into a page (all four channels), or an
+    /// RGBA one as it is, and returns where it went; nil when it doesn't fit an empty page.
+    private func place(width w: Int, height h: Int, values: [UInt8] = [], rgba: [UInt8]? = nil) -> (page: Int, x: Int, y: Int)? {
         var placement: (page: Int, x: Int, y: Int)?
         for (index, page) in pages.enumerated() {
             if let origin = page.packer.pack(width: w + 1, height: h + 1) {
@@ -134,8 +177,13 @@ public final class GlyphAtlas {
         let page = pages[index]
         for row in 0..<h {
             for column in 0..<w {
-                let value = values[row * w + column]
                 let i = ((y + row) * pageSize + x + column) * 4
+                if let rgba {
+                    let j = (row * w + column) * 4
+                    for c in 0..<4 { page.pixels[i + c] = rgba[j + c] }
+                    continue
+                }
+                let value = values[row * w + column]
                 page.pixels[i] = value
                 page.pixels[i + 1] = value
                 page.pixels[i + 2] = value

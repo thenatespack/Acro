@@ -149,6 +149,33 @@ check(typed === 'hi!', `typed text "${typed}"`);
 check(!!find(mark, (e) => e.t === 'textKey' && e.key === 'backspace'), 'backspace reaches text input as a key');
 check(!find(mark, (e) => e.t === 'key' && e.key === 'h'), 'typed letters do not show up as key state while text input is active');
 
+// IME composition (ACRO_NEEDS 28): CanvasWindow focuses a hidden textarea while text input is
+// on, so the browser's input method runs; Chromium's DevTools protocol drives it like a
+// Japanese IME: marked text first, then the committed text.
+mark = events.length;
+await page.keyboard.press('F2');
+await waitFor(mark, (e) => e.t === 'textInput' && e.active);
+await sleep(100);
+const cdp = await context.newCDPSession(page);
+await cdp.send('Input.imeSetComposition', { text: 'にほ', selectionStart: 2, selectionEnd: 2 });
+const marked = await waitFor(mark, (e) => e.t === 'composition' && e.text === 'にほ');
+check(!!marked, 'IME marked text reaches Input.composition');
+await cdp.send('Input.imeSetComposition', { text: 'にほん', selectionStart: 3, selectionEnd: 3 });
+await waitFor(mark, (e) => e.t === 'composition' && e.text === 'にほん');
+await cdp.send('Input.insertText', { text: '日本' });
+const committed = await waitFor(mark, (e) => e.t === 'text' && e.text.includes('日本'));
+check(!!committed, `IME commit arrives as text: ${JSON.stringify(since(mark).filter((e) => e.t === 'text' || e.t === 'composition'))}`);
+check(!!(await waitFor(mark, (e) => e.t === 'composition' && e.text === '')), 'the composition ends with the commit');
+await page.keyboard.type('ok');
+await sleep(100);
+const imeTyped = since(mark).filter((e) => e.t === 'text').map((e) => e.text).join('');
+check(imeTyped === '日本ok', `plain typing after the IME, no duplicates: "${imeTyped}"`);
+await page.keyboard.press('F2');
+await waitFor(mark, (e) => e.t === 'textInput' && !e.active);
+await sleep(150);  // the next poll gives focus back
+const focusedTag = await page.evaluate(() => document.activeElement?.tagName);
+check(focusedTag === 'CANVAS', `focus goes back to the canvas (${focusedTag})`);
+
 // Mouse: position in CSS pixels (window points), buttons, wheel.
 mark = events.length;
 await page.mouse.move(100, 50);

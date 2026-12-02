@@ -65,6 +65,7 @@ final class Smoke {
     var lastCaptured = false
     var lastLock = false
     var lastAudioState = ""
+    var lastComposition: String?
     var lastPadButtons: [Int: Set<GamepadButton>] = [:]
     var lastPadSticks: [Int: Vec2] = [:]
 
@@ -128,6 +129,10 @@ final class Smoke {
             log([("t", "press"), ("key", press.key.rawValue), ("modifiers", names(press.modifiers)), ("repeat", press.isRepeat)])
         }
         if !input.committedText.isEmpty { log([("t", "text"), ("text", input.committedText)]) }
+        if input.composition?.text != lastComposition {
+            lastComposition = input.composition?.text
+            log([("t", "composition"), ("text", input.composition?.text ?? "")])
+        }
         for event in input.keyEvents {
             log([("t", "textKey"), ("key", event.key.rawValue), ("modifiers", names(event.modifiers))])
         }
