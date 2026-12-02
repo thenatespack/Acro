@@ -2543,7 +2543,8 @@ Not done:
 - Encounters: players are units inside the cylinder (no raid/group membership); a wipe needs
   every engaged player dead or outside; adds that were removed from the world (corpse timers)
   can't be revived (only those inside spawners respawn); the boss is snapped home, not walked;
-  no enrage timer, no lockouts (item 17), no saved state across server restarts.
+  enrage timers and raid lockouts are there (item 17: in raid instances only); an encounter in
+  progress has no saved state across server restarts.
 - Not networked as mob state: clients see the results through replication (transforms, `Health`,
   `Target`, threat tables through `NetTargetServer`), not the mob mode or events. `world.mobs`
   runs only on an authority. Loot is a hook (`onDeath`), not a loot table (item 11).
@@ -3067,13 +3068,70 @@ Gaps (honest):
   database's connections budget (two per zone server, two for the hub).
 - After a zone crash, its players are out for ~5-6 s (client timeout 5 s + restart); a faster
   crash signal to clients (world service → client) isn't there.
-- Zone regions are static in the world file (no splitting a crowded zone, no instances: item 17);
+- Zone regions are static in the world file (no splitting a crowded zone; instances: item 17, below);
   every zone server loads the whole scene (no per-region streaming: item 19).
 - The standby connection streams the neighbor's view while the player lingers near the border
   (double download near borders).
 - `ZoneRedirect` and the world service's `/v1/reconnect` are a short load (not seamless).
 - Tested with 2 zones, 2 bots, one machine; not under load or across hosts; browsers (WebSocket)
   can use the same `NetZoneClient` but weren't run against zones.
+
+### Instances, lockouts and matchmaking (`InstanceDirector`, `InstanceHost`, ACRO_NEEDS item 17)
+
+docs/Server.md "Instances", docs/Gameplay.md "Instances, lockouts and PvP". Dungeons, raids,
+battlegrounds and arenas as copies of a scene, each its own `World` + `DedicatedServer` with an
+`InstanceServer` role. Placement per map (`InstancePlacement`): dungeons and arenas many per shared
+instance host process (`--instance-host <id>`), raids and battlegrounds a process each that the
+world service starts on demand (`--instance-dedicated`). Entry through `InstancePortal`s or a queue
+pop, over the zone handoff's redirect path (presence `transferring` to `instance:<id>`, an
+`instance.return` record, the commit at the instance); exits, logouts and match ends go back to the
+return point. Reset rules (empty timeout, leader reset), raid lockouts (weekly reset, per-boss
+kills, saved instance state made again with dead bosses dead, extension), enrage timers on
+`EncounterArea`. The world service's `InstanceDirector` beside the hub: registry, tickets,
+dungeon finder (roles, groups or solo, level ranges), battlegrounds (faction teams), rated 2v2 /
+3v3 arenas (Elo, saved), pops through the hub's group ready check, deserter. `CapturePoint`, PvP
+teams, honor rewards as data. MCP `instance.scene`, `instance.list`, `instance.lockouts`,
+`instance.state`, `queue.join`, `queue.state`. Bots: `AcroBots instance-proof`,
+`Scripts/instance-proof.sh`.
+
+Measured (Scripts/instance-proof.sh, PostgreSQL, 38 bots): 4 groups through one dungeon portal at
+once got 4 copies (ports 7900-7903 of one shared host), all 20 in within 4.3-5.4 s, each group
+seeing none of the others and a kill in one copy not touching the others; a raid kill (dedicated
+process) saved 5 players in one transaction, a saved player was kept out of a fresh group's copy,
+and the saved copy made again after closing had its boss dead; a dungeon-finder pop with tank /
+healer / 3 dps in 0.4 s (in the copy at 1.4 s); a 2v2 arena moved ratings 1500 → 1516 / 1484 and
+saved them. The same proof runs in process in `InstanceProofTests`.
+
+Gaps (honest):
+- Instances in a shared host are ticked one after another on its main thread (`World` is
+  main-actor bound), not one world per job-system thread; a slow instance slows its neighbors. The
+  job system is used only inside each world.
+- Every instance in a host has its own UDP port (no multiplexing of instances on one port); a host
+  needs a port range opened in its firewall. No WebSocket / WebTransport ports for instances yet, so
+  browsers can't enter them.
+- Tickets and the director's messages ride the social bus (at most once): a ticket lost while a
+  listener reconnects leaves the player outside (walking into the portal again retries). The
+  director's registry is in memory: after a world service restart it learns instances back from the
+  hosts' heartbeats, but groups' copies and pending pops are forgotten.
+- A disconnect inside an instance logs the character back in outside (WoW keeps you inside while
+  the copy lives). A host crash releases its players the same way; encounter progress isn't saved.
+- Lockouts are per player and per map (no difficulty levels, no per-boss "loot lockouts" separate
+  from saves); the lockout record is last-write-wins (an extension at the very moment of a kill
+  can lose one of the two). Dungeons have no daily lockouts.
+- Matchmaking: greedy in join order (not optimal fill), one premade per party / team, no role
+  check for premades (the leader states roles), no cross-realm queues, no queue time estimate,
+  rating is plain Elo per character (no Glicko-2 deviation, no team rating records, no matchmaking
+  rating separate from the shown one). Battleground teams are balanced by count, not gear or rating.
+- The deserter debuff is a queue lock with a timestamp, not an aura on the character; honor is a
+  base stat (`honor`), not a currency item. Battleground scoring is capture points only (no flags
+  or carts; `World.endMatch` is the hook).
+- The editor's own play and net.start realms have no director: `queue.*` and `instance.state`
+  report state and are refused as `unavailable` there; `instance.list` / `instance.lockouts` read a
+  running world service.
+- Live ops: `/metrics` counts instances, players inside and queues; `gm.find` reports a player in an
+  instance, but no GM tool acts inside one (teleport, kick and the rest refuse until they're out).
+- Proven on one Mac with one zone server, one shared host and dedicated raid hosts, 38 bots; not
+  across machines or under load.
 
 ### Sky Builder, time of day and volumetric clouds (`.sky`, `TimeOfDay`, `SkyVolume`, ACRO_NEEDS item 23, Roadmap 4A)
 

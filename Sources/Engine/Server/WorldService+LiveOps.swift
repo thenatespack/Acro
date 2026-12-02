@@ -25,6 +25,13 @@ extension WorldService {
         metrics.describe("acro_world_players", .gauge, "Players over all zones")
         metrics.describe("acro_world_hub_online", .gauge, "Characters online at the social hub, per node")
         metrics.describe("acro_world_uptime_seconds", .gauge, "Seconds since the world service started")
+        metrics.describe("acro_world_instances", .gauge, "Running instances (ACRO_NEEDS 17), by kind and state")
+        metrics.describe("acro_world_instance_players", .gauge, "Players inside instances, by kind")
+        metrics.describe("acro_world_instance_hosts", .gauge, "Instance host processes reporting, by kind of host (shared, dedicated)")
+        metrics.describe("acro_world_queue_players", .gauge, "Players waiting in each instance queue")
+        metrics.describe("acro_world_queue_wait_seconds", .gauge, "The longest wait in each instance queue now")
+        metrics.describe("acro_world_queue_pops_total", .counter, "Queue pops, by outcome (accepted, declined)")
+        metrics.describe("acro_world_instance_events_total", .counter, "Instance director events: created, closed, failed, boss kills, lockout refusals, deserters")
         metrics.describe("acro_gm_actions_total", .counter, "GM tool calls through the world service, by action and result")
         metrics.describe("acro_gm_auth_total", .counter, "GM endpoint authentications, by result")
         let started = Date().timeIntervalSince1970
@@ -45,6 +52,7 @@ extension WorldService {
                 m.clear("acro_world_hub_online")
                 for (node, count) in self.hub?.onlineByNode ?? [:] { m.set("acro_world_hub_online", Double(count), labels: ["node": node]) }
                 m.set("acro_world_uptime_seconds", Date().timeIntervalSince1970 - started)
+                if let director = self.director { self.collectInstanceMetrics(director, into: m) }
                 for (key, count) in self.gmCounts {
                     let parts = key.split(separator: "|").map(String.init)
                     m.set("acro_gm_actions_total", Double(count), labels: ["action": parts[0], "result": parts.count > 1 ? parts[1] : ""])
@@ -55,6 +63,51 @@ extension WorldService {
                 }
             }
         }
+    }
+
+    /// Instance metrics (ACRO_NEEDS 17): instances by kind and state, players inside, hosts, queues.
+    func collectInstanceMetrics(_ director: InstanceDirector, into m: MetricsRegistry) {
+        let status = director.status()
+        for name in ["acro_world_instances", "acro_world_instance_players", "acro_world_instance_hosts", "acro_world_queue_players",
+                     "acro_world_queue_wait_seconds"] { m.clear(name) }
+        var counts: [String: Int] = [:], players: [String: Int] = [:]
+        for kind in InstanceKind.allCases { players[kind.rawValue] = 0 }
+        for i in status.instances {
+            counts["\(i.kind.rawValue)|\(i.state)", default: 0] += 1
+            players[i.kind.rawValue, default: 0] += i.players.count
+        }
+        for (key, n) in counts {
+            let parts = key.split(separator: "|").map(String.init)
+            m.set("acro_world_instances", Double(n), labels: ["kind": parts[0], "state": parts[1]])
+        }
+        for (kind, n) in players { m.set("acro_world_instance_players", Double(n), labels: ["kind": kind]) }
+        m.set("acro_world_instance_hosts", Double(status.hosts.filter { !$0.dedicated }.count), labels: ["type": "shared"])
+        m.set("acro_world_instance_hosts", Double(status.hosts.filter(\.dedicated).count), labels: ["type": "dedicated"])
+        let now = director.clock()
+        var waits: [String: Double] = [:]
+        for entry in director.entries { waits[entry.queue] = max(waits[entry.queue] ?? 0, now - entry.joined) }
+        for (queue, n) in status.queues {
+            m.set("acro_world_queue_players", Double(n), labels: ["queue": queue])
+            m.set("acro_world_queue_wait_seconds", waits[queue] ?? 0, labels: ["queue": queue])
+        }
+        let s = status.stats
+        m.set("acro_world_queue_pops_total", Double(s.popsAccepted), labels: ["outcome": "accepted"])
+        m.set("acro_world_queue_pops_total", Double(s.popsDeclined), labels: ["outcome": "declined"])
+        for (event, n) in [("created", s.created), ("closed", s.closed), ("failed", s.failed), ("bossKill", s.bossKills),
+                           ("lockoutRefusal", s.lockoutRefusals), ("deserter", s.deserters), ("matchEnded", s.matchesEnded)] {
+            m.set("acro_world_instance_events_total", Double(n), labels: ["event": event])
+        }
+    }
+
+    /// A player inside an instance (the director knows; zone servers don't): what `gm.find` says.
+    func instanceFind(_ name: String) -> GMResult? {
+        guard !name.isEmpty, let director, let owner = hub?.onlineOwner(named: name), let id = director.instance(of: owner),
+              let view = director.view(id) else { return nil }
+        let shown = hub?.online[owner]?.name ?? name
+        return GMResult(ok: true, message: "\(shown) is in instance \(id) (\(view.kind.rawValue) \(view.map), host \(view.host))",
+                        data: ["name": .string(shown), "owner": .string(owner), "zone": .string(InstanceNames.zone(id)), "instance": .string(id),
+                               "map": .string(view.map), "kind": .string(view.kind.rawValue), "host": .string(view.host),
+                               "players": .array(view.players.map { .string($0) })], target: shown)
     }
 
     func startGMEndpoint() throws -> GMEndpoint {
@@ -79,8 +132,21 @@ extension WorldService {
             return .done(finishGM(tool, arguments, actor, .refused("\(tool) needs the \(spec.minimumRole.rawValue) role (you are \(actor.role.rawValue))")))
         }
         let zones = upZones
-        guard !zones.isEmpty || spec.routing == .world else { return .done(.refused("no zone server is up")) }
         let name = arguments["name"]?.stringValue ?? ""
+        // Players inside instances (ACRO_NEEDS 17) aren't on any zone server: report the instance.
+        if spec.routing == .player || tool == "gm.teleport" || tool == "gm.summon" {
+            if let inside = instanceFind(name) {
+                if tool == "gm.find" { return .done(finishGM(tool, arguments, actor, inside, readOnly: true)) }
+                if !spec.readOnly {
+                    return .done(finishGM(tool, arguments, actor, .refused("\(inside.message): GM tools act on zone servers; bring them out first "
+                                                                           + "(the instance's exit, or a reset)", target: name)))
+                }
+            }
+            if let to = arguments["to"]?.stringValue, !to.isEmpty, let inside = instanceFind(to) {
+                return .done(finishGM(tool, arguments, actor, .refused("\(inside.message): can't move anyone next to them", target: name)))
+            }
+        }
+        guard !zones.isEmpty || spec.routing == .world else { return .done(.refused("no zone server is up")) }
         // "next to `to`" across zones: find `to` first, then move `name` to that position (a handoff
         // follows when it is in another zone's region).
         if tool == "gm.teleport" || tool == "gm.summon", let to = arguments["to"]?.stringValue, !to.isEmpty {

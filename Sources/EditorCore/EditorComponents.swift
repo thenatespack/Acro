@@ -146,6 +146,9 @@ public enum EditorComponentCatalog {
         register(MobBehavior.self) { MobBehavior() }
         register(Spawner.self) { Spawner(SpawnerDefinition(count: 3)) }
         register(EncounterArea.self) { EncounterArea() }
+        // Instances (Gameplay/Instances): a portal into (or out of) an instanced map; a battleground capture point.
+        register(InstancePortal.self) { InstancePortal(map: "dungeon") }
+        register(CapturePoint.self) { CapturePoint() }
         // Quests (Gameplay/Quests): an entity only some players see (per-player phasing).
         register(Phase.self) { Phase(quest: "wolfCull", state: .turnedIn) }
         // Maps (Gameplay/Map): how an entity shows on the minimap and world map; a player's discovered areas.

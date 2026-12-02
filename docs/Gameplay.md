@@ -1112,6 +1112,14 @@ the area, or the boss leaving combat alive) resets it: boss reset home, adds rev
 spawners inside respawned, doors opened as they were. The boss dying **wins** it (doors open,
 `encounterWon`). `world.encounterStatus(_:)`, `resetEncounter(_:)`.
 
+**Enrage timer**: `enrage` seconds after the pull (0: none) the boss enrages (`encounterEnrage`,
+`EncounterRuntime.enraged`): everything it deals is multiplied by `enrageMultiplier` (5) until the
+wipe or its death (`world.mobs.damageMultipliers`, applied in `applyDamage`). **Lockouts**: in a raid
+instance the players in the fight when the boss dies are saved to that copy for this boss
+(`lockoutID`, else the boss's name; `world.encounterLockoutID(_:)`) until the weekly reset; a saved
+copy made again starts with the encounter won and the boss gone (`world.completeEncounter(_:)`).
+See "Instances, lockouts and PvP" below.
+
 ### At server scale: the unit grid and sleep zones (ACRO_NEEDS 6)
 
 Nothing in the gameplay systems scans every unit any more. `World.unitGrid` (EngineScene,
@@ -1150,7 +1158,7 @@ respawn time, the rare), `spawner.set` (merge keys; a spawner using a file chang
 `spawner.preview` (respawn time for 0…N players, kills per hour, level range, the rare's expected
 wait), `mob.get` (mode, home, distance from it, evade reason, level, victim, events; with `unit`
 the aggro radius against it, distance, reaction and whether it would pull it), `encounter.get`
-(phase, players, adds, phases passed, wipes, warnings). The Scene view draws spawners' radius and
+(phase, players, adds, phases passed, wipes, lockout id, enraged, warnings). The Scene view draws spawners' radius and
 points (rare points gold), encounter areas, and selected mobs' aggro radius and leash circle. See
 [MCPTools.md](MCPTools.md).
 
@@ -1731,6 +1739,44 @@ worlds"; sources `EngineScene/Gameplay/Zones/ZoneState.swift`, `Persistence/Zone
   servers racing one wins. `releasePresences(zone:reason:)` frees a crashed zone's characters.
 - Group membership never moves: groups live at the hub, the next zone's node logs the character in
   and its group frames and loot group follow.
+
+## Instances, lockouts and PvP (ACRO_NEEDS 17)
+
+Dungeons, raids, battlegrounds and arenas are copies of a scene made for one group or match
+(docs/Server.md "Instances" has the processes, the handoff and the world file). What a scene and
+its designer deal with:
+
+- **Portals**: an `InstancePortal` with a `map` (the world file's `instances.maps` id) in the open
+  world takes whoever walks within `radius` (and, `bringsGroup`, its online group) into the group's
+  copy; one with `exit` inside the copy sends them back to where they entered (outside the portal).
+  Arrivals stand at `InstanceEntrance` (else `PlayerSpawn`), PvP teams at `TeamSpawn1` /
+  `TeamSpawn2`.
+- **Instance ids and resets**: each copy has an id (`<map>-<stamp>-<n>`); a group's members join the
+  same one. Empty for the map's `emptyTimeout` it closes; the group leader's `instanceReset` closes
+  the group's dungeon copies when nobody of it is inside.
+- **Raid lockouts**: a boss kill (its `EncounterArea` won) saves everyone in the fight to that copy
+  until the weekly reset (`PlayerLockouts`: map, instance, bosses killed, `resetsAt`, `extended`;
+  stored as `instance.lockouts` records). Saved players go back to their copy, whose dead bosses
+  stay dead (made again with `completeEncounter`), and can't enter another copy that week; a
+  boss is killed once per save. `lockoutExtend` keeps a save one more week. Dungeons have no
+  lockouts.
+- **Encounters**: enrage timers and lockout ids (above, "Boss encounters").
+- **Queues**: the dungeon finder (roles tank, healer, dps; groups or solo; level ranges),
+  battlegrounds (teams of `teamSize`, by faction when both are queued) and rated arenas (2v2, 3v3,
+  Elo ratings saved per bracket). A match forms a group and runs its ready check (the group ready
+  check); everyone ready moves in, and comes back where it queued.
+- **PvP**: players fight as their team (`World.setPvPTeam`: `Health.team` "pvp-team1" /
+  "pvp-team2", hostile whatever the factions). `CapturePoint` (radius, `captureTime`,
+  `pointsPerSecond`, starting `owner`): the team with more living players on it turns it; its
+  holder scores. A battleground is won at the map's `scoreLimit` (or the higher score at
+  `timeLimit`), an arena by the last team standing; `world.endMatch(winner:reason:)` is the hook for
+  a game's own condition; `world.instance` (`InstanceWorldState`) has the teams, scores, capture
+  points' state and the result. Rewards are the map's data (`rewards`: `winHonor` / `lossHonor` to
+  the `honor` base stat, `ratingK`); leaving before the end gives the deserter debuff (no PvP queue
+  for `deserterMinutes`).
+- **Tools**: `instance.scene` checks a scene's portals, exits, spawns, capture points and lockout
+  ids; `instance.list`, `instance.lockouts` read a world service; `queue.join`, `queue.state`,
+  `instance.state` act as a player. Bots: `AcroBots instance-proof`.
 
 ## HUD bindings (ACRO_NEEDS 27)
 

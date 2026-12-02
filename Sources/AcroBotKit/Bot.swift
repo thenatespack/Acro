@@ -230,6 +230,13 @@ public final class Bot {
     var nextGuildInvite: Double = 0
     var wasGrouped = false
     var wasInGuild = false
+    // Instances (BotInstances.swift).
+    /// What a driver told it to do instead of its profile's activities (nil: its profile).
+    public var directive: BotDirective?
+    /// Answer queue pops' ready checks by itself, and with what.
+    public var autoReady = true
+    public var readyAnswer = true
+    var answeredProposal: UInt32?
     // Requests in flight: kind and request number → send time (monotonic seconds).
     var sent: [String: [UInt32: Double]] = [:]
     var targetRequests: UInt32 = 0
@@ -401,7 +408,12 @@ public final class Bot {
         }
         telemetry?.frame(dt: dt)
         wasDead = dead
-        if script != nil, !dead {
+        answerProposals()
+        if let directive, !dead {
+            runDirective(directive, now: now, here: here)
+        } else if directive != nil {
+            move = Vec2(0, 0)
+        } else if script != nil, !dead {
             // A script runs every frame (its steps are frames).
             script!.step(self, now: now, here: here)
         } else if now >= nextThink {

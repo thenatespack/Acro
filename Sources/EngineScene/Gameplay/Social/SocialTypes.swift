@@ -130,6 +130,9 @@ public enum SocialFailure: String, Codable, CaseIterable, Sendable, Error {
     case notInGroup, notLeader, groupFull, alreadyInGroup, noInvite
     case notInGuild, alreadyInGuild, noPermission, nameTaken, badName, rankTooHigh
     case notInChannel, wrongPassword, banned
+    /// Instances and queues: a raid save elsewhere, the deserter debuff, the wrong level, (not)
+    /// queued, no such instance, nothing to host it.
+    case locked, deserter, levelRange, queued, notQueued, noInstance, unavailable
     case listFull
     case noMail, mailboxFull, codUnpaid
     case notEnoughMoney, inventory, bankFull, limitReached, bankBusy

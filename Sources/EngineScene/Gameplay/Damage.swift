@@ -443,7 +443,12 @@ extension World {
         let attackerTeam = team ?? attacker.flatMap { damageable($0) }.flatMap { get(Health.self, for: $0)?.team } ?? ""
         if !attackerTeam.isEmpty, attackerTeam == health.team { return nil }
         if let attacker, damageable(attacker) == victim, amount > 0 { return nil }
-        let dealt = amount * multiplier * health.resistance(to: type)
+        var outgoing: Float = 1
+        if let attacker, amount > 0 {
+            let multipliers = mobs.damageMultipliers
+            if !multipliers.isEmpty, let m = multipliers[damageable(attacker) ?? attacker] { outgoing = m }
+        }
+        let dealt = amount * multiplier * outgoing * health.resistance(to: type)
         health.current = Swift.min(Swift.max(health.current - dealt, 0), health.max)
         let killed = health.current <= 0
         if killed { health.dead = true }

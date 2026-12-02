@@ -268,7 +268,14 @@ Lane: multiplayer. Touches `EngineNet`, `GameRunner`, a null graphics backend in
   x86_64 and arm64 with a Dockerfile. Windows servers wait for Winsock in `UDPTransport`.
 - **Lobby and matchmaking:** lobbies, invites, ready states and host migration. NAT punch-through
   with a relay server fallback that can be hosted yourself. Steam lobbies are available when
-  Steam integration is enabled.
+  Steam integration is enabled. **MMO instances and matchmaking done** (ACRO_NEEDS item 17,
+  docs/Server.md "Instances"): instanced dungeons, raids, battlegrounds and arenas (a `World` per
+  copy, many per instance host process or a process per raid / battleground), portals over the
+  zone handoff, reset rules, weekly raid lockouts with extension, enrage timers, the world
+  service's `InstanceDirector` with the dungeon finder (roles), battleground (faction teams) and
+  rated arena (Elo) queues popping through the group ready check, capture points, honor and
+  deserter. Session-game lobbies (invites to a host, host migration), NAT punch-through and relays
+  remain.
 
 ### 8C. Facial blend shapes
 

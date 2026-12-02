@@ -167,17 +167,20 @@ public struct ZoneWorldConfig: Codable, Equatable, Sendable {
     public var handoffMargin: Float
     public var zones: [ZoneDefinition]
     public var worldService: ZoneWorldServiceConfig
+    /// Instanced maps and the processes that host them (ACRO_NEEDS 17; docs/Server.md "Instances").
+    public var instances: InstanceWorldConfig?
 
     public init(realm: String = "World", overlap: Float = 100, handoffMargin: Float = 3, zones: [ZoneDefinition],
-                worldService: ZoneWorldServiceConfig = ZoneWorldServiceConfig()) {
+                worldService: ZoneWorldServiceConfig = ZoneWorldServiceConfig(), instances: InstanceWorldConfig? = nil) {
         self.realm = realm
         self.overlap = overlap
         self.handoffMargin = handoffMargin
         self.zones = zones
         self.worldService = worldService
+        self.instances = instances
     }
 
-    private enum CodingKeys: String, CodingKey { case realm, overlap, handoffMargin, zones, worldService }
+    private enum CodingKeys: String, CodingKey { case realm, overlap, handoffMargin, zones, worldService, instances }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -185,7 +188,8 @@ public struct ZoneWorldConfig: Codable, Equatable, Sendable {
                   overlap: try c.decodeIfPresent(Float.self, forKey: .overlap) ?? 100,
                   handoffMargin: try c.decodeIfPresent(Float.self, forKey: .handoffMargin) ?? 3,
                   zones: try c.decode([ZoneDefinition].self, forKey: .zones),
-                  worldService: try c.decodeIfPresent(ZoneWorldServiceConfig.self, forKey: .worldService) ?? ZoneWorldServiceConfig())
+                  worldService: try c.decodeIfPresent(ZoneWorldServiceConfig.self, forKey: .worldService) ?? ZoneWorldServiceConfig(),
+                  instances: try c.decodeIfPresent(InstanceWorldConfig.self, forKey: .instances))
     }
 
     /// Reads and checks a world file.
@@ -222,6 +226,7 @@ public struct ZoneWorldConfig: Codable, Equatable, Sendable {
         guard overlap >= 0, handoffMargin >= 0, handoffMargin < max(overlap, 1) else {
             throw ZoneConfigError("overlap must be ≥ 0 and handoffMargin smaller than it")
         }
+        if let problem = instances?.problems.first { throw ZoneConfigError("instances: \(problem)") }
     }
 
     public func zone(id: String) -> ZoneDefinition? { zones.first { $0.id == id } }

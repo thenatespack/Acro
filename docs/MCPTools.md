@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 425 tools.
+named by its id (see README › Use the editor › AI control). 431 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -42,6 +42,7 @@ optional arguments.
 | `group` | [`group.state`](#groupstate) |
 | `guild` | [`guild.bank`](#guildbank), [`guild.state`](#guildstate) |
 | `input` | [`input.action`](#inputaction), [`input.actions`](#inputactions), [`input.bindings.get`](#inputbindingsget), [`input.bindings.reset`](#inputbindingsreset), [`input.bindings.set`](#inputbindingsset), [`input.clear`](#inputclear), [`input.gamepad`](#inputgamepad), [`input.inject`](#inputinject), [`input.state`](#inputstate) |
+| `instance` | [`instance.list`](#instancelist), [`instance.lockouts`](#instancelockouts), [`instance.scene`](#instancescene), [`instance.state`](#instancestate) |
 | `interaction` | [`interaction.list`](#interactionlist), [`interaction.use`](#interactionuse) |
 | `inventory` | [`inventory.equip`](#inventoryequip), [`inventory.get`](#inventoryget), [`inventory.give`](#inventorygive), [`inventory.move`](#inventorymove), [`inventory.remove`](#inventoryremove) |
 | `item` | [`item.newTable`](#itemnewtable) |
@@ -69,6 +70,7 @@ optional arguments.
 | `prefab` | [`prefab.apply`](#prefabapply), [`prefab.create`](#prefabcreate), [`prefab.createVariant`](#prefabcreatevariant), [`prefab.overrides`](#prefaboverrides), [`prefab.revert`](#prefabrevert), [`prefab.unpack`](#prefabunpack) |
 | `project` | [`project.close`](#projectclose), [`project.new`](#projectnew), [`project.open`](#projectopen), [`project.recent.list`](#projectrecentlist), [`project.recent.locate`](#projectrecentlocate), [`project.recent.pin`](#projectrecentpin), [`project.recent.remove`](#projectrecentremove), [`project.recent.reveal`](#projectrecentreveal) |
 | `quest` | [`quest.edit`](#questedit), [`quest.examples`](#questexamples), [`quest.get`](#questget), [`quest.new`](#questnew), [`quest.open`](#questopen), [`quest.preview`](#questpreview), [`quest.set`](#questset), [`quest.state`](#queststate) |
+| `queue` | [`queue.join`](#queuejoin), [`queue.state`](#queuestate) |
 | `race` | [`race.get`](#raceget), [`race.list`](#racelist), [`race.new`](#racenew) |
 | `scene` | [`scene.discardRecovery`](#scenediscardrecovery), [`scene.hierarchy`](#scenehierarchy), [`scene.listRecovery`](#scenelistrecovery), [`scene.new`](#scenenew), [`scene.open`](#sceneopen), [`scene.raycast`](#sceneraycast), [`scene.recover`](#scenerecover), [`scene.save`](#scenesave), [`scene.saveAs`](#scenesaveas) |
 | `script` | [`script.list`](#scriptlist), [`script.new`](#scriptnew), [`script.open`](#scriptopen), [`script.save`](#scriptsave) |
@@ -2316,7 +2318,7 @@ Arguments: none.
 
 **Get Encounter** · _read-only_, _idempotent_
 
-A boss encounter area (EncounterArea): its settings, the boss, warnings (no boss, doors that aren't named entities with a Door) and, while playing, its phase (waiting, active, won), the players in the fight, the adds it will reset, the health thresholds passed (encounterPhase events for Visual Script) and how many wipes.
+A boss encounter area (EncounterArea): its settings (enrage timer, lockout id), the boss, warnings (no boss, doors that aren't named entities with a Door) and, while playing, its phase (waiting, active, won), the players in the fight, the adds it will reset, the health thresholds passed (encounterPhase events for Visual Script) and how many wipes.
 
 Arguments:
 
@@ -2326,11 +2328,13 @@ Result:
 
 - `adds`: [string]
 - `boss?`: string
+- `enraged`: boolean
 - `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `lockoutID`: string
 - `phase?`: string
 - `phasesPassed`: [number]
 - `players`: [string]
-- `settings`: {boss?: string, doors?: [string], height?: number, phases?: [number], pullAdds?: boolean, radius?: number}
+- `settings`: {boss?: string, doors?: [string], enrage?: number, enrageMultiplier?: number, height?: number, lockoutID?: string, phases?: [number], pullAdds?: boolean, radius?: number}
 - `warnings`: [string]
 - `wipes`: integer
 
@@ -3438,6 +3442,81 @@ Result:
 - `mouse`: number[2] — [x, y]
 - `mouseDelta`: number[2] — [x, y]
 - `pending`: integer
+
+## instance
+
+### `instance.list`
+
+**List Instances** · _read-only_, _idempotent_
+
+A world service's instances (GET /v1/instances): its instance hosts (capacity, kinds, dedicated or shared, instances, players, seconds since their heartbeat), every instance (id, map, kind, host, addresses, players inside, the group or match it is for, creating / ready / closing, empty since), the queues (players waiting per queue), pops waiting on ready checks, and the director's counters (created, closed, tickets, lockout refusals, boss kills, pops, matches, rating updates, deserters, resets).
+
+Arguments:
+
+- `url?`: string
+
+Result:
+
+- `hosts`: [{capacity: integer, dedicated: boolean, host: string, instances: integer, kinds: ["dungeon" \| "raid" \| "battleground" \| "arena"], players: integer, secondsSinceHeartbeat: number}]
+- `instances`: [{addresses: [string], created: number, emptySince?: number, group: string, host: string, id: string, kind: "dungeon" \| "raid" \| "battleground" \| "arena", map: string, players: [string], state: string}]
+- `proposals`: integer
+- `queues`: object
+- `stats`: {bossKills: integer, closed: integer, created: integer, deserters: integer, failed: integer, lockoutRefusals: integer, matchesEnded: integer, pops: integer, popsAccepted: integer, popsDeclined: integer, queueJoins: integer, ratingUpdates: integer, resets: integer, tickets: integer}
+
+### `instance.lockouts`
+
+**Instance Lockouts** · _read-only_, _idempotent_
+
+A character's raid saves (map, the instance it is saved to, the bosses killed, when the weekly reset ends it, extended) and its arena rating in a bracket (rating, games, wins), from a world service (GET /v1/lockouts, /v1/rating).
+
+Arguments:
+
+- `bracket?`: integer
+- `owner`: string
+- `url?`: string
+
+Result:
+
+- `lockouts`: [{extended: boolean, instance: string, killed: [string], map: string, resetsAt: number}]
+- `rating`: {bracket: integer, games: integer, rating: number, wins: integer}
+
+### `instance.scene`
+
+**Instance Scene** · _read-only_, _idempotent_
+
+The open scene's instance pieces: InstancePortals (into a map, or exits inside an instance), boss encounters with their lockout id and enrage timer, CapturePoints, the spawn points an instance server uses (InstanceEntrance, TeamSpawn1/2, PlayerSpawn), what the scene works as, and warnings (an instance scene without an exit, a PvP scene without team spawns, a portal without a map, two encounters with one lockout id).
+
+Arguments: none.
+
+Result:
+
+- `capturePoints`: [string]
+- `encounters`: [{enrage: number, enrageMultiplier: number, entity?: entity id, lockoutID: string, name: string}]
+- `portals`: [{entity?: entity id, exit: boolean, map: string, name: string, position: [number], radius: number}]
+- `role`: string
+- `spawns`: [string]
+- `warnings`: [string]
+
+### `instance.state`
+
+**Instance State**
+
+While playing: a player's instance state (the instance it is in, its last ticket, raid saves, arena ratings, the last match, the deserter debuff, the last portal refusal) and requests: op info (refresh it all), leave (back where it entered from), reset (the group leader resets its dungeons, nobody inside), extend / unextend (map: keep a raid save a week past the reset), lockouts. Answered by the realm's instance director (a world service); the editor's own realm has none and refuses with unavailable. With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
+
+Arguments:
+
+- `client?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `map?`: string
+- `op?`: string
+
+Result:
+
+- `failure?`: string
+- `message`: string
+- `ok`: boolean
+- `owner`: string
+- `state`: {current?: {addresses: [string], created: number, emptySince?: number, group: string, host: string, id: string, kind: "dungeon" \| "raid" \| "battleground" \| "arena", map: string, players: [string], state: string}, denials: integer, deniedFailure?: string, deniedMessage: string, deserterUntil: number, lastMatch?: {duration: number, map: string, reason: string, scores: [integer], teams: [[string]], winner: integer}, lastProposalResult?: string, lastTicket?: {addresses: [string], instance: string, kind: "dungeon" \| "raid" \| "battleground" \| "arena", map: string, reason: string, team: integer}, lockouts: [object], proposal?: {expires: number, group: string, id: integer, kind: "dungeon" \| "raid" \| "battleground" \| "arena", map: string, queue: string, role: integer, team: integer}, queues: [object], ratings: object, transfers: integer}
 
 ## interaction
 
@@ -6367,6 +6446,51 @@ Result:
 - `ok`: boolean
 - `owner`: string
 - `statuses`: object
+
+## queue
+
+### `queue.join`
+
+**Join Queue**
+
+While playing: queues a player (or, as its group's leader, the group) for the dungeon finder (dungeon, dungeon:<map>; roles tank/healer/dps), a battleground (battleground:<map>; teams by faction) or rated arena (arena:2, arena:3; whole groups, matched by rating). A match pops with a ready check (queue.state op ready), then everyone is moved in. Refused while in an instance, queued already, with the deserter debuff (PvP), outside the level range or with roles that can't fit. Answered by the realm's instance director (a world service); the editor's own realm has none and refuses with unavailable. With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
+
+Arguments:
+
+- `client?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `memberRoles?`: string
+- `queue`: string
+- `roles?`: string
+
+Result:
+
+- `failure?`: string
+- `message`: string
+- `ok`: boolean
+- `owner`: string
+- `state`: {current?: {addresses: [string], created: number, emptySince?: number, group: string, host: string, id: string, kind: "dungeon" \| "raid" \| "battleground" \| "arena", map: string, players: [string], state: string}, denials: integer, deniedFailure?: string, deniedMessage: string, deserterUntil: number, lastMatch?: {duration: number, map: string, reason: string, scores: [integer], teams: [[string]], winner: integer}, lastProposalResult?: string, lastTicket?: {addresses: [string], instance: string, kind: "dungeon" \| "raid" \| "battleground" \| "arena", map: string, reason: string, team: integer}, lockouts: [object], proposal?: {expires: number, group: string, id: integer, kind: "dungeon" \| "raid" \| "battleground" \| "arena", map: string, queue: string, role: integer, team: integer}, queues: [object], ratings: object, transfers: integer}
+
+### `queue.state`
+
+**Queue State**
+
+While playing: a player's queues (queue, joined, roles, entries ahead, as a group), a pending pop (map, role, team, the group whose ready check answers it, when it expires) and how the last pop went. op status (refresh), leave (queue: one, omitted: all), ready / decline (answer the pop's ready check: the hub's group ready check). With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
+
+Arguments:
+
+- `client?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `op?`: string
+- `queue?`: string
+
+Result:
+
+- `failure?`: string
+- `message`: string
+- `ok`: boolean
+- `owner`: string
+- `state`: {current?: {addresses: [string], created: number, emptySince?: number, group: string, host: string, id: string, kind: "dungeon" \| "raid" \| "battleground" \| "arena", map: string, players: [string], state: string}, denials: integer, deniedFailure?: string, deniedMessage: string, deserterUntil: number, lastMatch?: {duration: number, map: string, reason: string, scores: [integer], teams: [[string]], winner: integer}, lastProposalResult?: string, lastTicket?: {addresses: [string], instance: string, kind: "dungeon" \| "raid" \| "battleground" \| "arena", map: string, reason: string, team: integer}, lockouts: [object], proposal?: {expires: number, group: string, id: integer, kind: "dungeon" \| "raid" \| "battleground" \| "arena", map: string, queue: string, role: integer, team: integer}, queues: [object], ratings: object, transfers: integer}
 
 ## race
 

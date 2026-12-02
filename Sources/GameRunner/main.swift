@@ -179,6 +179,7 @@ while !arguments.isEmpty {
     case "--tick-rate", "--snapshot-rate", "--max-clients", "--health-port", "--health-host", "--no-health", "--log", "--avatars",
          "--stats-interval", "--save-slot", "--autosave", "--bandwidth", "--ws-port", "--no-ws", "--wt-port", "--cert", "--key", "--ws-ping",
          "--token-key", "--insecure-dev", "--token-protocol", "--token-address", "--database", "--character-save", "--world", "--zone",
+         "--instance-host", "--instance-dedicated", "--instance-port",
          "--relevance", "--relevance-cell", "--gm-port", "--gm-host", "--gm-cert", "--gm-key", "--gm-login", "--gm-allowed-host":
         explicitServerFlags.insert(argument)
         do {
