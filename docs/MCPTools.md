@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 325 tools.
+named by its id (see README › Use the editor › AI control). 332 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -16,6 +16,7 @@ optional arguments.
 | `ai` | [`ai.settings`](#aisettings) |
 | `animGraph` | [`animGraph.assign`](#animgraphassign), [`animGraph.bones`](#animgraphbones), [`animGraph.clipEvents`](#animgraphclipevents), [`animGraph.edit`](#animgraphedit), [`animGraph.get`](#animgraphget), [`animGraph.hitboxes`](#animgraphhitboxes), [`animGraph.new`](#animgraphnew), [`animGraph.open`](#animgraphopen), [`animGraph.set`](#animgraphset), [`animGraph.setClipEvents`](#animgraphsetclipevents) |
 | `asset` | [`asset.applySettings`](#assetapplysettings), [`asset.assign`](#assetassign), [`asset.delete`](#assetdelete), [`asset.extractMaterials`](#assetextractmaterials), [`asset.get`](#assetget), [`asset.import`](#assetimport), [`asset.instantiate`](#assetinstantiate), [`asset.list`](#assetlist), [`asset.move`](#assetmove), [`asset.newFolder`](#assetnewfolder), [`asset.newMaterial`](#assetnewmaterial), [`asset.newProceduralTexture`](#assetnewproceduraltexture), [`asset.openPopOut`](#assetopenpopout), [`asset.reimport`](#assetreimport), [`asset.rename`](#assetrename), [`asset.select`](#assetselect), [`asset.setProceduralTexture`](#assetsetproceduraltexture), [`asset.waitForImports`](#assetwaitforimports) |
+| `attributes` | [`attributes.addModifier`](#attributesaddmodifier), [`attributes.gain`](#attributesgain), [`attributes.get`](#attributesget), [`attributes.newTable`](#attributesnewtable), [`attributes.removeModifiers`](#attributesremovemodifiers), [`attributes.set`](#attributesset), [`attributes.spend`](#attributesspend) |
 | `audio` | [`audio.info`](#audioinfo), [`audio.preview`](#audiopreview) |
 | `behavior` | [`behavior.assign`](#behaviorassign), [`behavior.debug`](#behaviordebug), [`behavior.edit`](#behavioredit), [`behavior.get`](#behaviorget), [`behavior.navigation`](#behaviornavigation), [`behavior.new`](#behaviornew), [`behavior.open`](#behavioropen), [`behavior.set`](#behaviorset) |
 | `builder` | [`builder.select`](#builderselect) |
@@ -636,6 +637,167 @@ Result:
 - `errors`: [string]
 - `finished`: boolean
 - `pending`: integer
+
+## attributes
+
+### `attributes.addModifier`
+
+**Add Stat Modifiers** · _undoable_
+
+Adds stat modifiers to an entity (equipping an item or applying an aura is adding its source's modifiers): each {stat, kind (add, percent, multiply, override; default add), value, source ("item:sword", "aura:blessing"), priority (overrides only), label (tooltip text)}. With `replaceSource`, the given sources' old modifiers are removed first. Returns the recomputed attributes with breakdowns of the changed stats. A stat's value: base (the entity's `base` value, else the stat table's) or its formula → + every add → × (1 + sum of percent/100) → × every multiply → the override with the highest priority (last added on a tie) replaces it → clamped to the stat's min/max. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `modifiers`: [{kind?: "add" \| "percent" \| "multiply" \| "override", label?: string, priority?: integer, source?: string, stat?: string, value?: number}]
+- `replaceSource?`: boolean
+
+Result:
+
+- `base`: object
+- `breakdowns`: [{add: number, base: number, category: string, display: string, formula?: string, formulaValue?: number, lines: [string], max?: number, min?: number, modifiers: [object], multiply: number, override?: number, percent: number, stat: string, value: number}]
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `health?`: number
+- `healthMax?`: number
+- `inCombat`: boolean
+- `modifiers`: [{kind?: "add" \| "percent" \| "multiply" \| "override", label?: string, priority?: integer, source?: string, stat?: string, value?: number}]
+- `pools`: [{current?: number, max?: number, maxStat?: string, name?: string, regen?: [object], sinceSpend?: number, visibility?: "owner" \| "everyone"}]
+- `sources`: [string]
+- `table`: string
+- `values`: object
+- `visible?`: {pools?: object, values?: object}
+- `warnings`: [string]
+
+### `attributes.gain`
+
+**Gain Resource** · _undoable_
+
+Adds up to `amount` to an entity's resource `pool` (not past its max). Returns what was added. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `amount`: number
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `pool`: string
+
+Result:
+
+- `amount`: number
+- `ok`: boolean
+- `pool`: {current?: number, max?: number, maxStat?: string, name?: string, regen?: [object], sinceSpend?: number, visibility?: "owner" \| "everyone"}
+
+### `attributes.get`
+
+**Get Attributes** · _read-only_, _idempotent_
+
+Reads an entity's Attributes: every stat's computed value, its base values, modifiers (with sources), resource pools, what every client sees (VisibleStats), Health, warnings, and breakdowns of `stats` (or all with `breakdown: true`). A stat's value: base (the entity's `base` value, else the stat table's) or its formula → + every add → × (1 + sum of percent/100) → × every multiply → the override with the highest priority (last added on a tie) replaces it → clamped to the stat's min/max.
+
+Arguments:
+
+- `breakdown?`: boolean
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `stats?`: [string]
+
+Result:
+
+- `base`: object
+- `breakdowns`: [{add: number, base: number, category: string, display: string, formula?: string, formulaValue?: number, lines: [string], max?: number, min?: number, modifiers: [object], multiply: number, override?: number, percent: number, stat: string, value: number}]
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `health?`: number
+- `healthMax?`: number
+- `inCombat`: boolean
+- `modifiers`: [{kind?: "add" \| "percent" \| "multiply" \| "override", label?: string, priority?: integer, source?: string, stat?: string, value?: number}]
+- `pools`: [{current?: number, max?: number, maxStat?: string, name?: string, regen?: [object], sinceSpend?: number, visibility?: "owner" \| "everyone"}]
+- `sources`: [string]
+- `table`: string
+- `values`: object
+- `visible?`: {pools?: object, values?: object}
+- `warnings`: [string]
+
+### `attributes.newTable`
+
+**New Stat Table**
+
+Writes a starter stat table (a .table with columns base, min, max, category, display, formula, visibility; one row per stat: level, strength, agility, intellect, stamina, and derived maxHealth, armor, attackPower, critChance, maxMana, manaRegen, fireDamageTaken) and imports it. Edit it with table.edit like any data table; point an entity's Attributes.table at it. Formulas: + - * / % ^, comparisons and && || ! (1 or 0), min max clamp floor ceil round abs sqrt pow lerp if, `base` for the stat's own base, [names with spaces]. Warnings report formulas that don't parse, unknown stats and cycles.
+
+Arguments:
+
+- `folder?`: string
+- `name?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `columns`: [string]
+- `path`: string
+- `rowCount`: integer
+- `rows`: [string]
+- `warnings`: [string]
+
+### `attributes.removeModifiers`
+
+**Remove Stat Modifiers** · _undoable_
+
+Removes an entity's stat modifiers from `source` (unequipping an item, an aura ending), or on `stat`, or those matching both. Returns how many were removed and the recomputed attributes. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `source?`: string
+- `stat?`: string
+
+Result:
+
+- `attributes`: {base: object, breakdowns: [object], entity: entity id, health?: number, healthMax?: number, inCombat: boolean, modifiers: [object], pools: [object], sources: [string], table: string, values: object, visible?: {pools?: object, values?: object}, warnings: [string]}
+- `removed`: integer
+
+### `attributes.set`
+
+**Set Attributes** · _undoable_, _idempotent_
+
+Sets an entity's base stat values (`base` {stat: number, or null for the table's}), its stat `table`, `inCombat` (picks regen rules) and pools' current amounts, then recomputes. Returns what attributes.get does. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `base?`: object
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `inCombat?`: boolean
+- `pools?`: object
+- `table?`: string
+
+Result:
+
+- `base`: object
+- `breakdowns`: [{add: number, base: number, category: string, display: string, formula?: string, formulaValue?: number, lines: [string], max?: number, min?: number, modifiers: [object], multiply: number, override?: number, percent: number, stat: string, value: number}]
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `health?`: number
+- `healthMax?`: number
+- `inCombat`: boolean
+- `modifiers`: [{kind?: "add" \| "percent" \| "multiply" \| "override", label?: string, priority?: integer, source?: string, stat?: string, value?: number}]
+- `pools`: [{current?: number, max?: number, maxStat?: string, name?: string, regen?: [object], sinceSpend?: number, visibility?: "owner" \| "everyone"}]
+- `sources`: [string]
+- `table`: string
+- `values`: object
+- `visible?`: {pools?: object, values?: object}
+- `warnings`: [string]
+
+### `attributes.spend`
+
+**Spend Resource** · _undoable_
+
+Spends `amount` of an entity's resource `pool` (mana, rage, energy, runes…). When there isn't enough, nothing changes and `ok` is false (what an ability's cost check does). Spending restarts regen rules that have a `delay`. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `amount`: number
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `pool`: string
+
+Result:
+
+- `amount`: number
+- `ok`: boolean
+- `pool`: {current?: number, max?: number, maxStat?: string, name?: string, regen?: [object], sinceSpend?: number, visibility?: "owner" \| "everyone"}
 
 ## audio
 

@@ -25,8 +25,12 @@ public final class GameplaySystems {
         self.feel = feel
     }
 
+    /// The "attributes" system: stats, modifiers and resource pools (EngineScene/Gameplay/Attributes.swift).
+    public static let attributesSystemName = "attributes"
+
     /// The system names `addGameplay` adds.
-    public static let systemNames = [InteractionSystem.systemName, InteractionSystem.devicesSystemName, CombatSystem.systemName, GameFeel.systemName]
+    public static let systemNames = [attributesSystemName, InteractionSystem.systemName, InteractionSystem.devicesSystemName,
+                                     CombatSystem.systemName, GameFeel.systemName]
 }
 
 /// Which gameplay systems each `World` runs (weak).
@@ -51,7 +55,8 @@ enum GameplayAttachment {
 }
 
 extension World {
-    /// Adds the gameplay systems: "interaction" and "interaction.devices" (`.update`: focus,
+    /// Adds the gameplay systems: "attributes" (`.update`: recomputes changed stats, regenerates
+    /// resource pools, stat tables read from `assets`), "interaction" and "interaction.devices" (`.update`: focus,
     /// prompts and uses from `input`; doors, levers and lids swinging), "combat" and "gameFeel"
     /// (`.lateUpdate`, after animation and ragdoll poses: hitboxes against hurtboxes, hit
     /// effects, camera shake). `assets` resolves effect VFX and sounds, `physics` gives impact
@@ -64,6 +69,8 @@ extension World {
         let feel = GameFeel()
         let systems = GameplaySystems(combat: CombatSystem(feel: feel, assets: assets, physics: physics, startingAfter: combat.lastSequence),
                                       interaction: InteractionSystem(input: input), feel: feel)
+        useStatTables(from: assets)
+        addSystem(GameplaySystems.attributesSystemName, stage: .update) { world in world.updateAttributes() }
         addSystem(InteractionSystem.systemName, stage: .update) { world in systems.interaction.update(world) }
         addSystem(InteractionSystem.devicesSystemName, stage: .update) { world in systems.interaction.updateDevices(world) }
         addSystem(CombatSystem.systemName, stage: .lateUpdate) { world in systems.combat.update(world) }
