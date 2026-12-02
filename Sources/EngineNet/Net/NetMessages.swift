@@ -709,7 +709,7 @@ struct NetMessageDecodeFailure: Error {
 public final class NetClientMessages {
     public typealias Handler = (_ payload: [UInt8]) throws -> Void
 
-    public let client: NetClient
+    public private(set) var client: NetClient
     public let protocolVersion: UInt32
     /// Largest message the server may send, reassembled (bytes).
     public var maxMessageSize = 1 << 20
@@ -737,6 +737,19 @@ public final class NetClientMessages {
         self.client = client
         self.protocolVersion = protocolVersion
         if client.clientID != nil { sendHello() }
+    }
+
+    /// Moves to `newClient`, a connection to another server of the same world that already passed
+    /// the version check (`verified`: its own `NetClientMessages` saw the welcome), keeping every
+    /// handler, so the gameplay clients on these messages carry on (a zone handoff, ACRO_NEEDS 16).
+    /// Partly received chunked messages of the old connection are dropped.
+    public func rebind(to newClient: NetClient, verified: Bool) {
+        client = newClient
+        inbox = NetMessageInbox()
+        helloSent = verified
+        isVerified = verified
+        updateRequired = nil
+        if !verified, newClient.clientID != nil { sendHello() }
     }
 
     /// Handles `M` from the server.

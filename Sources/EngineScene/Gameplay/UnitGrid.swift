@@ -58,7 +58,11 @@ public final class UnitGrid {
         rebuilds += 1
         var items: [(key: Int64, entity: Entity, x: Float, z: Float)] = []
         items.reserveCapacity(entities.count)
+        // Another zone server's units, mirrored read-only (ACRO_NEEDS 16), aren't units here: mobs
+        // don't aggro on them, area effects and tab targeting skip them.
+        let mirrors = world.count(of: ZoneMirror.self) > 0
         world.query(Health.self) { entity, _ in
+            if mirrors, world.has(ZoneMirror.self, for: entity) { return }
             let p = world.abilityPosition(entity)
             items.append((Self.key(cell(p.x), cell(p.z)), entity, p.x, p.z))
         }

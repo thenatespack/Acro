@@ -90,10 +90,12 @@ enum NetRun {
         serverOptions.replication = DedicatedServerOptions.Replication(rawValue: options.replication.rawValue) ?? .auto
         if let duration = options.duration { serverOptions.duration = duration }
         let transport = try DedicatedServer.makeTransport(options: serverOptions)
+        // A scene inside a project reads its tables and abilities from the project's assets.
+        let assets = sceneURL.flatMap { ScenePlayback.projectAssets(containing: $0) }
         let server = DedicatedServer(world: world, transport: transport, options: serverOptions, name: module.name,
                                      scene: sceneURL?.lastPathComponent, log: log,
                                      protocolVersion: module.netProtocolVersion ?? 1, registerMessages: module.registerServerMessages,
-                                     gameplay: module.gameplayServerConfiguration())
+                                     gameplay: module.gameplayServerConfiguration(), assets: { assets })
         return try server.run()
     }
 

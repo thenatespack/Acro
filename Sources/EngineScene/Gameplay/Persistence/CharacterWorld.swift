@@ -268,6 +268,26 @@ extension World {
         return saved
     }
 
+    /// Stops tracking `entity`'s character without saving it: it was saved by the transaction that
+    /// handed it to another zone server (ACRO_NEEDS 16), which owns it now. Its quest record and
+    /// buyback list are forgotten here like at a logout.
+    public func forgetCharacter(_ entity: Entity) {
+        let state = characters
+        guard let tracked = state.tracked.removeValue(forKey: entity) else { return }
+        quests.unload(tracked.owner)
+        vendors.buyback[tracked.owner] = nil
+    }
+
+    /// The revision `entity`'s tracked character was last loaded or saved at (nil: not tracked).
+    public func characterRevision(of entity: Entity) -> UInt64? { characters.tracked[entity]?.revision }
+
+    /// The commit that saves `entity`'s character now, for a transaction of the caller's (a zone
+    /// handoff's), and records it as saved once `stored` is called after the commit succeeded.
+    public func characterSave(of entity: Entity, reason: String) -> (commit: CharacterCommit, records: [GameRecordCommit], stored: () -> Void)? {
+        guard let tracked = characters.tracked[entity], let commit = characterCommit(for: entity, reason: reason) else { return nil }
+        return (commit, buybackRecords([tracked.owner]), { [unowned self] in self.characterCommitted(commit, entity: entity) })
+    }
+
     // MARK: Buyback lists and vendor stock
 
     /// The buyback records of `owners` as they are now.
