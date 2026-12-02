@@ -686,9 +686,44 @@ or fails, the operation is refused (`storeFailed`) and nothing changes in the wo
 `MemoryInventoryStore` keeps them in memory (`failNextCommits` simulates an outage);
 `SaveGameInventoryStore(saves:slot:)` rewrites a `SaveGames` slot atomically after each commit.
 `world.loadInventory(for:)` replaces an entity's inventory with its owner's stored one (and applies
-its stats); `world.storeInventory(of:)` writes a new character's kit. The database (ACRO_NEEDS 14)
-implements the same protocol with one SQL transaction per commit; a trade or mail (several
-inventories in one commit) fits the same `commit([...])`.
+its stats); `world.storeInventory(of:)` writes a new character's kit. The database store
+(`PostgresGameStore`, EngineDB, docs/Server.md "Database") implements the same protocol with one SQL
+transaction per commit and an index of instance ids that refuses an instance in two places.
+
+**Trades**: `world.tradeItems(a, gives: TradeOffer(items: [TradeItem(location, expect: id)], money: 20),
+b, gives: TradeOffer(...))` swaps whole bag stacks and money between two characters in one commit of
+both inventories (items keep their instance ids); bound or equipped items, money a side lacks, a stale
+`expect` or no room refuse it and nothing changes. The trade window and its two-step accept are item
+18's; this is the exchange they end in.
+
+### Characters and one transaction across stores
+
+Besides inventories and quests, a character's other state persists in a `CharacterStore`
+(`CharacterRecord`: scene, position, rotation, base stats, pools, health, reputation (the
+`reputation.<faction>` base stats), cooldowns of at least `world.characters.persistentCooldown` (60 s)
+as wall-clock ready times, and the game's own `values`). `world.characters` has the store, a
+`records` store (`GameRecordStore`: buyback lists and vendor stock, keyed JSON) and the save policy:
+
+```swift
+try world.loadCharacter(for: player)          // login: its record, stored inventory and buyback list; tracked for saves
+world.updateCharacterSaves(time: t)           // every tick: saves tracked characters every characters.saveInterval (60 s; unchanged ones skipped)
+world.saveCharacter(player)                   // now (zone handoff); saveCharacter(player, now: false): with the next tick
+world.logoutCharacter(player)                 // save, stop tracking, forget its quest record and buyback list here
+world.saveCharacters()                        // all of them and the vendors' stock (a shutdown); returns the failures
+try world.loadVendorStock()                   // vendors (by EntityID) get their stock back
+```
+
+A store that holds every kind (`MemoryGameStore`, `PostgresGameStore`) also implements
+`GameplayTransactionStore`: `commit(GameplayTransaction)` with inventories, quest records,
+characters and records, all or nothing. When the world's inventory, quest and character stores are
+that one object (`world.gameplayTransactionStore`), requests that touch several commit them
+together: a **quest turn-in** commits the quest record, the inventory (items taken, rewards given)
+and the character with its experience and reputation in one transaction (on failure the experience
+is taken back and nothing changes), and a **vendor sale or buyback** commits the inventory with the
+buyback list. With separate stores (save game slots) the old path stays: the quest record first,
+then the inventory (rolled back if it fails), experience saved with the next character save; a crash
+between the two can still leave a quest turned in without its rewards there. Dedicated servers pick
+the stores from their flags (`GameplayStores`: `--database`, else save game slots, else memory).
 
 ### Networking
 
@@ -845,10 +880,11 @@ for the looters. Each step is a `LootEvent` (`world.loot.events`: rollStarted, c
 A `Vendor {file, items}` component sells the file's offers then its own. `price` is money per
 purchase, `cost` items taken per purchase, `count` items per purchase, `stock` purchases before it
 sells out (0: unlimited) and `restock` seconds after the first purchase from full until it refills
-(per vendor entity, in memory). `world.buyFromVendor(vendor, index:, quantity:, expect: itemID, by:)`,
+(per vendor entity, in memory; `world.saveCharacters` / `loadVendorStock` persist it in the records store). `world.buyFromVendor(vendor, index:, quantity:, expect: itemID, by:)`,
 `sellToVendor(vendor, at:, count:, expect:, by:)` (the item table's `sellPrice` × `sellRate`; bag
 slots only; the item goes on the player's buyback list, the last `buyback` items, kept per player
-across vendors, in memory), `buyBack(from:index:expect:by:)` (the same instance for what it sold
+across vendors; in memory, and with a records store saved per player, in the sale's own transaction
+when the store has transactions), `buyBack(from:index:expect:by:)` (the same instance for what it sold
 for) and `repairAtVendor(_:by:)` (`repairCost` per missing durability point, equipped and in bags;
 `repairCost(of:at:)`). `world.grantMoney` / `takeMoney` change money alone. New refusals:
 `notEnoughMoney` (money or cost items), `outOfStock`, `cannotSell`, `noVendor`, `noRoll`,
@@ -1101,7 +1137,7 @@ each with `status` active / ready / failed, a count per objective and deliveries
 (times turned in), `lastCompleted` (dailies) and `flags`. Every change is one commit to
 `world.quests.store`, a `QuestStore` (`load(owner:)`, `commit(_:expectedRevision:reason:)`, refused
 when the stored revision moved on): `MemoryQuestStore`, `SaveGameQuestStore(saves:slot:)` (a
-`SaveGames` slot rewritten atomically), and the database later (ACRO_NEEDS 14). If the store
+`SaveGames` slot rewritten atomically) and `PostgresGameStore` (EngineDB). If the store
 refuses, the request is refused and nothing changes. The log holds `quests.logLimit` (25) quests.
 
 ```swift

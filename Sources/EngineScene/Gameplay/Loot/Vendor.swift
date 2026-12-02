@@ -355,7 +355,18 @@ extension World {
         guard let owner = get(Inventory.self, for: player)?.owner else { return vendorRefuse(player, "sell", ItemError(.noInventory, "no Inventory")) }
         var sold: ItemInstance?
         var price = 0
-        let result = run(player, "sell") { edit in
+        func withSale(_ list: [VendorBuyback]) -> (list: [VendorBuyback], discarded: [VendorBuyback]) {
+            guard let sold else { return (list, []) }
+            var list = list
+            list.append(VendorBuyback(item: sold, price: price))
+            let over = Swift.max(0, list.count - definition.buyback)
+            return (Array(list.dropFirst(over)), Array(list.prefix(over)))
+        }
+        // With a database store the buyback list is saved in the sale's transaction.
+        let persist = definition.buyback > 0 && gameplayTransactionStore != nil
+        let result = run(player, "sell", also: persist ? { [unowned self] in
+            GameplayTransaction(records: buybackRecord(owner, withSale(vendors.buyback[owner] ?? []).list).map { [$0] } ?? [])
+        } : nil) { edit in
             guard let x = edit.inventory.item(at: location) else { throw ItemError(.noItem, "nothing at \(location)") }
             let d = try edit.require(x.item)
             guard d.sellPrice > 0 else { throw ItemError(.cannotSell, "\(d.displayName) can't be sold") }
@@ -374,12 +385,8 @@ extension World {
         state.stats.sold[sold.item, default: 0] += sold.count
         state.stats.moneyOut += price
         if definition.buyback > 0 {
-            var list = state.buyback[owner] ?? []
-            list.append(VendorBuyback(item: sold, price: price))
-            while list.count > definition.buyback {
-                let gone = list.removeFirst()
-                state.stats.discarded[gone.item.item, default: 0] += gone.item.count
-            }
+            let (list, discarded) = withSale(state.buyback[owner] ?? [])
+            for gone in discarded { state.stats.discarded[gone.item.item, default: 0] += gone.item.count }
             state.buyback[owner] = list
         } else {
             state.stats.discarded[sold.item, default: 0] += sold.count
@@ -397,7 +404,12 @@ extension World {
         guard list.indices.contains(index) else { return vendorRefuse(player, "buyback", ItemError(.noItem, "nothing to buy back at \(index)")) }
         let entry = list[index]
         if let expect, expect != 0, entry.item.id != expect { return vendorRefuse(player, "buyback", ItemError(.staleItem, "that item is gone")) }
-        let result = run(player, "buyback", item: entry.item.item, count: entry.item.count) { edit in
+        var remaining = list
+        remaining.remove(at: index)
+        let persist = gameplayTransactionStore != nil
+        let result = run(player, "buyback", item: entry.item.item, count: entry.item.count, also: persist ? { [unowned self] in
+            GameplayTransaction(records: buybackRecord(owner, remaining).map { [$0] } ?? [])
+        } : nil) { edit in
             guard edit.inventory.money >= entry.price else { throw ItemError(.notEnoughMoney, "costs \(entry.price), you have \(edit.inventory.money)") }
             edit.inventory.money -= entry.price
             return ItemResult(placed: try edit.add(entry.item), instance: entry.item.id, item: entry.item.item, money: -entry.price)
