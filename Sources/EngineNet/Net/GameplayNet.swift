@@ -217,8 +217,16 @@ public final class NetGameplayServer {
 
     /// The owner name a connection's player gets: `player-<token client id>` with a connect
     /// token (stable across reconnects), else `client-<connection number>`.
-    public static func ownerName(client: NetClientID, tokenClientID: UInt64?) -> String {
+    public nonisolated static func ownerName(client: NetClientID, tokenClientID: UInt64?) -> String {
         tokenClientID.map { "player-\($0)" } ?? "client-\(client.value)"
+    }
+
+    /// The owner name for a connection with `token`: the character's owner key when the token
+    /// came from the account service (`NetTokenIdentity` in its user data, docs/Accounts.md), so
+    /// the character's record, inventory and quests load; else `ownerName(client:tokenClientID:)`.
+    public nonisolated static func ownerName(client: NetClientID, token: NetConnectTokenContents?) -> String {
+        if let token, let identity = NetTokenIdentity(userData: token.userData) { return identity.ownerKey }
+        return ownerName(client: client, tokenClientID: token?.clientID)
     }
 }
 

@@ -195,6 +195,8 @@ public final class TextField: Widget {
     public var onKey: ((KeyEvent) -> Bool)?
     /// Minimum width when measured (points).
     public var preferredWidth: Float = 160 { didSet { setNeedsLayout() } }
+    /// A password field: shows a bullet per character, and copy / cut do nothing.
+    public var isSecure = false { didSet { setNeedsDisplay() } }
     /// The most characters the user can type (nil: no limit).
     public var maxLength: Int? {
         get { buffer.maxLength }
@@ -233,7 +235,10 @@ public final class TextField: Widget {
     public override var accessibilityRole: UIAccessibilityRole { .textField }
     /// The placeholder names the field; the text is its value.
     public override var accessibilityText: String? { placeholder.isEmpty ? nil : placeholder }
-    public override var accessibilityValue: String? { text }
+    public override var accessibilityValue: String? { shownText }
+
+    /// The text as drawn: bullets in a secure field.
+    private var shownText: String { isSecure ? String(repeating: "\u{2022}", count: buffer.characters.count) : buffer.text }
     public override var wantsTextInput: Bool { true }
     public override var showsFocusRing: Bool { false }
 
@@ -253,7 +258,7 @@ public final class TextField: Widget {
             let length = composition.text.count
             return (text, start..<(start + length), start + min(composition.selection.upperBound, length))
         }
-        return (buffer.text, nil, buffer.caret)
+        return (shownText, nil, buffer.caret)
     }
 
     private func offsets(for text: String, size: Float) -> [Float] {
@@ -291,7 +296,7 @@ public final class TextField: Widget {
 
     /// The Character boundary closest to window x.
     public func characterIndex(atX x: Float) -> Int {
-        let offsets = offsets(for: buffer.text, size: theme.fontSize)
+        let offsets = offsets(for: shownText, size: theme.fontSize)
         return TextMetrics.nearestBoundary(to: x - contentRect.x + scrollX, in: offsets)
     }
 
@@ -373,9 +378,9 @@ public final class TextField: Widget {
         case .delete: edited(buffer.deleteForward(by: granularity))
         case .a where shortcut: buffer.selectAll(); touch()
         case .c where shortcut:
-            if buffer.hasSelection { context?.clipboard.string = buffer.selectedText }
+            if buffer.hasSelection, !isSecure { context?.clipboard.string = buffer.selectedText }
         case .x where shortcut:
-            if buffer.hasSelection {
+            if buffer.hasSelection, !isSecure {
                 context?.clipboard.string = buffer.selectedText
                 edited(buffer.insert(""))
             }
@@ -457,7 +462,7 @@ public final class TextField: Widget {
 
     /// An explicit `tooltip`, else the whole text while it is cut off (not while editing).
     public override func tooltip(at point: Vec2) -> String? {
-        tooltip ?? (isFocused ? nil : truncatedText(text, size: theme.fontSize, width: contentRect.width))
+        tooltip ?? (isFocused || isSecure ? nil : truncatedText(text, size: theme.fontSize, width: contentRect.width))
     }
 
     private func caretVisible(_ theme: UITheme) -> Bool {
