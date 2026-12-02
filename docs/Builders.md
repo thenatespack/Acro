@@ -28,6 +28,7 @@ Builder tools let people and AI agents author game content inside the Acro edito
 | [Material Builder](#material-builder) | `.material` | Node-graph surface shaders compiled for Metal and Vulkan |
 | [Visual Script Builder](#visual-script-builder) | `.vscript` | Game logic as node graphs, run without a game module |
 | [Ability Builder](#ability-builder) | `.ability`, `.aura` | Spells and skills: costs, cooldowns, casting, targeting, effects, auras, ranks |
+| [Loot tables and vendors](#loot-tables-and-vendors) | `.loot`, `.vendor` | What mobs drop (chances, weights, counts, conditions, nesting, money) and what NPCs sell |
 
 Planned builders are tracked in [Tools.md](../Tools.md).
 
@@ -736,3 +737,13 @@ In the editor, use **New Ability** in the asset browser and double-click the fil
 Problems are warnings at import, in the tab and in tool results: negative times, charges without a cooldown, both a cast time and a channel, an aura or ability that isn't in the file or the project, a formula that doesn't parse, an effect missing what it needs (a resource effect without a pool, a teleport behind a target on a ground ability) or setting keys its type ignores, a cone wider than 360°, a period longer than the aura, a slow without modifiers.
 
 Units cast abilities with `world.cast(path, by:target:aim:)`, the Cast Ability visual script node or `ability.cast` in play mode; the "abilities" system (`addGameplay`) runs them and reads the files again when they are reimported. Cooked games ship the files as written. MCP clients use `ability.new`, `ability.get`, `ability.set`, `ability.edit`, `ability.open`, `ability.preview`, `ability.examples`, `aura.new`, `aura.get`, `aura.set`, `aura.edit`, `aura.open`, and while playing `ability.cast`, `ability.state` and `ability.log`; see [MCPTools.md](MCPTools.md).
+
+## Loot tables and vendors
+
+Loot tables (`.loot`) say what a corpse, chest or reward drops: entries that are an item, money, another `.loot` table or a nested group, each with a chance, a weight (for "one of N" pick groups, with weighted "nothing" choices), a count range, and conditions on the looter (a level range, classes, a stat formula, a game flag, or a quest, which makes the entry per player: only players on the quest see their copy). Vendor files (`.vendor`) list what an NPC sells (money and/or item costs, stacks per purchase, limited stock that restocks on a timer) and how it buys back, sells and repairs. Every key is optional and files list only what differs from the defaults. The formats, corpses, group loot (need / greed / pass rolls, round robin, master looter) and networking are described in [Gameplay.md](Gameplay.md#loot-tables-group-loot-and-vendors-acro_needs-11).
+
+There is no tab: the Inspector shows a `.loot` file's summary, its entries (nested ones indented), its warnings and a **Preview 1000 Rolls** button that lists each item's drop rate, count range and the money and "nothing" rates; a `.vendor` file shows its offers and warnings. Edit them with the tools or as JSON.
+
+Problems are warnings at import, in the Inspector and in tool results: chances outside 0-100, negative weights, counts or prices, backwards ranges, an entry giving two things, a chance inside a pick group (only weights count there), formulas that don't parse, a table that refers to itself or isn't in the project, items missing from the file's `itemTable`, free or self-costing vendor offers, restock without stock.
+
+A `LootDropper {table}` makes a mob roll its table when it dies; a `Vendor {file}` makes an NPC sell. MCP clients use `loot.new`, `loot.get`, `loot.set`, `loot.edit` (entries by path, "1.2" inside a group), `loot.preview`, `loot.examples`, `vendor.new`, `vendor.get`, `vendor.set`, `vendor.edit`, `vendor.examples`, and while playing `loot.group`, `loot.state` and `vendor.trade`; see [MCPTools.md](MCPTools.md).

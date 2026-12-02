@@ -3,7 +3,7 @@
 Gameplay building blocks that live in `EngineScene/Gameplay` (components and world API) and
 `Engine/Gameplay` (the play-mode systems `world.addGameplay` installs). Damage, hitboxes and
 interaction are described in [Tools.md](../Tools.md) ("Combat and interaction"); this page covers
-stats, abilities, targeting, threat and combat state, and MMO NPC behavior (aggro, leash, spawners, encounters).
+stats, abilities, targeting, threat and combat state, items, loot and vendors, and MMO NPC behavior (aggro, leash, spawners, encounters).
 
 ## Stats, attributes and modifiers (ACRO_NEEDS 7)
 
@@ -717,6 +717,175 @@ modifiers, visuals, log, warnings), `inventory.give` (grants; `table` adds an In
 edit mode each change is one undo step on the Inventory; while playing it changes the live world.
 See [MCPTools.md](MCPTools.md).
 
+## Loot tables, group loot and vendors (ACRO_NEEDS 11)
+
+What mobs drop, how a group shares it, and NPCs that buy and sell. Loot tables are `.loot` files;
+a mob with a `LootDropper` rolls one into its corpse's `Loot` when it dies; the tagger's group
+shares it by its loot mode (need / greed rolls with a timeout, round robin, master looter, free for
+all); quest drops are per player. Vendors are `.vendor` files on a `Vendor` component. Money is one
+currency, `Inventory.money`. Everything runs through the item World API, so items and money move
+in one atomic, stored edit. Sources: `EngineScene/Gameplay/Loot/` (`LootTable.swift` the format
+and rolling, `LootWorld.swift` corpses, groups and rolls, `Vendor.swift`, `LootExamples.swift`),
+`EngineAssets/Assets/LootImporter.swift`, `EngineNet/Net/LootNet.swift`, `VendorNet.swift`, tools
+in `EditorCore/EditorLootCommands.swift`. Tests: `LootTests`, `LootNetTests`, `LootToolsTests`.
+
+### The `.loot` file
+
+Every key is optional; files are written without the defaults.
+
+```json
+{
+  "name": "Ogre Boss", "itemTable": "Data/Items.table",
+  "rolls": 1, "money": "150-300", "moneyChance": 100,
+  "entries": [
+    {"item": "wolfPelt", "chance": 60, "count": "1-3"},
+    {"pick": 1, "chance": 25, "entries": [{"item": "greatAxe", "weight": 2}, {"item": "signetRing"}, {"weight": 3}]},
+    {"table": "Loot/Common Drops.loot", "count": 2},
+    {"item": "ogreTusk", "quest": "tusksForTheSmith", "count": {"min": 1, "max": 2}},
+    {"item": "apprenticeRobe", "chance": 10, "classes": "mage, priest", "level": "10-20", "requires": "intellect >= 15"},
+    {"money": "5-10", "chance": 50}
+  ]
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `rolls` | Times the entries roll (1) |
+| `pick` | 0: each entry rolls its own `chance`; n: n entries are chosen by `weight` (a group's own `pick` works the same) |
+| `money`, `moneyChance` | Money (the smallest coin) dropped `moneyChance`% of the time |
+| `itemTable` | The item table its ids come from, for warnings only (the looter's inventory table is used) |
+| entry `item` / `money` / `table` / `entries` | What it gives: an item, money, another `.loot` (rolled `count` times, nesting up to 8 deep) or a nested group. None of them: "nothing" (a weighted empty choice) |
+| `chance` | Percent (100). Not rolled inside a pick group: there `weight` (1) decides |
+| `count` | A range: `3`, `"1-3"` or `{"min": 1, "max": 3}` |
+| `level`, `classes`, `requires`, `flag`, `quest` | Conditions on the looter: the `level` stat in a range, `Inventory.characterClass`, a stat formula, `world.loot.hasFlag`, `world.loot.hasQuest`. In a pick group, entries whose conditions fail aren't candidates |
+| `perPlayer` | Each eligible player rolls it for themselves and gets their own (quest entries are per player too) |
+| `properties` | Per-instance data for the dropped item |
+
+`world.loot.hasQuest = { world, player, quest in … }` is the data hook ACRO_NEEDS 12 (quests)
+fills; until then nobody has a quest unless the game sets it. Warnings (import, tools, Inspector):
+chances outside 0-100, negative weights and counts, ranges backwards, an entry giving two things,
+a chance inside a pick group, a pick group without weights, formulas that don't parse, a table that
+refers to itself or isn't in the project, items missing from `itemTable`, nesting past 8.
+
+Rolling is pure: `table.roll(for: LootLooter, pass:, random: &LootRandom, resolve:)` (a seedable
+SplitMix64) and `table.simulate(rolls:seed:)` (`loot.preview`) for drop rates.
+`world.rollLootTable(path, for: player)` rolls a file for chests and rewards (then `grantItems`).
+
+### Corpses, tagging and per-player loot
+
+```swift
+let ogre = world.spawn(Transform(), Name("Ogre"), Health(max: 5000, team: "mobs"), MobBehavior(), LootDropper(table: "Loot/Ogre Boss.loot"))
+world.setLootGroup(LootGroup(id: "party-7", members: ["char-1", "char-2", "char-3"], mode: .needBeforeGreed, threshold: .rare))
+world.loot.hasQuest = { world, player, quest in questLog(of: player).contains(quest) }
+// … the group kills it; the "loot" system fills its Loot:
+world.lootItem(from: ogre, index: 0, by: hero)      // an index into what the hero sees: shared items, then its own
+world.lootMoney(from: ogre, by: hero)               // split evenly among the group (the looter gets the remainder)
+world.chooseLoot(roll: id, .need, by: hero)         // a need / greed / pass roll
+world.assignLoot(from: ogre, index: 1, to: "char-3", by: masterLooter)
+```
+
+The **tagger** is who may loot: for a mob run by the "mobs" system (`MobBehavior`, ACRO_NEEDS 13)
+its tapper (the first unit on its threat table; cleared when it evades and resets), and the corpse
+is rolled from its `mobs.onDeath` hook (the "loot" system installs it, keeping a hook the game set).
+Any other unit with `LootDropper` and `Health` is tagged by the first player, or player's pet, that
+hits it (`world.tagForLoot` for other first contacts) and rolls when its `Health` dies. The tagger's
+loot group (or the tagger alone) are the `Loot.looters`; a corpse nobody tagged is anyone's.
+
+On death the table rolls once for the shared contents (conditions checked against the tagger) and
+once per eligible member for per-player entries: their items go to `Loot.personal[owner]`, which
+only that player sees and may take (the net server never sends them to anyone else). `Loot` now
+has `looters`, `personal`, `locked` (instances being rolled for or held for the master looter) and
+`money`; `Loot.view(for: owner)` is what a player sees, and loot indices index it.
+
+### Group loot
+
+`LootGroup {id, members (inventory owners), mode, threshold (uncommon), masterLooter}`: a minimal
+group the social item (ACRO_NEEDS 18: invites, leaders, raids) will own; until then the game or
+`loot.group` sets it with `world.setLootGroup` (a member is in one group).
+
+| Mode | Shared items | At or above `threshold` |
+|---|---|---|
+| `freeForAll` | Anyone in the group | The same |
+| `roundRobin` | Each corpse's items go to the next member in turn | Rolled for |
+| `masterLooter` | Anyone in the group | Locked until the master looter gives them out (`assignLoot`) |
+| `needBeforeGreed` | Anyone in the group | Rolled for |
+
+A **roll** (`LootRollState`) lasts `world.loot.rollTimeout` (60 s): every group member in the world
+chooses need, greed or pass once (`chooseLoot`; need is refused when the item's `classes` exclude
+the player's class). When all chose, or the time runs out (missing choices pass), need beats greed
+and each contender rolls 1-100; ties roll again; the winner gets the item in their bags, or as
+their personal loot on the corpse when the bags are full. If everyone passed, the item is unlocked
+for the looters. Each step is a `LootEvent` (`world.loot.events`: rollStarted, choice (with
+`timedOut`), rolled, won, allPassed, assigned, money).
+
+### Vendors
+
+```json
+{"name": "Blacksmith", "greeting": "Need steel?", "itemTable": "Data/Items.table",
+ "items": [{"item": "copperSword", "price": 120},
+           {"item": "healingPotion", "price": 25, "count": 5},
+           {"item": "signetRing", "price": 200, "cost": [{"item": "wolfPelt", "count": 10}], "stock": 1, "restock": 3600}],
+ "buyback": 12, "repairs": true, "repairCost": 1, "sellRate": 1, "range": 6}
+```
+
+A `Vendor {file, items}` component sells the file's offers then its own. `price` is money per
+purchase, `cost` items taken per purchase, `count` items per purchase, `stock` purchases before it
+sells out (0: unlimited) and `restock` seconds after the first purchase from full until it refills
+(per vendor entity, in memory). `world.buyFromVendor(vendor, index:, quantity:, expect: itemID, by:)`,
+`sellToVendor(vendor, at:, count:, expect:, by:)` (the item table's `sellPrice` × `sellRate`; bag
+slots only; the item goes on the player's buyback list, the last `buyback` items, kept per player
+across vendors, in memory), `buyBack(from:index:expect:by:)` (the same instance for what it sold
+for) and `repairAtVendor(_:by:)` (`repairCost` per missing durability point, equipped and in bags;
+`repairCost(of:at:)`). `world.grantMoney` / `takeMoney` change money alone. New refusals:
+`notEnoughMoney` (money or cost items), `outOfStock`, `cannotSell`, `noVendor`, `noRoll`,
+`cannotRoll`. `world.vendors.stats` is the ledger (bought, cost taken, sold, bought back,
+discarded off the buyback list, money in and out).
+
+### Networking
+
+Server-authoritative; nothing predicted. `NetLootServer` (with the `NetInventoryServer`, so
+inventory updates go out before replies) handles `LootRequest {request, op, corpse, roll, choice,
+index, expect, to}`: `open` a corpse's window (`LootWindow`: the items this player sees, which are
+locked or personal, the money; sent again whenever it changes, closed when the corpse is gone),
+`close`, `money`, `choose` and `assign`; replies `LootReply`. Items are taken with the inventory's
+`loot` request (an index into the window). Group events go to the members (inventory owners
+mapped to clients) as `LootRollStart` (item, quality, timeout, members), `LootRollChoiceMade`,
+`LootRollValue`, `LootRollEnd` (winner, or empty when everyone passed) and `LootNotice` (master
+looter assignments, money shares). `NetLootClient` keeps `window`, `rolls`, `finished`, `values`,
+`choices`, `notices`. `NetVendorServer` / `NetVendorClient` do the same for `VendorRequest {op:
+open, close, buy, sell, buyback, repair}`, `VendorReply` (money changed and the balance) and
+`VendorWindow` (offers with stock, the player's buyback list, the repair cost). Requests are
+numbered per client: a replayed number is refused. `InventoryUpdate` carries `money` in deltas.
+
+`LootNetTests` is the "done when": five clients in process at 150 ms latency, a needBeforeGreed
+group with threshold rare. The rogue tags the boss, the group kills it; both roll starts reach all
+five 150-250 ms later; looting the rolled item is refused; on the epic axe the tank and the fury
+need, the mage's need is refused (a warrior axe) so it greeds, the priest passes and the rogue never
+answers; on the ring four pass. At the 10 s timeout the rogue passes, only the needers roll, all
+five hear the same winner, and exactly one player has the axe on the server and in the client
+mirrors (none left on the corpse). The ring, passed by all, is free: the fury loots it. The priest
+(on the quest) sees the tusk; the fury doesn't and can't take it. The money splits five ways (200
+each, mirrors included). Then a fuzz: 3,000 vendor requests over 150 ms with jitter, 5% loss and
+5% duplication, up to 12 in flight, ~4% replayed numbers: random buys (also at bad indices),
+sells (of anything, at bad slots, stale), buybacks and repairs while the server wears and equips
+helms. Per item, bags + equipment + buyback equal the start plus purchases minus item costs and
+buyback overflow; money equals the start minus what was paid plus what was earned; instance ids
+are unique; the client's mirror and buyback window equal the server's. A run: 219 purchases, 333
+sales, 121 buybacks, 75 repairs, 2,135 refused, 117 replays refused, 125 s simulated in 4 s.
+`LootTests` also fuzzes 5,000 trades on the World API, checking conservation after each one.
+
+### Tools
+
+`loot.new`, `loot.get`, `loot.set`, `loot.edit` (top-level fields, entries by path "0" or "1.2",
+add into a group), `loot.preview` (drop rates over N rolls, as a looter or anyone, shared or
+personal part), `loot.examples` (Wolf, Common Drops, Ogre Boss, Class Loot); `vendor.new`,
+`vendor.get`, `vendor.set`, `vendor.edit`, `vendor.examples` (General Goods, Blacksmith); while
+playing `loot.group`, `loot.state` (groups, rolls, events, a corpse; can make a roll choice) and
+`vendor.trade` (offers, buy, sell, buyback, repair as a player). The Inspector shows a `.loot`
+file's summary, entries, warnings and a **Preview 1000 Rolls** button, and a `.vendor` file's
+offers and warnings; there is no editing form yet (use the tools or the JSON). See
+[MCPTools.md](MCPTools.md).
+
 ## MMO NPC behavior (ACRO_NEEDS 13)
 
 Mobs that aggro, pull as packs, leash and reset, flee, patrol, respawn, and boss encounters.
@@ -769,7 +938,7 @@ they appear).
   its victim for `fleeTime` seconds (the `fleeLowHealth` leaf, else straight), calling friendly
   mobs within `fleeHelpRadius`, then fights again.
 - **Death**: a `died` event with the unit that tapped it (the first on its table), and
-  `world.mobs.onDeath(world, mob, tapper)`: the hook a loot system (ACRO_NEEDS 11) drops loot from.
+  `world.mobs.onDeath(world, mob, tapper)`: the hook the "loot" system rolls a `LootDropper` corpse from (ACRO_NEEDS 11; it keeps a hook the game set).
 
 `world.mobState(of:)` (mode `idle`, `fighting`, `fleeing`, `evading`, `dead`; home; evade
 reason), `isEvading`, `mobHome`, `aggroRadius(of:against:)`, `aggroCandidate(for:_:)`,

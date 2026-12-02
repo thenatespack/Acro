@@ -33,6 +33,19 @@ public enum ItemFailure: String, Codable, CaseIterable, Sendable, Error {
     case storeFailed
     case duplicateRequest
     case invalidRequest
+    // Loot and vendors (ACRO_NEEDS 11).
+    /// Not enough money (or cost items) for a purchase, buyback or repair.
+    case notEnoughMoney
+    /// A vendor's limited stock is sold out.
+    case outOfStock
+    /// The item has no sell price (or is equipped).
+    case cannotSell
+    /// No vendor there, or not that offer.
+    case noVendor
+    /// No such roll, it is over, or the player isn't in it.
+    case noRoll
+    /// The player can't need-roll it (class), or the choice isn't allowed in this loot mode.
+    case cannotRoll
 }
 
 /// A refused item operation: why, and a sentence for players and logs.

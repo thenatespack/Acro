@@ -86,6 +86,8 @@ public enum EditorIcons {
         Inventory.componentName: "package",
         EquipmentVisuals.componentName: "box",
         Loot.componentName: "package-open",
+        LootDropper.componentName: "dices",
+        Vendor.componentName: "coins",
         MobBehavior.componentName: "bot",
         Spawner.componentName: "rotate-cw",
         EncounterArea.componentName: "circle-dot",
@@ -118,6 +120,10 @@ public enum EditorIcons {
     /// Icons drawn for the editor where Lucide has none: mesh shapes and the prefab mark. Same
     /// conventions as Lucide (24x24 view box, 2-unit round strokes).
     public static let editorIconSVG: [String: String] = [
+        // Two dice (Lucide's dices): the LootDropper component, a mob's loot roll.
+        "dices": #"<rect width="12" height="12" x="2" y="10" rx="2" ry="2"/><path d="m17.92 14 3.5-3.5a2.24 2.24 0 0 0 0-3l-5-4.92a2.24 2.24 0 0 0-3 0L10 6"/><path d="M6 18h.01"/><path d="M10 14h.01"/><path d="M15 6h.01"/><path d="M18 9h.01"/>"#,
+        // A stack of coins (Lucide's coins): the Vendor component.
+        "coins": #"<circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/>"#,
         // A cable hanging between two posts.
         "cable": #"<path d="M3 4c3 16 15 16 18 0"/><path d="M3 2v4"/><path d="M21 2v4"/>"#,
         // Two labels, one behind the other (Lucide's tags): the Tag component.
@@ -365,6 +371,7 @@ public enum EditorIcons {
         case "table": return .model
         case "tilemap": return .texture
         case "ui": return .data
+        case "loot", "vendor": return .data
         case "dialogue": return .text
         case "vscript": return .text
         case "gltf", "glb", "obj", "fbx", "meshbuild", "terrain": return .model
