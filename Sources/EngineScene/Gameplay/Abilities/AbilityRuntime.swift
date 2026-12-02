@@ -204,13 +204,16 @@ extension World {
     /// Seconds left on `entity`'s lockout of `school`.
     public func lockoutRemaining(of entity: Entity, school: String) -> Float { abilities.timers[entity]?.lockouts[school] ?? 0 }
 
-    /// The unit `entity` attacks: the last it cast a hostile ability at, or what `setAbilityTarget` set.
+    /// The unit `entity` attacks (its pets assist against it): while it is in combat, its
+    /// selected target (`Target.current`) when that is a living enemy; else the last unit it cast
+    /// a hostile ability at, or what `setAbilityTarget` set.
     public func abilityTarget(of entity: Entity) -> Entity? {
+        if let selected = target(of: entity), isLivingUnit(selected), isHostile(entity, selected), isInCombat(entity) { return selected }
         guard let target = abilities.timers[entity]?.target, isAlive(target) else { return nil }
         return target
     }
 
-    /// Sets the unit `entity` attacks (its pets assist against it). Until targeting exists (ACRO_NEEDS 9).
+    /// Sets the unit `entity` last attacked (its pets assist against it when it has no selected target).
     public func setAbilityTarget(_ target: Entity?, for entity: Entity) {
         abilities.timers[entity, default: CasterTimers()].target = target
     }
@@ -222,7 +225,7 @@ extension World {
     }
 
     /// The way `entity` faces in the world (flattened; `abilities.forward` in its space).
-    func abilityFacing(_ entity: Entity) -> Vec3 {
+    public func abilityFacing(_ entity: Entity) -> Vec3 {
         let f = worldMatrix(of: entity) * Vec4(abilities.forward.x, abilities.forward.y, abilities.forward.z, 0)
         let flat = Vec3(f.x, 0, f.z)
         return length(flat) > 1e-5 ? normalize(flat) : abilities.forward
@@ -234,16 +237,10 @@ extension World {
         return !health.dead
     }
 
-    /// Whether `a` and `b` are enemies: different teams (`Health.team`; an empty team is
-    /// everyone's enemy), never a unit and itself, a pet and its owner, or pets of one owner.
-    public func isHostile(_ a: Entity, _ b: Entity) -> Bool {
-        let ua = damageable(a) ?? a, ub = damageable(b) ?? b
-        if ua == ub { return false }
-        let oa = petOwner(ua) ?? ua, ob = petOwner(ub) ?? ub
-        if oa == ob { return false }
-        let ta = get(Health.self, for: oa)?.team ?? "", tb = get(Health.self, for: ob)?.team ?? ""
-        return ta.isEmpty || tb.isEmpty || ta != tb
-    }
+    /// Whether `a` can attack `b`: their reaction (`World.reaction`, Targeting/Factions.swift) is
+    /// hostile or neutral. Without a faction table: different teams (`Health.team`; an empty team
+    /// is everyone's enemy). Never a unit and itself, a pet and its owner, or pets of one owner.
+    public func isHostile(_ a: Entity, _ b: Entity) -> Bool { reaction(a, b) != .friendly }
 
     /// The owner of `entity` when it is a `Pet` whose owner is alive.
     public func petOwner(_ entity: Entity) -> Entity? {
@@ -332,19 +329,20 @@ extension World {
             guard let target else { return (.noTarget, "") }
             guard isAlive(target) else { return (.invalidTarget, "the target doesn't exist") }
             guard isLivingUnit(target) else { return (damageable(target) == nil ? .invalidTarget : .targetDead, "") }
-            let hostile = isHostile(caster, target)
-            if definition.targeting.type == .unit, !hostile { return (.invalidTarget, "not an enemy") }
-            if definition.targeting.type == .friendlyUnit, hostile { return (.invalidTarget, "not a friend") }
+            if definition.targeting.type == .unit, !isHostile(caster, target) { return (.invalidTarget, "not an enemy") }
+            if definition.targeting.type == .friendlyUnit, !isFriendly(caster, target) { return (.invalidTarget, "not a friend") }
             if target != caster {
                 let d = length(abilityPosition(target) - from)
                 if definition.range > 0, d > definition.range { return (.outOfRange, "\(AbilityFormat.number(d.rounded())) m away, range \(AbilityFormat.number(definition.range))") }
                 if d < definition.minRange { return (.tooClose, "") }
+                if definition.lineOfSight, !hasLineOfSight(caster, target) { return (.lineOfSight, "") }
             }
         case .ground:
             guard let aim else { return (.noTarget, "no aimed point") }
             let d = length(aim - from)
             if definition.range > 0, d > definition.range { return (.outOfRange, "") }
             if d < definition.minRange { return (.tooClose, "") }
+            if definition.lineOfSight, !hasLineOfSight(caster, to: aim) { return (.lineOfSight, "") }
         case .caster, .cone, .line:
             break
         }
@@ -400,6 +398,11 @@ extension World {
             guard let target, let unit = damageable(target), let health = get(Health.self, for: unit), health.fraction * 100 < below else {
                 return "the target must be below \(AbilityFormat.number(below))% health"
             }
+        }
+        if let combat = r.combat {
+            let inCombat = isInCombat(caster)
+            if combat == .in, !inCombat { return "must be in combat" }
+            if combat == .out, inCombat { return "can't do that in combat" }
         }
         return nil
     }
@@ -663,6 +666,8 @@ extension World {
                     failure = "the target died"
                 } else if definition.range > 0, length(abilityPosition(target) - position) > definition.range + state.rangeLeeway {
                     failure = "out of range"
+                } else if definition.lineOfSight, !hasLineOfSight(caster, target) {
+                    failure = "not in line of sight"
                 }
             }
             if let failure {
