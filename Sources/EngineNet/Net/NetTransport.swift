@@ -33,6 +33,14 @@ public struct NetDatagram: Sendable {
 public protocol NetTransport: AnyObject {
     func send(_ bytes: [UInt8], to peer: PeerID)
     func receive() -> [NetDatagram]
+    /// The channel to `peer` is TLS (wss://): already encrypted, authenticated, ordered and
+    /// address-proven, so a secure NetServer / NetClient skips its own challenge and packet
+    /// encryption there (connect tokens are still required). Default false.
+    func isChannelSecure(_ peer: PeerID) -> Bool
+}
+
+extension NetTransport {
+    public func isChannelSecure(_ peer: PeerID) -> Bool { false }
 }
 
 public enum NetLimits {

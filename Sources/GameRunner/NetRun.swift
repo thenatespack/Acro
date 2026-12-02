@@ -83,7 +83,7 @@ enum NetRun {
         if world.count(of: Collider2D.self) > 0 { world.addPhysics2D(PhysicsWorld2D()) }
         for warning in module.addSystems(to: world, context: GameContext(input: Input())) { log(warning) }
         let transport = try UDPTransport(host: options.host, port: options.port)
-        let server = NetServer(world: world, transport: transport)
+        let server = NetServer(world: world, transport: transport, security: .insecureDevelopment)
         log("Serving \(module.name) headless on \(options.host):\(transport.port) (UDP), \(world.count(of: Replicated.self)) replicated entities"
             + (replicatesAll ? " (every entity with a Transform)" : ""))
         let dt = 1.0 / 60.0
@@ -125,7 +125,7 @@ enum NetRun {
     static func makeClient(world: World, host: String, port: UInt16) throws -> NetClient {
         let transport = try UDPTransport.dualStack()
         let server = try transport.peer(host: host, port: port)
-        return NetClient(world: world, transport: transport, server: server)
+        return NetClient(world: world, transport: transport, server: server, security: .insecureDevelopment)
     }
 
     /// A client without a window: prints its stats every two seconds.

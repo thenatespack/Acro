@@ -41,8 +41,8 @@ import Testing
         }
         let serverEnd = network.makeEndpoint()
         let clientEnd = network.makeEndpoint()
-        let server = NetServer(world: serverWorld, transport: serverEnd, secret: 99)
-        let client = NetClient(world: World(), transport: clientEnd, server: serverEnd.id, salt: 5)
+        let server = NetServer(world: serverWorld, transport: serverEnd, security: .insecureDevelopment, secret: 99)
+        let client = NetClient(world: World(), transport: clientEnd, server: serverEnd.id, security: .insecureDevelopment, salt: 5)
         return (server, client, entities)
     }
 
@@ -429,8 +429,8 @@ import Testing
         let serverPeer = try clientSocket.peer(host: "127.0.0.1", port: serverSocket.port)
         let world = World()
         let entity = world.spawn(Transform(position: Vec3(1, 2, 3)), Replicated())
-        let server = NetServer(world: world, transport: serverSocket)
-        let client = NetClient(world: World(), transport: clientSocket, server: serverPeer)
+        let server = NetServer(world: world, transport: serverSocket, security: .insecureDevelopment)
+        let client = NetClient(world: World(), transport: clientSocket, server: serverPeer, security: .insecureDevelopment)
         client.interpolationDelay = 0
         let deadline = Date().addingTimeInterval(5)
         var time = 0.0

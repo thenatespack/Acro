@@ -106,6 +106,19 @@ public final class NetServer {
     public private(set) var encodeFailures: Set<String> = []
     /// Packets dropped because they didn't parse, or were handshakes with a wrong token.
     public private(set) var rejectedPackets = 0
+    /// Connect tokens and encryption, or `.insecureDevelopment`.
+    public let security: NetServerSecurity
+    /// What the security layer dropped: bad or expired tokens, forged, replayed and stale
+    /// packets, handshakes over the rate limit (`rejectedPackets` counts them too).
+    public private(set) var securityStats = NetSecurityStats()
+    /// Handshake packets (connection requests and challenge responses) per sender (default 10
+    /// per second, bursts of 20); the rest are dropped unanswered.
+    public var handshakeRateLimit: NetRateLimit {
+        get { limiter.limit }
+        set { limiter.limit = newValue }
+    }
+    /// What the connect token of `client` said (nil: not connected, or an insecure server).
+    public func connectToken(of client: NetClientID) -> NetConnectTokenContents? { clientStates[client]?.token }
 
     public func ackedTick(of client: NetClientID) -> UInt32? { clientStates[client]?.ackedTick }
     public func peer(of client: NetClientID) -> PeerID? { clientStates[client]?.peer }
@@ -117,6 +130,9 @@ public final class NetServer {
         let id: NetClientID
         let peer: PeerID
         let connection: NetConnection
+        /// Session keys (secure servers).
+        var session: NetSession?
+        var token: NetConnectTokenContents?
         /// The client sent a connected packet (it has its `accepted`).
         var confirmed = false
         var lastAcceptedSent = -Double.infinity
@@ -167,13 +183,23 @@ public final class NetServer {
     private var nextSendTime: Double?
     private var now: Double = 0
     private let secret: UInt64
+    private let challengeKey = NetRandom.bytes(32)
+    private var limiter = NetHandshakeLimiter(limit: NetRateLimit(perSecond: 10, burst: 20))
+    /// Challenge macs already used (each admits one connection), with when.
+    private var usedChallenges: [[UInt8]: Double] = [:]
+    private var warnedPlaintext = false
 
-    /// `secret` keys the handshake's challenge tokens (random by default).
-    public init(world: World, transport: any NetTransport, secret: UInt64? = nil) {
+    /// `security`: `.connectTokens(validator)` admits only clients with a valid connect token and
+    /// encrypts everything after the handshake; `.insecureDevelopment` is plaintext for local
+    /// development and tests (logs a warning). `secret` keys the insecure handshake's challenge
+    /// tokens (random by default).
+    public init(world: World, transport: any NetTransport, security: NetServerSecurity, secret: UInt64? = nil) {
         self.world = world
         self.transport = transport
+        self.security = security
         var generator = SystemRandomNumberGenerator()
         self.secret = secret ?? generator.next()
+        if !security.isSecure { NetInsecureWarning.server() }
     }
 
     /// Handles incoming packets, times out silent clients, sends a snapshot when one is due and
@@ -196,7 +222,7 @@ public final class NetServer {
                 state.lastAcceptedSent = time
                 sendConnected(.accepted, to: state) { $0.u32(state.id.value) }
             } else if time - state.connection.lastSendTime >= keepAliveInterval || state.connection.hasMessagesDue(now: time) {
-                sendConnected(.keepAlive, to: state, budget: NetLimits.maxDatagramSize - NetPacket.headerSize)
+                sendConnected(.keepAlive, to: state, budget: NetLimits.maxDatagramSize - NetPacket.maxOverhead)
             }
             let stats = state.connection.stats
             state.rates.record(time: time, bytesIn: stats.bytesReceived, bytesOut: stats.bytesSent)
@@ -257,9 +283,24 @@ public final class NetServer {
     public func receive(time: Double) {
         now = max(now, time)
         for datagram in transport.receive() {
-            guard let (kind, parsed) = NetPacket.parse(datagram.bytes) else {
+            guard var (kind, parsed) = NetPacket.parse(datagram.bytes) else {
                 rejectedPackets += 1
                 continue
+            }
+            if security.isSecure, kind.isConnected {
+                // Only from a connected client, and only if it authenticates (clients admitted
+                // over TLS have no session: TLS authenticated the bytes).
+                guard let id = clientsByPeer[datagram.from], let state = clientStates[id] else {
+                    rejectedPackets += 1
+                    continue
+                }
+                if let session = state.session {
+                    guard let plain = session.open(datagram.bytes, stats: &securityStats), let (k, r) = NetPacket.parse(plain) else {
+                        rejectedPackets += 1
+                        continue
+                    }
+                    (kind, parsed) = (k, r)
+                }
             }
             var reader = parsed
             do {
@@ -272,6 +313,48 @@ public final class NetServer {
 
     private func handle(_ kind: NetPacket.Kind, _ r: inout ByteReader, from peer: PeerID, size: Int) throws {
         let bucket = UInt64(max(0, now) / 10)
+        switch kind {
+        case .connectRequest, .challengeResponse, .tokenRequest, .tokenResponse:
+            guard (kind == .tokenRequest || kind == .tokenResponse) == security.isSecure else {
+                securityStats.unexpectedPackets += 1
+                if !warnedPlaintext, security.isSecure {
+                    warnedPlaintext = true
+                    EngineLog.warning("plaintext connection request from \(peer) ignored: this server requires connect tokens "
+                                      + "(a client in .insecureDevelopment mode?)", category: "net")
+                }
+                throw NetError.malformed("handshake of the other security mode")
+            }
+            guard limiter.allow(peer, now: now) else {
+                securityStats.rateLimited += 1
+                throw NetError.malformed("handshake rate limit")
+            }
+            if case .connectTokens(let validator) = security {
+                try handleToken(kind, &r, from: peer, validator: validator, bucket: bucket)
+            } else {
+                try handleInsecure(kind, &r, from: peer, size: size, bucket: bucket)
+            }
+        case .challenge, .denied, .accepted, .snapshotFragment, .tokenChallenge, .tokenDenied:
+            securityStats.unexpectedPackets += 1
+            throw NetError.malformed("server-bound kind")
+        case .keepAlive, .disconnect, .clientUpdate:
+            guard let id = clientsByPeer[peer], let state = clientStates[id] else { return } // not connected: no answer
+            try state.connection.readHeader(&r, now: now, packetSize: size)
+            state.confirmed = true
+            for message in state.connection.delivered { events.append(.message(id, message)) }
+            state.connection.delivered = []
+            switch kind {
+            case .disconnect:
+                remove(id, reason: .requested)
+            case .clientUpdate:
+                try readClientUpdate(&r, state)
+            default:
+                break
+            }
+        }
+    }
+
+    /// The plaintext handshake (`.insecureDevelopment`).
+    private func handleInsecure(_ kind: NetPacket.Kind, _ r: inout ByteReader, from peer: PeerID, size: Int, bucket: UInt64) throws {
         switch kind {
         case .connectRequest:
             guard size >= NetPacket.connectRequestSize else { throw NetError.malformed("short request") }
@@ -302,31 +385,116 @@ public final class NetServer {
                 transport.send(NetPacket.make(.denied) { $0.u64(salt); $0.u8(NetDisconnectReason.serverFull.rawValue) }, to: peer)
                 return
             }
-            let id = NetClientID(nextClientID)
-            nextClientID += 1
-            let state = ClientState(id: id, peer: peer, now: now)
-            clientStates[id] = state
-            clientsByPeer[peer] = id
-            events.append(.connected(id))
-            state.lastAcceptedSent = now
-            sendConnected(.accepted, to: state) { $0.u32(id.value) }
-        case .challenge, .denied, .accepted, .snapshotFragment:
-            throw NetError.malformed("server-bound kind")
-        case .keepAlive, .disconnect, .clientUpdate:
-            guard let id = clientsByPeer[peer], let state = clientStates[id] else { return } // not connected: no answer
-            try state.connection.readHeader(&r, now: now, packetSize: size)
-            state.confirmed = true
-            for message in state.connection.delivered { events.append(.message(id, message)) }
-            state.connection.delivered = []
-            switch kind {
-            case .disconnect:
-                remove(id, reason: .requested)
-            case .clientUpdate:
-                try readClientUpdate(&r, state)
-            default:
-                break
-            }
+            admit(peer: peer, session: nil, token: nil)
+        default:
+            break
         }
+    }
+
+    private func admit(peer: PeerID, session: NetSession?, token: NetConnectTokenContents?) {
+        let id = NetClientID(nextClientID)
+        nextClientID += 1
+        let state = ClientState(id: id, peer: peer, now: now)
+        state.session = session
+        state.token = token
+        clientStates[id] = state
+        clientsByPeer[peer] = id
+        events.append(.connected(id))
+        state.lastAcceptedSent = now
+        sendConnected(.accepted, to: state) { $0.u32(id.value) }
+    }
+
+    /// The connect-token handshake (see NetSecurity.swift). Nothing is answered before the token
+    /// checks out; the challenge is smaller than the request.
+    private func handleToken(_ kind: NetPacket.Kind, _ r: inout ByteReader, from peer: PeerID, validator: NetConnectTokenValidator,
+                             bucket: UInt64) throws {
+        let protocolID = try r.u64()
+        let expireTime = try r.u64()
+        let salt = try r.u64()
+        let sealed = try r.bytes(NetConnectToken.sealedSize)
+        let contents: NetConnectTokenContents
+        switch validator.validate(protocolID: protocolID, expireTime: expireTime, sealed: sealed) {
+        case .success(let value):
+            contents = value
+        case .failure(.expired):
+            securityStats.expiredTokens += 1
+            throw NetError.malformed("expired token")
+        case .failure:
+            securityStats.rejectedTokens += 1
+            throw NetError.malformed("connect token")
+        }
+        let challengeKey = self.challengeKey
+        func challengeMac(_ serverNonce: [UInt8], _ bucket: UInt64) -> [UInt8] {
+            NetChallenge.mac(key: challengeKey, peer: peer, salt: salt, serverNonce: serverNonce, clientID: contents.clientID,
+                             tokenNonce: contents.tokenNonce, bucket: bucket)
+        }
+        var serverNonce: [UInt8]?
+        if kind == .tokenResponse {
+            // The response's sealed part: server nonce and mac, under the token's client-to-server key.
+            let inner = Array(r.data[0..<NetPacket.headerSize]) + r.rest()
+            guard let plain = NetPacketCrypto.open(inner, key: contents.clientToServerKey.bytes, protocolID: protocolID) else {
+                securityStats.forgedPackets += 1
+                throw NetError.malformed("challenge response")
+            }
+            var p = ByteReader(plain)
+            p.offset = NetPacket.headerSize
+            let nonce = try p.bytes(NetChallenge.nonceSize)
+            let mac = try p.bytes(NetChallenge.macSize)
+            guard p.isAtEnd else { throw NetError.malformed("challenge response") }
+            guard constantTimeEqual(mac, challengeMac(nonce, bucket))
+                    || (bucket > 0 && constantTimeEqual(mac, challengeMac(nonce, bucket - 1))) else {
+                securityStats.rejectedChallenges += 1
+                throw NetError.malformed("challenge")
+            }
+            if clientsByPeer[peer] == nil {
+                guard usedChallenges[NetChallenge.usedKey(salt: salt, serverNonce: nonce)] == nil else {
+                    securityStats.rejectedChallenges += 1
+                    throw NetError.malformed("challenge reused")
+                }
+            }
+            serverNonce = nonce
+        } else {
+            guard r.isAtEnd else { throw NetError.malformed("trailing bytes") }
+        }
+        if let id = clientsByPeer[peer] {
+            // Already admitted (the accepted packet was lost): send it again.
+            if clientStates[id]?.token?.clientID == contents.clientID { clientStates[id]?.lastAcceptedSent = -.infinity }
+            return
+        }
+        guard !clientStates.values.contains(where: { $0.token?.clientID == contents.clientID }) else {
+            securityStats.duplicateClients += 1
+            throw NetError.malformed("client id connected")
+        }
+        let tls = transport.isChannelSecure(peer)
+        if clientStates.count >= maxClients {
+            let packet = NetPacket.make(.tokenDenied) { $0.u64(salt); $0.u8(NetDisconnectReason.serverFull.rawValue) }
+            var generator = SystemRandomNumberGenerator()
+            transport.send(tls ? packet : NetPacketCrypto.seal(packet, key: contents.serverToClientKey.bytes, sequence: generator.next(),
+                                                               protocolID: protocolID), to: peer)
+            return
+        }
+        if tls {
+            // TLS (wss://): the channel already proves the address and protects the packets.
+            admit(peer: peer, session: nil, token: contents)
+            return
+        }
+        if let serverNonce {
+            usedChallenges = usedChallenges.filter { now - $0.value < 25 }
+            usedChallenges[NetChallenge.usedKey(salt: salt, serverNonce: serverNonce)] = now
+            let session = NetSession(c2s: contents.clientToServerKey, s2c: contents.serverToClientKey, salt: salt, serverNonce: serverNonce,
+                                     protocolID: protocolID, isServer: true)
+            admit(peer: peer, session: session, token: contents)
+            return
+        }
+        let nonce = NetRandom.bytes(NetChallenge.nonceSize)
+        let packet = NetPacket.make(.tokenChallenge) { w in
+            w.u64(salt)
+            w.bytes(nonce)
+            w.bytes(challengeMac(nonce, bucket))
+        }
+        var generator = SystemRandomNumberGenerator()
+        transport.send(NetPacketCrypto.seal(packet, key: contents.serverToClientKey.bytes, sequence: generator.next(), protocolID: protocolID),
+                       to: peer)
     }
 
     private func readClientUpdate(_ r: inout ByteReader, _ state: ClientState) throws {
@@ -369,10 +537,11 @@ public final class NetServer {
     /// Sends a connected packet: packet header, connection header (acks, due messages), body.
     private func sendConnected(_ kind: NetPacket.Kind, to state: ClientState, budget: Int = NetPacket.connectionHeaderReserve,
                                _ body: (inout ByteWriter) -> Void = { _ in }) {
-        let packet = NetPacket.make(kind) { w in
+        var packet = NetPacket.make(kind) { w in
             state.connection.writeHeader(&w, now: now, budget: budget)
             body(&w)
         }
+        if let session = state.session { packet = session.seal(packet) }
         state.connection.didSend(bytes: packet.count, now: now)
         transport.send(packet, to: state.peer)
     }
@@ -704,6 +873,15 @@ public final class NetClient {
     var rates = NetRateMeter()
     private let salt: UInt64
     private var token: UInt64?
+    /// Connect token, or `.insecureDevelopment`.
+    public let security: NetClientSecurity
+    /// What the security layer dropped (forged, replayed, stale packets; see `NetSecurityStats`).
+    public private(set) var securityStats = NetSecurityStats()
+    /// The secure handshake's challenge (server nonce, mac) once it arrived.
+    private var challenge: (nonce: [UInt8], mac: [UInt8])?
+    private var session: NetSession?
+    /// The transport's channel to the server is TLS (wss://): no challenge, no second encryption.
+    private let tlsChannel: Bool
     private var lastHandshake: Double = 0
     private var connection: NetConnection?
     private var events: [NetClientEvent] = []
@@ -712,13 +890,22 @@ public final class NetClient {
     private var nextInput: UInt32 = 1
     private var inputsDue = false
 
-    /// Starts connecting to `server` (the handshake runs in `update`).
-    public init(world: World, transport: any NetTransport, server: PeerID, salt: UInt64? = nil) {
+    /// Starts connecting to `server` (the handshake runs in `update`). `security`: the connect
+    /// token from the game's login (`.connectToken`), or `.insecureDevelopment` for a server in
+    /// that mode.
+    public init(world: World, transport: any NetTransport, server: PeerID, security: NetClientSecurity, salt: UInt64? = nil) {
         self.world = world
         self.transport = transport
         self.server = server
+        self.security = security
         var generator = SystemRandomNumberGenerator()
         self.salt = salt ?? generator.next()
+        tlsChannel = transport.isChannelSecure(server)
+        if !security.isSecure { NetInsecureWarning.client() }
+        if security.isSecure, !tlsChannel, !NetCrypto.isAvailable {
+            EngineLog.error("NetClient: this build has no packet encryption (WebAssembly); connect to a secure server over wss://",
+                            category: "net")
+        }
         sendHandshake()
     }
 
@@ -805,7 +992,7 @@ public final class NetClient {
             let have = Set(states.map(\.tick))
             var missing: UInt64 = 0
             for i in 0..<32 where newest > UInt32(i + 1) && !have.contains(newest - UInt32(i + 1)) { missing |= 1 << UInt64(i) }
-            sendConnected(.clientUpdate, connection, budget: NetLimits.maxDatagramSize - NetPacket.headerSize - 21 - inputBytes) { w in
+            sendConnected(.clientUpdate, connection, budget: NetLimits.maxDatagramSize - NetPacket.maxOverhead - 21 - inputBytes) { w in
                 w.u32(newest)
                 w.varint64(missing)
                 w.u32(pending.last?.sequence ?? 0)
@@ -824,6 +1011,23 @@ public final class NetClient {
 
     private func sendHandshake() {
         lastHandshake = time
+        if case .connectToken(let connectToken) = security {
+            var packet = NetPacket.make(challenge == nil ? .tokenRequest : .tokenResponse) { w in
+                w.u64(connectToken.protocolID)
+                w.u64(connectToken.expireTime)
+                w.u64(self.salt)
+                w.bytes(connectToken.sealedPrivateData)
+            }
+            if let challenge {
+                let inner = NetPacket.make(.tokenResponse) { $0.bytes(challenge.nonce); $0.bytes(challenge.mac) }
+                var generator = SystemRandomNumberGenerator()
+                let sealed = NetPacketCrypto.seal(inner, key: connectToken.clientToServerKey.bytes, sequence: generator.next(),
+                                                  protocolID: connectToken.protocolID)
+                packet += sealed.dropFirst(NetPacket.headerSize)
+            }
+            transport.send(packet, to: server)
+            return
+        }
         if let token {
             transport.send(NetPacket.padded(NetPacket.make(.challengeResponse) { $0.u64(self.salt); $0.u64(token) }), to: server)
         } else {
@@ -833,10 +1037,11 @@ public final class NetClient {
 
     private func sendConnected(_ kind: NetPacket.Kind, _ connection: NetConnection, budget: Int = NetPacket.connectionHeaderReserve,
                                _ body: (inout ByteWriter) -> Void = { _ in }) {
-        let packet = NetPacket.make(kind) { w in
+        var packet = NetPacket.make(kind) { w in
             connection.writeHeader(&w, now: time, budget: budget)
             body(&w)
         }
+        if let session { packet = session.seal(packet) }
         connection.didSend(bytes: packet.count, now: time)
         transport.send(packet, to: server)
     }
@@ -850,9 +1055,17 @@ public final class NetClient {
     public func receive() {
         var newest: UInt32?
         for datagram in transport.receive() where datagram.from == server {
-            guard let (kind, parsed) = NetPacket.parse(datagram.bytes) else {
+            guard var (kind, parsed) = NetPacket.parse(datagram.bytes) else {
                 stats.malformed += 1
                 continue
+            }
+            if security.isSecure, kind.isConnected, !tlsChannel {
+                guard let session else {
+                    securityStats.unexpectedPackets += 1
+                    continue
+                }
+                guard let plain = session.open(datagram.bytes, stats: &securityStats), let (k, r) = NetPacket.parse(plain) else { continue }
+                (kind, parsed) = (k, r)
             }
             var reader = parsed
             do {
@@ -876,20 +1089,58 @@ public final class NetClient {
     /// Handles one packet; returns the tick of a snapshot it completed.
     private func handle(_ kind: NetPacket.Kind, _ r: inout ByteReader, size: Int) throws -> UInt32? {
         switch kind {
-        case .challenge:
+        case .tokenChallenge, .tokenDenied:
+            guard case .connectToken(let connectToken) = security else {
+                securityStats.unexpectedPackets += 1
+                return nil
+            }
+            guard connection == nil else { return nil }
+            if tlsChannel {
+                // Over TLS only a denial comes, in plaintext.
+                guard kind == .tokenDenied, try r.u64() == salt else { return nil }
+                close(NetDisconnectReason(rawValue: try r.u8()) ?? .serverFull)
+                return nil
+            }
+            guard let plain = NetPacketCrypto.open(r.data, key: connectToken.serverToClientKey.bytes, protocolID: connectToken.protocolID) else {
+                securityStats.forgedPackets += 1
+                return nil
+            }
+            var p = ByteReader(plain)
+            p.offset = NetPacket.headerSize
+            guard try p.u64() == salt else { return nil }
+            if kind == .tokenDenied {
+                close(NetDisconnectReason(rawValue: try p.u8()) ?? .serverFull)
+                return nil
+            }
+            let nonce = try p.bytes(NetChallenge.nonceSize)
+            let mac = try p.bytes(NetChallenge.macSize)
+            guard p.isAtEnd else { throw NetError.malformed("challenge") }
+            if challenge == nil {
+                challenge = (nonce, mac)
+                session = NetSession(c2s: connectToken.clientToServerKey, s2c: connectToken.serverToClientKey, salt: salt, serverNonce: nonce,
+                                     protocolID: connectToken.protocolID, isServer: false)
+                sendHandshake()
+            }
+            return nil
+        case .challenge, .denied:
+            guard !security.isSecure else {
+                securityStats.unexpectedPackets += 1
+                return nil
+            }
+            if kind == .denied {
+                guard connection == nil, try r.u64() == salt, let reason = NetDisconnectReason(rawValue: try r.u8()) else { return nil }
+                close(reason)
+                return nil
+            }
             guard connection == nil, try r.u64() == salt else { return nil }
             if token == nil {
                 token = try r.u64()
                 sendHandshake()
             }
             return nil
-        case .denied:
-            guard connection == nil, try r.u64() == salt, let reason = NetDisconnectReason(rawValue: try r.u8()) else { return nil }
-            close(reason)
-            return nil
         case .accepted, .keepAlive, .disconnect, .snapshotFragment:
             if connection == nil {
-                guard kind == .accepted, token != nil else { return nil }
+                guard kind == .accepted, token != nil || session != nil || (tlsChannel && security.isSecure) else { return nil }
                 connection = NetConnection(now: time)
             }
             let connection = connection!
@@ -913,7 +1164,8 @@ public final class NetClient {
                 break
             }
             return nil
-        case .connectRequest, .challengeResponse, .clientUpdate:
+        case .connectRequest, .challengeResponse, .clientUpdate, .tokenRequest, .tokenResponse:
+            securityStats.unexpectedPackets += 1
             throw NetError.malformed("client-bound kind")
         }
     }

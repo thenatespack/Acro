@@ -196,6 +196,8 @@ public final class WebSocketServerTransport: NetTransport {
     public let localAddress: NetAddress
     /// Whether connections are TLS (wss://).
     public var isSecure: Bool { tls != nil }
+    /// wss:// connections are TLS (see `NetTransport.isChannelSecure`).
+    public func isChannelSecure(_ peer: PeerID) -> Bool { isSecure }
     /// Connections beyond this many are refused.
     public var maxConnections = 1024
     /// A connection that hasn't finished its handshakes after this long is dropped.
@@ -396,6 +398,9 @@ public final class WebSocketClientTransport: NetTransport {
     /// The server's peer id (pass it to `NetClient`).
     public let server = PeerID(1)
     public let url: WebSocketURL
+    /// wss:// is TLS (see `NetTransport.isChannelSecure`). With `verifyCertificate: false` it
+    /// no longer keeps a man in the middle out.
+    public func isChannelSecure(_ peer: PeerID) -> Bool { url.secure }
     /// A connection not open after this long is given up.
     public var connectTimeout: Double = 10
     public private(set) var state: State = .connecting

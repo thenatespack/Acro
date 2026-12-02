@@ -70,8 +70,8 @@ final class NetScene: DemoScene {
 
         let serverEnd = network.makeEndpoint()
         let clientEnd = network.makeEndpoint()
-        server = NetServer(world: serverWorld, transport: serverEnd)
-        client = NetClient(world: clientWorld, transport: clientEnd, server: serverEnd.id)
+        server = NetServer(world: serverWorld, transport: serverEnd, security: .insecureDevelopment)
+        client = NetClient(world: clientWorld, transport: clientEnd, server: serverEnd.id, security: .insecureDevelopment)
         display.propagateTransforms()
     }
 

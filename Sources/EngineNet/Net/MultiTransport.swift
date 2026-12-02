@@ -41,6 +41,11 @@ public final class MultiTransport: NetTransport {
         transports[index].send(bytes, to: inner)
     }
 
+    public func isChannelSecure(_ peer: PeerID) -> Bool {
+        guard let (index, inner) = split(peer) else { return false }
+        return transports[index].isChannelSecure(inner)
+    }
+
     public func receive() -> [NetDatagram] {
         var received: [NetDatagram] = []
         for (index, transport) in transports.enumerated() {

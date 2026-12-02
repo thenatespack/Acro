@@ -179,10 +179,18 @@ let editorBuilderModules = ["EditorBuildersMesh", "EditorBuildersWorld", "Editor
                             "EditorBuildersAudio"]
 
 // WebAssembly: JavaScriptKit bridges Swift to the browser (WebGPU, canvas, input, Web Audio,
-// fetch). Only a dependency of ENGINE_WASM=1 builds, so native builds fetch nothing.
+// fetch). Only a dependency of ENGINE_WASM=1 builds.
 let webPackages: [Package.Dependency] = wasmBuild
     ? [.package(url: "https://github.com/swiftwasm/JavaScriptKit.git", from: "0.63.0")]
     : []
+// swift-crypto (Apache-2.0): ChaCha20-Poly1305, HKDF and HMAC for EngineNet's connect tokens and
+// packet encryption (docs/Networking.md, "Encrypted, authenticated connections"). On Apple
+// platforms it is a thin layer over CryptoKit; elsewhere (Linux, Windows) it compiles its
+// vendored BoringSSL. Not in WebAssembly builds: its resource bundles' accessors import Foundation,
+// which links ICU's data back in (+43 MB, see docs/wasm-spike.md "Size"); browser clients connect to
+// secure servers over wss:// instead (TLS, and the connect token).
+let cryptoPackages: [Package.Dependency] = wasmBuild ? [] : [.package(url: "https://github.com/apple/swift-crypto.git", "3.0.0"..<"6.0.0")]
+let cryptoDependencies: [Target.Dependency] = wasmBuild ? [] : [.product(name: "Crypto", package: "swift-crypto")]
 let webDependencies: [Target.Dependency] = wasmBuild
     ? [.product(name: "JavaScriptKit", package: "JavaScriptKit")]
     : []
@@ -220,7 +228,7 @@ let package = Package(
         .executable(name: "Editor", targets: ["Editor"]),
         .executable(name: "GameRunner", targets: ["GameRunner"]),
     ],
-    dependencies: webPackages,
+    dependencies: webPackages + cryptoPackages,
     // `as [Target]`: without it Swift 6.0's type checker gives up on this expression.
     targets: vulkanTargets + wasmSpikeTargets + wasmCheckTargets + netZoneTargets + wasiFoundationTargets + ([
         zlibModule,
@@ -266,7 +274,7 @@ let package = Package(
         .target(name: "EngineMeshBuild", dependencies: ["EngineAssets"], swiftSettings: engineSwiftSettings,
                 linkerSettings: windowsLinkerSettings),
         // WebAssembly: the browser's WebSocket (JavaScriptKit) is the client transport.
-        .target(name: "EngineNet", dependencies: ["EnginePhysics"] + zlibDependency + webDependencies, swiftSettings: engineSwiftSettings,
+        .target(name: "EngineNet", dependencies: ["EnginePhysics"] + zlibDependency + webDependencies + cryptoDependencies, swiftSettings: engineSwiftSettings,
                 linkerSettings: windowsLinkerSettings),
         .target(name: "EngineUI", dependencies: ["EngineText", "EngineBackends", "EnginePhysics"], swiftSettings: engineSwiftSettings,
                 linkerSettings: windowsLinkerSettings),
@@ -330,7 +338,7 @@ let package = Package(
         // A game of only scripts, no entry point of its own, for ScriptRegistryTests.
         .target(name: "GameModuleTestScriptsOnly", dependencies: ["Engine"], path: "Tests/GameModuleTestScriptsOnly"),
         // ENGINE_VULKAN lets GPU tests (ComputeTests) run on the Vulkan backend too.
-        .testTarget(name: "EngineTests", dependencies: ["Engine", "CZlib"], resources: [.copy("Resources")],
+        .testTarget(name: "EngineTests", dependencies: ["Engine", "CZlib", "NetZoneKit"], resources: [.copy("Resources")],
                     swiftSettings: vulkanEnabled ? [.define("ENGINE_VULKAN")] : []),
         .testTarget(name: "EditorTests", dependencies: ["EditorCore", "EditorBuilders", "Engine", "EngineMCP"] + editorBuilderModules.map { .target(name: $0) },
                     linkerSettings: exportsSymbols),
