@@ -229,3 +229,12 @@ public struct ItemLook: Codable, Equatable, Hashable, Sendable {
         return result
     }
 }
+
+extension ItemDefinition {
+    /// A copy with `look` set.
+    public func with(look: ItemLook) -> ItemDefinition {
+        var d = self
+        d.look = look
+        return d
+    }
+}

@@ -249,7 +249,7 @@ public struct RaceStroke: Codable, Equatable, Sendable {
     /// Whether `p` (bone space) is inside the stroke (or its mirror image).
     public func contains(_ p: Vec3) -> Bool {
         func inside(_ c: Vec3) -> Bool {
-            let d = (p - c) / Swift.max(radius, Vec3(repeating: 1e-5))
+            let d = (p - c) / pointwiseMax(radius, Vec3(repeating: 1e-5))
             return dot(d, d) <= 1
         }
         return inside(center) || (mirror && inside(Vec3(-center.x, center.y, center.z)))
@@ -469,7 +469,7 @@ public struct RaceDefinition: Codable, Equatable, Sendable {
             guard let v = c else { return }
             if !(v.x.isFinite && v.y.isFinite && v.z.isFinite) || v.min() < 0 || v.max() > 1 {
                 problems.append("\(what) color isn't 0...1")
-                c = v.x.isFinite && v.y.isFinite && v.z.isFinite ? simd_clamp(v, Vec3(repeating: 0), Vec3(repeating: 1)) : nil
+                c = v.x.isFinite && v.y.isFinite && v.z.isFinite ? pointwiseMin(pointwiseMax(v, Vec3(repeating: 0)), Vec3(repeating: 1)) : nil
             }
         }
         color(&a.skin, "skin")
