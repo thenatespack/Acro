@@ -150,8 +150,8 @@ public struct Camera: Component, Codable, Equatable, Sendable {
 /// first directional light by entity index; others are ignored.
 ///
 /// Shadows: without a `shadowCenter`, the shadow follows the camera as cascaded shadow maps
-/// (`cascadeCount` cascades, each `engine.quality.shadowMapSize` square, filtered with
-/// `shadowFilterRadius`) covering the view out to `shadowMaxDistance`. With a fixed
+/// (`cascadeCount` cascades, each `engine.quality.shadowMapSize` square, filtered by
+/// `shadowFilterTaps` over `shadowFilterSoftness` texels) covering the view out to `shadowMaxDistance`. With a fixed
 /// `shadowCenter`, one shadow map covers the square `shadowCenter ± shadowExtent`, as before
 /// cascades existed. See `ShadowCascades` for the split scheme.
 public struct DirectionalLight: Component, Codable, Equatable, Sendable {
@@ -183,7 +183,10 @@ public struct DirectionalLight: Component, Codable, Equatable, Sendable {
     public var cascadeCount: Int?
     /// View distance the cascades cover (clamped to the camera's far plane); nil is 2 × `shadowExtent`.
     public var shadowMaxDistance: Float?
-    /// Blend between uniform (0) and logarithmic (1) cascade split distances.
+    /// Blend between uniform (0) and logarithmic (1) cascade split distances. The default 0.9
+    /// keeps the first cascade small (about 1.8 m of a 60 m range with four cascades) so close-ups
+    /// of characters get millimeter shadow texels; the last cascade's size is set by its far
+    /// end either way.
     public var cascadeSplitLambda: Float
     /// Fraction of each cascade's depth range over which it blends into the next one (the
     /// last cascade fades out over it).
@@ -194,7 +197,7 @@ public struct DirectionalLight: Component, Codable, Equatable, Sendable {
 
     public init(color: Vec3 = Vec3(1, 1, 1), intensity: Float = 1.3, direction: Vec3? = nil, castsShadows: Bool = true,
                 shadowExtent: Float = 30, shadowCenter: Vec3? = nil, shadowDistance: Float = 60, shadowBias: Float = 0.0005,
-                cascadeCount: Int? = nil, shadowMaxDistance: Float? = nil, cascadeSplitLambda: Float = 0.75,
+                cascadeCount: Int? = nil, shadowMaxDistance: Float? = nil, cascadeSplitLambda: Float = 0.9,
                 cascadeBlend: Float = 0.1, shadowNormalOffset: Float = 1) {
         self.color = color
         self.intensity = intensity

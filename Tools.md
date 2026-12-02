@@ -698,6 +698,40 @@ apart from plain ones). The eye look on non-sphere shapes only warns. The scene 
 shadow-map stair steps along the nose's cast shadow, sharper now that the skin is lighter there
 (the shadow filtering work, not this). The Mesh Builder tab shows the skin (checked from behind only: ui.drag with the right button did not orbit its camera in that session). Web: the EngineMeshBuild target builds with the Wasm SDK (no browser run); the new code is plain Swift
 following the `#if os(WASI)` pattern, and WebGL 2 / WebGPU already have the skin shaders.
+Close-up sun shadows (2026-12-01; the "stair steps under the chin" above): reproduced with the new
+`shadowface` demo scene (`SHADOWFACE_BUILD=<the example saved as .meshbuild>`, camera / sun / split lambda /
+skin transmission from env) and 3x nearest-neighbour crops. Defect: texel density, with a kernel too small
+for it. The first cascade covered 0-4 m (practical split, lambda 0.75: the uniform term dominates the first
+split when the near plane is 5 cm), so a 2048 tile gave 3 mm texels, about 10 screen pixels each on a face
+close-up; the 3x3 tent (Castaño's optimized PCF, 4 taps) only rounds a magnified texel grid, so its
+iso-lines kept the steps (head shadow on the shirt, nose shadow; low quality: one bilinear tap on 13 mm
+texels, blocky). Not acne or peter-panning; the rectangular steps under the jaw itself are the mesh build's
+baked `ao`, not the sun shadow (gone with ao off). Fix: (1) disk PCF, hardware comparison taps on a Vogel
+spiral turned per pixel by interleaved gradient noise (low 4 taps / 1.5 texels, medium 8 / 2, high 12 / 2.5,
+ultra 16 / 3: `RenderQuality.shadowFilterTaps` / `shadowFilterSoftness`), full radius in the first cascade and
+the same world width in coarser ones down to one texel (thin casters far away stay); the steps become a fine,
+screen-fixed dither. (2) `DirectionalLight.cascadeSplitLambda` default 0.75 -> 0.9: first cascade 0-1.8 m,
+1.4 mm texels at 2048, middle cascades finer too, the last unchanged (its far cap sets its size); saved
+scenes keep their value. (3) the normal offset grows with the filter radius times sin(angle to the light)
+(Holbert), which removed a dark smudge in the mouth-corner dimple. Cascades are still sphere-fitted and
+texel-snapped, so edges don't shimmer. Cost (M5, 2560x1440, scene pass median of 3 alternating 200-frame
+runs, depth pass unchanged): face close-up high 4.04 -> 4.53 ms, low 4.25 -> 4.45, ultra 3.48 -> 4.74,
+shadows2 4.72 -> 5.04, skinning 1.69 -> 2.18. Sources: Castaño, "Shadow Mapping Summary" (2013, the tent);
+MJP, "A Sampling of Shadow Techniques" (therealmjp.github.io/posts/shadow-maps: receiver-plane bias, optimized
+PCF, cascade stabilization); "Contact-hardening Soft Shadows Made Fast" (gamedev.net r4906: Vogel disk + IGN);
+Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare" (2014, IGN); Holbert, "Normal
+Offset Shadows" (2011); Zhang et al., practical split scheme (2006); Bend Studio, "Inside Bend: Screen Space
+Shadows" (bendstudio.com/blog/inside-bend-screen-space-shadows) and Unreal's contact shadows docs. Skin
+transmission (same pass): the ladder in skin.glsl compared against the cascade's depth bias (0.0005 depth
+units, about 3 cm with the default light), so every point within 3 cm of the lit side read as lit and the
+whole shadow side of a face lit up, with a hard red line at the terminator; it now uses `cascadeShadowUnbiased`
+(disk-filtered, no bias) and only shows where N.L < 0.1 (smoothstep down to -0.3). About 0.25 looks right on
+the Realistic Human (0.5 makes a backlit nose glow strongly red). Not done: screen-space contact shadows (the
+forward pass has no scene depth texture bound; it needs a depth prepass resolve and a new binding on every
+backend), PCSS contact hardening (the sun's real penumbra under a chin is a millimeter or two, so it would
+bring the steps back), receiver-plane depth bias; the dither is screen-fixed with no temporal filter to
+resolve it (visible as grain in 3x crops, mostly on low's 4 taps); local-light transmission still uses its
+biased lookups.
 
 ### VFX Builder (`.vfx`)
 

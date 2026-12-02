@@ -24,12 +24,36 @@ public enum RenderQuality: String, Sendable, CaseIterable {
         }
     }
 
-    /// Suggested PCF kernel radius in texels: 0 is a single (hardware 2x2) tap, 1 is 3x3, 2 is 5x5.
+    /// Suggested tent PCF kernel radius in texels: 0 is a single (hardware 2x2) tap, 1 is 3x3, 2 is 5x5.
+    /// `SceneRenderer` uses it only where `shadowFilterTaps` is 0 (and for its skin transmittance lookups).
     public var shadowFilterRadius: Int {
         switch self {
         case .low: 0
         case .medium, .high: 1
         case .ultra: 2
+        }
+    }
+
+    /// Hardware comparison taps of `SceneRenderer`'s disk PCF (a Vogel spiral turned per pixel,
+    /// see shadows.glsl) for the sun's and local lights' shadows; 0 uses the tent of
+    /// `shadowFilterRadius` instead. Low keeps it cheap with four.
+    public var shadowFilterTaps: Int {
+        switch self {
+        case .low: 4
+        case .medium: 8
+        case .high: 12
+        case .ultra: 16
+        }
+    }
+
+    /// Radius of that disk in shadow-map texels (each tap adds its own bilinear texel). Wide
+    /// enough that a magnified shadow map's texel grid doesn't show as stair steps on close-ups.
+    public var shadowFilterSoftness: Float {
+        switch self {
+        case .low: 1.5
+        case .medium: 2
+        case .high: 2.5
+        case .ultra: 3
         }
     }
 

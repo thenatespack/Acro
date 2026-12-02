@@ -127,4 +127,5 @@ extension DemoScene {
     ProbesScene.self,
     MaterialGraphsScene.self,
     SkinScene.self,
+    ShadowFaceScene.self,
 ]

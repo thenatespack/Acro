@@ -468,13 +468,15 @@ struct ShadowUniforms: BitwiseCopyable {
     var depthRow = Vec4.zero
     /// x: cascades (0: no directional shadow), z: shadowed spots, w: shadowed points (light index order).
     var info = Vec4.zero
-    /// xy: 1 / atlas size, z: PCF radius in texels, w: 1 tints cascades (debug).
+    /// xy: 1 / atlas size, z: tent PCF radius in texels, w: 1 tints cascades (debug).
     var atlas = Vec4.zero
     /// xy: a cascade tile's size, zw: a spot tile's size (atlas texture coordinates).
     var tiles = Vec4.zero
     /// xy: a point-light face's size (atlas texture coordinates), z: face tangent scale.
     var faces = Vec4.zero
     /// Local lights: x: normal offset, y: depth bias (both in texels at the receiver's distance).
+    /// z: disk PCF taps (0: the tent filter), w: the disk's radius in texels
+    /// (`RenderQuality.shadowFilterTaps` / `shadowFilterSoftness`).
     var local = Vec4.zero
     /// Per shadowed spot: xy: tile origin, z: texel size per unit distance.
     var spotParams: (Vec4, Vec4, Vec4, Vec4, Vec4, Vec4, Vec4, Vec4) = (.zero, .zero, .zero, .zero, .zero, .zero, .zero, .zero)
@@ -574,7 +576,7 @@ struct ShadowSetup {
                        Float(layout.spotSize) / atlasSize.x, Float(layout.spotSize) / atlasSize.y)
         u.faces = Vec4(Float(layout.faceSize) / atlasSize.x, Float(layout.faceSize) / atlasSize.y,
                        LocalLightShadows.borderScale(size: layout.faceSize), 0)
-        u.local = Vec4(localNormalOffset, localDepthBias, 0, 0)
+        u.local = Vec4(localNormalOffset, localDepthBias, Float(quality.shadowFilterTaps), quality.shadowFilterSoftness)
         u.depthRow = Vec4(forward, -dot(forward, eye))
 
         // Directional light.
