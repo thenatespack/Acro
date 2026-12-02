@@ -107,5 +107,11 @@ public enum AuthSchema {
             );
             CREATE INDEX acro_auth_audit_account ON acro_auth_audit (account_id, id)
             """),
+        GameDatabaseMigration(version: 2, name: "multi-zone realms", sql: """
+            -- A realm split over zone servers (ACRO_NEEDS 16): its world service, which says which zone
+            -- server owns a character (GET /v1/locate, signed with the token key). Tokens then name
+            -- that zone's addresses instead of the realm's.
+            ALTER TABLE acro_realms ADD COLUMN world_url text
+            """),
     ])
 }

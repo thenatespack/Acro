@@ -172,6 +172,20 @@ Selecting refuses offline (`realm_offline`), full (`realm_full`) and closed real
   character's record (scene, position, stats, pools, cooldowns), inventory, buyback list and quests
   load on connect and save on disconnect under `character-<id>`, wherever the player logs in from.
 
+## Multi-zone realms (ACRO_NEEDS 16)
+
+A realm split over zone servers (docs/Server.md "Multi-zone worlds") is registered with its world
+service: `AcroLoginServer realm add Doug --address zone1.example.com:7801 --world-service
+http://world.internal:9090` (auth migration 2 adds `acro_realms.world_url`). Selecting a character
+then asks the world service which zone owns it (`GET /v1/locate?owner=character-<id>&time=&sig=`,
+HMAC-SHA256 under the token key, `NetServiceSignature`; 3 s timeout): its presence row, else the
+zone containing its saved position. The token names that zone's addresses instead of the realm's;
+a realm whose world service doesn't answer is `realm_offline`. The realm's own `--address` stays as
+a listing. A client that still arrives at the wrong zone gets a `ZoneRedirect` from it, and
+handoff tokens come from the zone servers themselves (they share the key); a client whose zone
+server died gets a new token from the world service's `/v1/reconnect` with its last one. The world
+service sends the realm's heartbeats (population over all zones) when its file names `loginURL`.
+
 ## Client
 
 `AcroLoginClient(baseURL:transport:store:)` has every call twice: with a completion (queued, run by

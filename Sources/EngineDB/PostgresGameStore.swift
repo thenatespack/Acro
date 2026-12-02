@@ -11,7 +11,8 @@ import PostgresNIO
 // Schema: GameDatabaseMigrations.
 
 @MainActor
-public final class PostgresGameStore: InventoryStore, QuestStore, CharacterStore, GameRecordStore, GameplayTransactionStore, SocialStore {
+public final class PostgresGameStore: InventoryStore, QuestStore, CharacterStore, GameRecordStore, GameplayTransactionStore, SocialStore,
+    ZonePresenceStore {
     public let db: GameDatabase
     public private(set) var schemaVersion = 0
     public private(set) var commits = 0
@@ -127,6 +128,60 @@ public final class PostgresGameStore: InventoryStore, QuestStore, CharacterStore
     }
 
     public func commitSocial(_ changes: [SocialRecordCommit]) throws { try commit(GameplayTransaction(social: changes)) }
+
+    // MARK: Zone presence (ACRO_NEEDS 16)
+
+    private func presenceRows(_ query: PostgresQuery) throws -> [ZonePresence] {
+        do {
+            let rows = try db.query(query)
+            reachable = true
+            return try rows.map { row in
+                let (owner, zone, state, target, epoch, transfer, updated) = try row.decode((String, String, String, String, Int64, String?, Double).self)
+                return ZonePresence(owner: owner, zone: zone, state: ZonePresenceState(rawValue: state) ?? .offline, target: target, epoch: UInt64(epoch),
+                                    transfer: transfer.map { Data($0.utf8) }, updatedAt: updated)
+            }
+        } catch {
+            reachable = !db.isConnected ? false : reachable
+            lastError = GameDatabase.describe(error)
+            throw GameStoreError("database: \(GameDatabase.describe(error))")
+        }
+    }
+
+    private static let presenceColumns = "owner, zone, state, target, epoch, transfer::text, extract(epoch from updated_at)::float8"
+
+    public func loadPresence(owner: String) throws -> ZonePresence? {
+        try presenceRows("SELECT \(unescaped: Self.presenceColumns) FROM acro_zone_presence WHERE owner = \(owner)").first
+    }
+
+    public func presences(zone: String?) throws -> [ZonePresence] {
+        if let zone {
+            return try presenceRows("SELECT \(unescaped: Self.presenceColumns) FROM acro_zone_presence WHERE zone = \(zone) OR target = \(zone) ORDER BY owner")
+        }
+        return try presenceRows("SELECT \(unescaped: Self.presenceColumns) FROM acro_zone_presence ORDER BY owner")
+    }
+
+    public func releasePresences(zone: String, reason: String) throws -> [String] {
+        do {
+            let rows = try db.query("""
+                UPDATE acro_zone_presence SET zone = '', state = 'offline', target = '', transfer = NULL, epoch = epoch + 1, updated_at = now()
+                WHERE (state = 'active' AND zone = \(zone)) OR (state = 'transferring' AND target = \(zone))
+                RETURNING owner
+                """)
+            reachable = true
+            let owners = try rows.map { try $0.decode(String.self) }.sorted()
+            if !owners.isEmpty {
+                try db.query("""
+                    INSERT INTO acro_audit (kind, holder, revision, reason)
+                    SELECT 'presence', o, NULL, \(reason) FROM unnest(\(owners)::text[]) AS t(o)
+                    """)
+            }
+            return owners
+        } catch {
+            reachable = db.isConnected
+            lastError = GameDatabase.describe(error)
+            throw GameStoreError("database: \(GameDatabase.describe(error))")
+        }
+    }
 
     // MARK: Single-store commits
 
@@ -303,6 +358,28 @@ public final class PostgresGameStore: InventoryStore, QuestStore, CharacterStore
             }
             index(change.data == nil ? [] : change.items, holder: change.holder)
             audit("social", change.holder, change.data == nil ? nil : change.newRevision, change.reason.isEmpty ? change.kind : change.reason)
+        }
+        for change in t.presence {
+            let p = change.presence
+            let transfer = p.transfer.map { String(decoding: $0, as: UTF8.self) }
+            let rows: PostgresQueryResult
+            if change.expectedEpoch == 0 {
+                rows = try db.query("""
+                    INSERT INTO acro_zone_presence (owner, zone, state, target, epoch, transfer)
+                    VALUES (\(p.owner), \(p.zone), \(p.state.rawValue), \(p.target), \(Int64(p.epoch)), \(transfer)::jsonb)
+                    ON CONFLICT (owner) DO NOTHING RETURNING owner
+                    """)
+            } else {
+                rows = try db.query("""
+                    UPDATE acro_zone_presence SET zone = \(p.zone), state = \(p.state.rawValue), target = \(p.target), epoch = \(Int64(p.epoch)),
+                        transfer = \(transfer)::jsonb, updated_at = now()
+                    WHERE owner = \(p.owner) AND epoch = \(Int64(change.expectedEpoch)) RETURNING owner
+                    """)
+            }
+            guard rows.count == 1 else {
+                throw Conflict(description: "zone presence of \(p.owner) moved on from epoch \(change.expectedEpoch) (another server changed it)")
+            }
+            audit("presence", p.owner, p.epoch, change.reason.isEmpty ? p.state.rawValue : "\(p.state.rawValue): \(change.reason)")
         }
         // The item index: what these holders hold now. An instance another holder still has makes
         // the insert fail (primary key), and the whole transaction with it.

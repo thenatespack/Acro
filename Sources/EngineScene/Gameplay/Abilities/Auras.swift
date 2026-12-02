@@ -142,7 +142,7 @@ extension World {
         abilities.diminishing[unit, default: [:]][category] = dr
     }
 
-    private func addAuraModifiers(_ instance: AuraInstance, to unit: Entity) {
+    func addAuraModifiers(_ instance: AuraInstance, to unit: Entity) {
         guard !instance.definition.modifiers.isEmpty, has(Attributes.self, for: unit) else { return }
         let modifiers = instance.definition.modifiers.map { m -> StatModifier in
             var value = m.value
