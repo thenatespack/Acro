@@ -209,6 +209,11 @@ public final class NetSocialServer {
     }
     public private(set) var stats = Stats()
     public var onResult: ((NetClientID, SocialResult) -> Void)?
+    /// Sees every chat line before it goes to the hub (GM slash commands, docs/LiveOps.md): a result
+    /// answers the sender instead and the line isn't sent; nil lets it through.
+    public var commandInterceptor: ((NetClientID, Entity, ChatChannel, String) -> SocialResult?)?
+    /// Chat lines clients sent, per channel (metrics: chat volume).
+    public private(set) var chatLines: [String: Int] = [:]
 
     private var owners: [NetClientID: String] = [:]
     private var clients: [String: NetClientID] = [:]
@@ -230,6 +235,12 @@ public final class NetSocialServer {
             let owner = try begin(request.request, context)
             guard request.text.utf8.count <= maxTextLength, request.target.utf8.count <= 128 else { throw NetMessageRejected("text too long") }
             guard let owner else { return }
+            if let intercept = commandInterceptor, let player = context.player,
+               let result = intercept(context.client, player, request.channel, request.text) {
+                finish(context.client, request.request, result)
+                return
+            }
+            chatLines[request.channel.rawValue, default: 0] += 1
             let nodeRequest = node.chat(request.channel, request.text, from: owner, to: request.target, links: request.links)
             answer(nodeRequest, request.request, context.client)
         }

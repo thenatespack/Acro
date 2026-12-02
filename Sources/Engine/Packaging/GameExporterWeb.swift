@@ -239,7 +239,7 @@ extension GameExporter {
         let fm = FileManager.default
         try? fm.removeItem(at: folder)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        for page in ["index.html", "loader.js", "saves.js", "webgl2.js"] {
+        for page in ["index.html", "loader.js", "saves.js", "webgl2.js", "liveops.js"] {
             try fm.copyItem(at: inputs.page.appendingPathComponent(page), to: folder.appendingPathComponent(page))
         }
         try fm.copyItem(at: inputs.packaged, to: folder.appendingPathComponent("app", isDirectory: true))

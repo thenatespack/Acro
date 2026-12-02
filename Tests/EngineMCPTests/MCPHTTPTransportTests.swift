@@ -152,3 +152,53 @@ private func send(_ url: String, method: String = "POST", body: JSON? = nil, hea
         #endif
     }
 }
+
+/// Answers with the session's principal (who a remote endpoint authenticated).
+@MainActor private final class WhoAmITools: MCPToolProvider {
+    var tools: [MCPTool] { [MCPTool(name: "whoami", description: "The caller.")] }
+    func callTool(_ name: String, arguments: JSON, context: MCPCallContext) -> MCPToolOutcome {
+        .result(.success(["id": .string(context.session.principal?.id ?? "none"), "role": .string(context.session.principal?.role ?? "")]))
+    }
+}
+
+@MainActor @Suite(.serialized) struct MCPRemoteAccessTests {
+    /// A remote endpoint (the GM tools, docs/LiveOps.md): every request authenticates with its own
+    /// key, the session is bound to the principal that opened it, browsers are refused.
+    @Test func remoteEndpointAuthenticatesEveryRequestAndBindsSessions() async throws {
+        let server = MCPServer(info: .init(name: "remote-test", version: "1"))
+        server.log = { _ in }
+        let tools = WhoAmITools()
+        server.tools = tools
+        let keys = ["key-alice-0123456789": MCPPrincipal(id: "1", name: "alice", role: "gm"),
+                    "key-bob-0123456789ab": MCPPrincipal(id: "2", name: "bob", role: "moderator")]
+        let access = MCPHTTPAccess(allowedHosts: ["gm.example.com"]) { header in
+            keys[String(header.dropFirst("Bearer ".count))]
+        }
+        let transport = try MCPHTTPTransport.start(inbox: server.inbox, port: 0, access: access)
+        transport.log = { _ in }
+        defer { transport.stop() }
+        let url = "http://127.0.0.1:\(transport.port)/mcp"
+        let base = ["Content-Type": "application/json", "Accept": "application/json"]
+        let initialize: JSON = ["jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                "params": ["protocolVersion": "2025-06-18", "capabilities": [:], "clientInfo": ["name": "t", "version": "1"]]]
+        let call: JSON = ["jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": "whoami", "arguments": [:]]]
+
+        // No key, an unknown key, a browser: refused.
+        #expect(try await send(url, body: initialize, headers: base).status == 401)
+        #expect(try await send(url, body: initialize, headers: base.merging(["Authorization": "Bearer key-mallory-012345"]) { $1 }).status == 401)
+        #expect(try await send(url, body: initialize, headers: base.merging(["Authorization": "Bearer key-alice-0123456789",
+                                                                              "Origin": "https://gm.example.com"]) { $1 }).status == 403)
+
+        let alice = base.merging(["Authorization": "Bearer key-alice-0123456789"]) { $1 }
+        let opened = try await pumping(server) { try await send(url, body: initialize, headers: alice) }
+        #expect(opened.status == 200)
+        let session = try #require(opened.headers["mcp-session-id"])
+        let answer = try await pumping(server) { try await send(url, body: call, headers: alice.merging(["Mcp-Session-Id": session]) { $1 }) }
+        #expect(answer.json?["result"]?["structuredContent"]?["id"]?.stringValue == "1")
+        #expect(answer.json?["result"]?["structuredContent"]?["role"]?.stringValue == "gm")
+
+        // Bob's key can't use Alice's session.
+        let bob = base.merging(["Authorization": "Bearer key-bob-0123456789ab", "Mcp-Session-Id": session]) { $1 }
+        #expect(try await send(url, body: call, headers: bob).status == 403)
+    }
+}

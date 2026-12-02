@@ -113,5 +113,54 @@ public enum AuthSchema {
             -- that zone's addresses instead of the realm's.
             ALTER TABLE acro_realms ADD COLUMN world_url text
             """),
+        GameDatabaseMigration(version: 3, name: "live operations", sql: """
+            -- Live operations (ACRO_NEEDS 35, docs/LiveOps.md). Account roles: what the account may do in
+            -- GM tools, sealed into connect tokens.
+            ALTER TABLE acro_accounts ADD COLUMN role text NOT NULL DEFAULT 'player'
+                CHECK (role IN ('player', 'moderator', 'gm', 'admin'));
+            -- GM API keys for the remote GM endpoint: only the SHA-256 of the key is stored.
+            CREATE TABLE acro_api_keys (
+                id bigserial PRIMARY KEY,
+                account_id bigint NOT NULL REFERENCES acro_accounts (id) ON DELETE CASCADE,
+                key_hash text NOT NULL UNIQUE,
+                name text NOT NULL,
+                created_at timestamptz NOT NULL DEFAULT now(),
+                expires_at timestamptz,
+                revoked_at timestamptz,
+                last_used_at timestamptz
+            );
+            CREATE INDEX acro_api_keys_account ON acro_api_keys (account_id);
+            -- Client crash reports (POST /v1/crash). No account or address is stored.
+            CREATE TABLE acro_crash_reports (
+                id bigserial PRIMARY KEY,
+                received_at timestamptz NOT NULL DEFAULT now(),
+                app text NOT NULL,
+                version text NOT NULL,
+                platform text NOT NULL,
+                os text NOT NULL,
+                kind text NOT NULL,
+                message text NOT NULL,
+                backtrace text NOT NULL,
+                crashed_at timestamptz,
+                session_id text NOT NULL
+            );
+            CREATE INDEX acro_crash_reports_received ON acro_crash_reports (received_at DESC);
+            -- Opt-in telemetry events (POST /v1/telemetry): anonymous install and session ids only.
+            CREATE TABLE acro_telemetry_events (
+                id bigserial PRIMARY KEY,
+                received_at timestamptz NOT NULL DEFAULT now(),
+                install_id text NOT NULL,
+                session_id text NOT NULL,
+                app text NOT NULL,
+                version text NOT NULL,
+                platform text NOT NULL,
+                name text NOT NULL,
+                t double precision NOT NULL,
+                value double precision,
+                data jsonb
+            );
+            CREATE INDEX acro_telemetry_events_received ON acro_telemetry_events (received_at);
+            CREATE INDEX acro_telemetry_events_name ON acro_telemetry_events (name, received_at)
+            """),
     ])
 }

@@ -217,7 +217,10 @@ let databaseDependencies: [Target.Dependency] = databaseEnabled ? ["EngineDB"] :
 let databaseProducts: [Product] = databaseEnabled ? [.library(name: "EngineDB", targets: ["EngineDB"]), .library(name: "AcroAuth", targets: ["AcroAuth"]),
                                                       .executable(name: "AcroLoginServer", targets: ["AcroLoginServer"])] : []
 let databaseTargets: [Target] = databaseEnabled ? [
-    .target(name: "EngineDB", dependencies: ["Engine", .product(name: "PostgresNIO", package: "postgres-nio")]),
+    .target(name: "EngineDB", dependencies: ["Engine", .product(name: "PostgresNIO", package: "postgres-nio"),
+                                             // The GM endpoint's TLS front (docs/LiveOps.md).
+                                             .product(name: "NIOCore", package: "swift-nio"), .product(name: "NIOPosix", package: "swift-nio"),
+                                             .product(name: "NIOSSL", package: "swift-nio-ssl")]),
     // The kill -9 chaos harness for the database stores (Scripts/db-chaos.sh).
     .executableTarget(name: "DBChaos", dependencies: ["EngineDB", "Engine"]),
     .testTarget(name: "EngineDBTests", dependencies: ["EngineDB", "Engine"]),

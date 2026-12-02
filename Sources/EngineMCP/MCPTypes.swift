@@ -276,3 +276,22 @@ public enum MCPProtocol {
         return supportedVersions.contains(requested) ? requested : latest
     }
 }
+
+/// Who an authenticated remote MCP session acts as.
+public struct MCPPrincipal: Sendable, Equatable, Codable {
+    /// Stable id (an account id, or the static key's name).
+    public var id: String
+    /// For logs and audit rows (never a secret).
+    public var name: String
+    /// "player", "moderator", "gm", "admin".
+    public var role: String
+    /// Which credential (an API key's id), for the audit log.
+    public var credential: String
+
+    public init(id: String, name: String, role: String, credential: String = "") {
+        self.id = id
+        self.name = name
+        self.role = role
+        self.credential = credential
+    }
+}

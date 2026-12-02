@@ -19,6 +19,11 @@ public enum EngineDB {
             log.info("social.bus", ["kind": .string("postgres"), "node": .string(node)])
             return bus
         }
+        // Live operations (ACRO_NEEDS 35): the GM audit log and item history, the GM endpoint's TLS front.
+        LiveOpsStores.opener = { url in try PostgresLiveOpsStore(url: url) }
+        LiveOpsTLS.frontOpener = { host, port, certificate, key, backend, log in
+            try NIOLiveOpsTLSFront(host: host, port: port, certificate: certificate, key: key, backendPort: backend, log: log)
+        }
     }
 
     /// Connects to `url`, applies pending migrations and returns the gameplay stores on it.

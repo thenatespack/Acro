@@ -420,6 +420,13 @@ Lane: AI tooling. Touches a new telemetry module, `GameRunner`, and Scene view o
 - **Analytics and telemetry:** opt-in gameplay event logging from exported games (deaths,
   positions, timings) to a file or an endpoint you host. The editor shows heatmaps and paths in
   the Scene view, and `telemetry.*` MCP tools let an agent find balance problems.
+  - Done (ACRO_NEEDS 35, docs/LiveOps.md "Telemetry"): the basics. Opt-in client telemetry
+    (`TelemetryConsent`, `TelemetryClient`; exported players, GameRunner clients, web builds, bots):
+    session start and end, zone changes, deaths, quest completions, frame-rate buckets and a game's own
+    events, batched to the account service (`POST /v1/telemetry`, `acro_telemetry_events`) with an
+    anonymous install id, caps, rate limits and a retention period; shown on the realm's Grafana
+    dashboard. Also from item 35: Prometheus metrics, GM tools over MCP with an audit log, crash reports.
+  - Still open: positions and timings, heatmaps and paths in the Scene view, `telemetry.*` MCP tools.
 - **Auto-balance:** agents play many headless runs and tune Data Table values toward targets you
   set (win rate, time to kill, economy curves). Every change is reported with before and after
   numbers. Builds on agent playtesting, telemetry and the dedicated server build.

@@ -110,7 +110,9 @@ public final class AccountService: @unchecked Sendable {
     public let hasher: PasswordHasher
     public let mailer: any AccountMailer
     public let log: ServerLog
-    private let pool: DatabasePool
+    /// Prometheus metrics (`GET /metrics`; docs/LiveOps.md "Metrics").
+    public let metrics = MetricsRegistry()
+    let pool: DatabasePool
     private let hashing: DispatchSemaphore
     private let loginLimiter: RateLimiter
     private let registerLimiter: RateLimiter
@@ -131,6 +133,9 @@ public final class AccountService: @unchecked Sendable {
         registerLimiter = RateLimiter(limit: configuration.registrationsPerAddress, window: configuration.registrationWindow)
         decoyHash = hasher.decoy()
         issuer = NetConnectTokenIssuer(key: configuration.tokenKey, protocolID: configuration.protocolID)
+        let metrics = self.metrics
+        metrics.describe("acro_auth_db_seconds", .histogram, "Time each database use took (waiting for a connection included)")
+        pool.observe = { seconds in metrics.observe("acro_auth_db_seconds", seconds) }
         try pool.with { db in
             try db.connect()
             if migrate {
@@ -506,7 +511,7 @@ public final class AccountService: @unchecked Sendable {
             addresses = zone
         }
         let identity = NetTokenIdentity(accountID: account.accountID, characterID: character.id, realmID: UInt32(character.realmID),
-                                        ownerKey: character.ownerKey, characterName: character.name)
+                                        ownerKey: character.ownerKey, characterName: character.name, role: try role(accountID: account.accountID))
         let token: NetConnectToken
         do {
             token = try issuer.issue(clientID: account.accountID, serverAddresses: addresses, userData: identity.encoded(),
@@ -594,7 +599,7 @@ public final class AccountService: @unchecked Sendable {
         if let ban = try pool.with({ db in try activeBan(db, accountID: nil, ip: ip) }) { throw ban }
     }
 
-    private func checkAccountBan(accountID: Int64, ip: String? = nil) throws {
+    func checkAccountBan(accountID: Int64, ip: String? = nil) throws {
         if let ban = try pool.with({ db in try activeBan(db, accountID: accountID, ip: ip) }) { throw ban }
     }
 
@@ -649,7 +654,7 @@ public final class AccountService: @unchecked Sendable {
                            expiresIn: configuration.accessLifetime, refreshExpiresIn: configuration.refreshLifetime, verified: verified)
     }
 
-    private func audit(_ db: GameDatabase, account: Int64?, ip: String?, event: String, detail: String = "") throws {
+    func audit(_ db: GameDatabase, account: Int64?, ip: String?, event: String, detail: String = "") throws {
         try db.query("INSERT INTO acro_auth_audit (account_id, ip, event, detail) VALUES (\(account), \(ip), \(event), \(detail))")
     }
 
@@ -760,7 +765,12 @@ final class DatabasePool: @unchecked Sendable {
         available = DispatchSemaphore(value: connections.count)
     }
 
+    /// Called with the seconds each use took (metrics).
+    var observe: (@Sendable (Double) -> Void)?
+
     func with<T>(_ body: (GameDatabase) throws -> T) throws -> T {
+        let started = Date().timeIntervalSince1970
+        defer { observe?(Date().timeIntervalSince1970 - started) }
         available.wait()
         let index = lock.withLock { free.removeLast() }
         defer {
