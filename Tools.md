@@ -3031,6 +3031,50 @@ Not done:
 - **Combat log** spans highlight by text search in the formatted line (a name equal to an ability
   name can color the wrong word).
 
+### Multi-zone worlds: zone servers, handoff, world service (ACRO_NEEDS item 16)
+
+docs/Server.md "Multi-zone worlds". Clients connect directly to the zone server owning their
+character (no gateway); a world file (`ZoneWorldConfig`) splits the map into zones of rectangles
+with a ~100 m border overlap; `--world` / `--zone` makes a dedicated server one zone
+(`ZoneServer`): neighbor links mirror border entities read-only with their `EntityID`s
+(`ZoneMirror`), presence rows in the store arbitrate ownership (`ZonePresence`, epoch
+compare-and-set, migration 3), handoffs save + mark transferring in one transaction, the target
+commits and promotes its mirror, the client switches on a pre-opened standby connection
+(`NetZoneClient`, `NetClient.takeOver`, `NetClientMessages.rebind`) with its cast, auras and
+cooldowns carried (`ZoneTransferState`). Social bus over Postgres LISTEN/NOTIFY
+(`PostgresSocialBus`), hub in the world service (`WorldService`, `GameRunner world run`: zone
+processes, restarts, fencing, crash release, locate / reconnect / dev tokens, realm heartbeats).
+Login tokens name the zone owning the character (`realm add --world-service`). Bots
+(`--zone-bot`) and `Scripts/zone-proof.sh` (walk, and `CHAOS=1`).
+
+Measured: a walk across the border with a group member on the other side: 0 frames without the
+partner on either client, no update gap over 100 ms near the switch, a 10 s channel 5 + 5 ticks
+over both servers and completed, handoff 86-92 ms prepare → accepted, cross-process whispers
+137-163 ms mean (worst 168). Chaos with 8 kills mid-handoff: no character on two zones in 739
+samples, kits and instance ids intact.
+
+Gaps (honest):
+- Casts at a unit across the border are refused (`CastFailure.otherZone`), not forwarded to the
+  owning server; mirrors carry no cast bars or auras (the partner's buffs aren't visible across).
+- NPCs never hand off: a mob belongs to its spawn zone; threat on the old zone's mobs is dropped at a
+  handoff (they reset like a leash).
+- No client-side prediction through the switch in the stock clients (they show server positions;
+  the switch is a 50-100 ms hold of the last snapshots). Prediction games must reset their input
+  sequence on `onSwitch`.
+- The world service is one process per realm, not replicated; it starts local processes only (no
+  Docker / remote hosts) and polls health over plain HTTP.
+- The social bus is at most once (NOTIFY while a listener reconnects is lost) and shares the game
+  database's connections budget (two per zone server, two for the hub).
+- After a zone crash, its players are out for ~5-6 s (client timeout 5 s + restart); a faster
+  crash signal to clients (world service → client) isn't there.
+- Zone regions are static in the world file (no splitting a crowded zone, no instances: item 17);
+  every zone server loads the whole scene (no per-region streaming: item 19).
+- The standby connection streams the neighbor's view while the player lingers near the border
+  (double download near borders).
+- `ZoneRedirect` and the world service's `/v1/reconnect` are a short load (not seamless).
+- Tested with 2 zones, 2 bots, one machine; not under load or across hosts; browsers (WebSocket)
+  can use the same `NetZoneClient` but weren't run against zones.
+
 ## Follow-ups
 
 Connections between builders: all of the 0.15.0 list is done in 0.16.0 (`.sprite` tile sets,

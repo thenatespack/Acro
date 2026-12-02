@@ -309,6 +309,8 @@ public enum CastFailure: String, Codable, CaseIterable, Sendable, Error {
     case unknownAbility, notKnown, rankTooHigh, dead, alreadyCasting, onCooldown, onGlobalCooldown, noCharges, notEnoughResource
     case noTarget, invalidTarget, targetDead, outOfRange, tooClose, requirementNotMet, lockedOut, stunned, silenced, incapacitated
     case lineOfSight
+    /// The target is a read-only copy of a unit another zone server owns (`ZoneMirror`, ACRO_NEEDS 16).
+    case otherZone
 
     public var message: String {
         switch self {
@@ -332,6 +334,7 @@ public enum CastFailure: String, Codable, CaseIterable, Sendable, Error {
         case .silenced: return "Can't do that while silenced"
         case .incapacitated: return "Can't do that right now"
         case .lineOfSight: return "Target not in line of sight"
+        case .otherZone: return "That target is across the zone border; move closer"
         }
     }
 }

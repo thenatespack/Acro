@@ -1329,9 +1329,14 @@ They talk only through a `SocialBus` (`attach(node, receive)`, `detach`, `send(S
 a node sends `SocialCommand`s to the hub (`socialHubAddress`), the hub answers with
 `SocialDelivery`s (events for a character) to the node hosting each recipient. Envelopes are
 Codable. `InProcessSocialBus` hands them over on the main actor (through JSON by default, as a
-process boundary would, and with an optional `latency` released by `update(time:)`). Item 16
-replaces it with a bus between processes (Postgres LISTEN/NOTIFY or a small broker) with the same
-three calls, the hub in the world service; nothing else changes. Mail and guild bank operations
+process boundary would, and with an optional `latency` released by `update(time:)`). Between
+processes (item 16, docs/Server.md "Multi-zone worlds") it is `PostgresSocialBus` (EngineDB:
+LISTEN/NOTIFY on the shared gameplay database, a `poll()` each tick delivers what arrived) and the
+hub runs in the world service; a zone server started with `--world` / `--zone` joins it as node
+`zone-<id>` (`ZoneServer.socialBusOpener`). Nothing else changes. For handoffs the node has
+`forget(_:)` (drop a character without telling the hub: the next zone's node logs it in), the hub
+ignores a logout from a node that no longer hosts the character, and `dropNode(_:)` logs out a
+crashed zone's characters (`onlineByNode`, `node(of:)` for the world service). Mail and guild bank operations
 don't need the hub: the node commits them against the shared store (revision checks make two zone
 servers taking the same letter conflict) and tells the hub, which notifies the other characters.
 
@@ -1650,6 +1655,38 @@ ability as a link with its tooltip (hover; shift-click links it in chat), auras 
 highlighted. The chat box's Combat Log tab shows the same rows.
 
 ![The combat log window with colored spans](images/combat-log-spans.png)
+
+## Zone handoff and mirrors (ACRO_NEEDS 16)
+
+The gameplay side of multi-zone worlds (the servers and protocol: docs/Server.md "Multi-zone
+worlds"; sources `EngineScene/Gameplay/Zones/ZoneState.swift`, `Persistence/ZonePresence.swift`).
+
+- **`ZoneMirror`** marks an entity another zone server owns, copied read-only over the link
+  between servers because it is within the border overlap (`world.isZoneMirror`). Gameplay leaves
+  mirrors alone: they aren't in the unit grid (mobs don't aggro on them; area effects, social aggro
+  and tab targeting skip them) and a cast at one fails with `CastFailure.otherZone` ("That target is
+  across the zone border; move closer"). Casting across the border at your own side's units, or at
+  yourself, works as anywhere. Not done: forwarding a cast at a mirror to its owning server.
+- **`ZoneTransferState`**: a unit's in-flight state that isn't in its `CharacterRecord`, with entity
+  references as `EntityID`s: auras (remaining time, stacks, tick progress, the caster), cooldowns of
+  any length with their durations and charges, global cooldowns, school lockouts, the cast or
+  channel in progress (elapsed, ticks done, pushbacks, target, aim), diminishing returns, the
+  combat timer, its threat entries, the next cast / aura ids. `world.captureZoneTransfer(of:)` on
+  the source, `applyZoneTransfer(_:to:)` on the target (re-adds aura stat modifiers; returns what it
+  dropped: a cast whose target stayed behind, threat on the other server's mobs),
+  `forgetUnitState(_:)` clears it from a world (and takes the unit off threat tables). A channel
+  keeps ticking where it left off: 5 ticks on one server, 5 on the next.
+- **Saves.** `world.saveCharacter(_:now:)` is still the logout save; a handoff uses
+  `world.characterSave(of:reason:)` (the commit and buyback records, plus `stored()` to mark it saved)
+  so the save and the presence change are one `GameplayTransaction`. `forgetCharacter(_:)` stops
+  tracking a character without saving (the target owns it now); `characterRevision(of:)`.
+- **Presence**: `ZonePresence` (owner, zone, `active` / `transferring` / `offline`, target, epoch,
+  the transfer JSON) in a `ZonePresenceStore` (`MemoryGameStore`, `PostgresGameStore`: migration 3
+  `acro_zone_presence`), changed only through `GameplayTransaction.presence`
+  (`ZonePresenceCommit`: written when the stored epoch is `expectedEpoch`, 0 for none), so of two
+  servers racing one wins. `releasePresences(zone:reason:)` frees a crashed zone's characters.
+- Group membership never moves: groups live at the hub, the next zone's node logs the character in
+  and its group frames and loot group follow.
 
 ## HUD bindings (ACRO_NEEDS 27)
 

@@ -132,6 +132,16 @@ public final class GameDatabase: @unchecked Sendable {
         }
     }
 
+    /// Listens on `channel` (LISTEN/NOTIFY): `handler` gets each notification's payload, on the
+    /// connection's event loop thread (queue it for the main actor). Lost when the connection
+    /// drops: call again after reconnecting (`isConnected`).
+    public func listen(_ channel: String, handler: @escaping @Sendable (String) -> Void) throws {
+        precondition(channel.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }, "a plain channel name")
+        let connection = try open()
+        connection.addListener(channel: channel) { _, notification in handler(notification.payload) }
+        try query(PostgresQuery(unsafeSQL: "LISTEN \"\(channel)\""))
+    }
+
     /// Runs `body` in a transaction: COMMIT when it returns, ROLLBACK when it throws (the error is rethrown).
     public func transaction<T>(_ body: (GameDatabase) throws -> T) throws -> T {
         try query("BEGIN")

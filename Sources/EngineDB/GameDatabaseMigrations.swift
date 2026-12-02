@@ -98,6 +98,30 @@ public enum GameDatabaseMigrations {
                 WHERE kind IN ('social.character', 'social.guild', 'social.channel') AND index_key <> '';
             CREATE INDEX acro_social_expires ON acro_social (kind, expires_at) WHERE expires_at IS NOT NULL
             """),
+        GameDatabaseMigration(version: 3, name: "zone presence and bus", sql: """
+            -- Multi-zone worlds (ACRO_NEEDS 16): which zone server owns each character. Every change
+            -- is a compare-and-set on epoch (UPDATE ... WHERE epoch = expected), so a handoff's
+            -- commit, its abort and a crashed zone's release can't both win. transfer holds the
+            -- in-flight state (auras, cooldowns, the cast) while a character is between zones.
+            CREATE TABLE acro_zone_presence (
+                owner text PRIMARY KEY,
+                zone text NOT NULL,
+                state text NOT NULL,
+                target text NOT NULL DEFAULT '',
+                epoch bigint NOT NULL,
+                transfer jsonb,
+                updated_at timestamptz NOT NULL DEFAULT now()
+            );
+            CREATE INDEX acro_zone_presence_zone ON acro_zone_presence (zone, state);
+            -- The social bus between processes: envelopes too big for a NOTIFY payload wait here
+            -- (the notification carries their id), swept after a few minutes.
+            CREATE TABLE acro_bus_messages (
+                id bigserial PRIMARY KEY,
+                channel text NOT NULL,
+                payload text NOT NULL,
+                created_at timestamptz NOT NULL DEFAULT now()
+            )
+            """),
     ]
 
     public static var latest: Int { all.map(\.version).max() ?? 0 }
