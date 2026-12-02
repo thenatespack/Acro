@@ -22,13 +22,13 @@ final class CharactersScene: DemoScene {
     private let world: World
     private let mode: String
     private var characters: [Entity] = []
-    private var creator: CharacterCreator?
-    private let ui = UIContext.gameUI()
+    private var creator: CharacterCreator? { login?.creator }
+    private var login: AcroLoginGame?
     private var drawn = false
     private var timingText = ""
     private var cameraEntity = Entity.invalid
 
-    var uiContext: UIContext? { mode == "creator" ? ui : nil }
+    var uiContext: UIContext? { nil }
 
     init(renderer: Renderer) throws {
         let env = ProcessInfo.processInfo.environment
@@ -37,30 +37,15 @@ final class CharactersScene: DemoScene {
         let prepare = CharacterAssembler.prepare()
         print(String(format: "characters: base body built in %.0f ms", prepare * 1000))
         if mode == "creator" {
-            let creator = CharacterCreator(renderer: sceneRenderer)
-            if let race = env["CHARACTERS_RACE"], let r = creator.races[race] { creator.set(r.defaultAppearance(id: race, body: Int(env["CHARACTERS_BODY"] ?? "0") ?? 0)) }
-            self.creator = creator
-            world = creator.world
-            let backdrop = HStack(spacing: 0, alignment: .stretch, name: "creator.backdrop")
-            backdrop.style.position = .absolute(.fill())
-            let side = VStack(spacing: 10, alignment: .stretch, padding: EdgeInsets(18), name: "creator.side")
-            side.background = ui.theme.panelBackground
-            side.borderColor = ui.theme.panelBorder
-            side.cornerRadius = 10
-            side.style.width = 400
-            let title = Label("Make a character.", role: .heading)
-            let name = TextField(placeholder: "Name", name: "creator.name")
-            creator.panel.style.grow = 1
-            side.addChildren([title, name, creator.panel, HStack(spacing: 8, [Button("Create", role: .primary, name: "creator.create"), Button("Back")])])
-            backdrop.addChild(side)
-            ui.root.addChild(backdrop)
+            // The account create screen itself (AcroLoginGame), opened without a login service.
+            world = World()
         } else {
             world = World()
             world.addCharacterAppearances()
             world.registerEquipmentSamples()
             buildStage()
         }
-        if env["CHARACTERS_TIMING"] == "1" { measure() }
+        if env["CHARACTERS_TIMING"] == "1", mode != "creator" { measure() }
     }
 
     private func buildStage() {
@@ -80,7 +65,7 @@ final class CharactersScene: DemoScene {
             let e = world.spawn(Transform(position: p, rotation: Quat(angle: yaw, axis: Vec3(0, 1, 0))), Name(text ?? appearance.race), appearance)
             if let equipment { world.add(equipment, to: e) }
             characters.append(e)
-            if let text { label(text, at: p + Vec3(0, -0.12, 0.45)) }
+            if let text { label(text, at: p + Vec3(0, 0.06, 0.4)) }
         }
         switch mode {
         case "armor", "closeup":
@@ -106,12 +91,26 @@ final class CharactersScene: DemoScene {
             spawn(human, at: Vec3(-0.6, 0, 0), equipment: CharacterEquipmentSamples.visuals(swordAndBoard, drawn: true), text: "Drawn")
             spawn(orc, at: Vec3(0.6, 0, 0), yaw: 2.6, equipment: CharacterEquipmentSamples.visuals(great, drawn: false), text: "Sheathed")
             spawn(orc, at: Vec3(1.8, 0, 0), equipment: CharacterEquipmentSamples.visuals(great, drawn: true), text: "Drawn")
+        case "faces":
+            for (i, id) in RaceLibrary.builtInOrder.enumerated() {
+                guard let race = races[id] else { continue }
+                var a = race.defaultAppearance(id: id, body: i % 2)
+                // Heads in one row: every character scaled to the same height.
+                a.sliders["height"] = nil
+                let e = world.spawn(Transform(position: Vec3(Float(i) * 0.6 - 2.1, 0, 0)), Name(id), a)
+                characters.append(e)
+                world.update(dt: 0)
+                if let h = world.appearances.summary(of: e)?.height, h > 0 {
+                    let s = 1.75 / h
+                    world.modify(Transform.self, for: e) { $0.scale = Vec3(repeating: s) }
+                }
+            }
         default:
             for (i, id) in RaceLibrary.builtInOrder.enumerated() {
                 guard let race = races[id] else { continue }
-                let x = Float(i) * 1.15 - 4.0
-                spawn(race.defaultAppearance(id: id, body: 0), at: Vec3(x, 0, 0.7), text: "\(race.name) · \(race.bodyTypes[0].name)")
-                spawn(race.defaultAppearance(id: id, body: 1), at: Vec3(x + 0.55, 0, -0.9), text: "\(race.bodyTypes[1].name)")
+                let x = Float(i) * 1.25 - 4.6
+                spawn(race.defaultAppearance(id: id, body: 0), at: Vec3(x, 0, 0.8), yaw: 0.25, text: "\(race.name) \(race.bodyTypes[0].name)")
+                spawn(race.defaultAppearance(id: id, body: 1), at: Vec3(x + 0.62, 0, -0.8), yaw: -0.25, text: "\(race.name) \(race.bodyTypes[1].name)")
             }
         }
         world.update(dt: 0)
@@ -143,7 +142,8 @@ final class CharactersScene: DemoScene {
         case "armor": OrbitView(yaw: 0, pitch: 0.12, distance: 6.4, target: Vec3(0, 0.95, 0))
         case "weapons": OrbitView(yaw: 0.0, pitch: 0.12, distance: 6.6, target: Vec3(0, 1.0, 0))
         case "closeup": OrbitView(yaw: 0.9, pitch: 0.15, distance: 2, target: Vec3(0, 1.45, 0))
-        default: OrbitView(yaw: 0, pitch: 0.16, distance: 11.5, target: Vec3(0, 0.9, 0))
+        case "faces": OrbitView(yaw: 0, pitch: 0.05, distance: 4.6, target: Vec3(0, 1.45, 0))
+        default: OrbitView(yaw: 0, pitch: 0.2, distance: 12.5, target: Vec3(0, 0.8, 0))
         }
     }
 
@@ -159,10 +159,45 @@ final class CharactersScene: DemoScene {
     }
     private var orbit: (Vec3, Vec3)?
 
+    private weak var currentEngine: Engine?
+
     func update(engine: Engine, dt: Float, time: Float) {
+        currentEngine = engine
         let input = engine.input
-        if let creator {
-            creator.update(input: input, dt: dt, aspect: engine.aspectRatio, pointerFree: !ui.wantsPointer)
+        if mode == "creator" {
+            if login == nil {
+                let game = AcroLoginGame(login: AcroLoginClient(baseURL: "http://127.0.0.1:9"), title: "Acro") { _ in throw CancellationError() }
+                try? game.setup(engine: engine)
+                game.previewCreateScreen(realms: [AcroRealm(id: 1, name: "Emberfall", status: "online", population: 120, capacity: 2000)])
+                let env = ProcessInfo.processInfo.environment
+                if let race = env["CHARACTERS_RACE"], let c = game.creator, let r = c.races[race] {
+                    var a = r.defaultAppearance(id: race, body: Int(env["CHARACTERS_BODY"] ?? "0") ?? 0)
+                    if let preset = env["CHARACTERS_PRESET"].flatMap(Int.init), r.presets.indices.contains(preset) {
+                        a = r.presets[preset].appearance
+                        a.race = race
+                    }
+                    c.set(a)
+                }
+                login = game
+                if env["CHARACTERS_TIMING"] == "1", let c = game.creator {
+                    var times: [Double] = []
+                    var a = c.appearance
+                    for name in CharacterAppearance.sliderNames {
+                        for k in 0...9 {
+                            a.sliders[name] = Float(k) / 9
+                            c.set(a)
+                            let start = Date()
+                            c.update(input: nil, dt: 0, aspect: 16.0 / 9, pointerFree: false)
+                            times.append(Date().timeIntervalSince(start) * 1000)
+                        }
+                    }
+                    times.sort()
+                    timingText = String(format: "creator update after a slider change: median %.1f ms, p95 %.1f ms, max %.1f ms (%d changes)",
+                                        times[times.count / 2], times[times.count * 95 / 100], times.last ?? 0, times.count)
+                    print("characters: \(timingText)")
+                }
+            }
+            login?.update(engine: engine, dt: dt)
             return
         }
         if input.wasPressed(.b) {
@@ -174,8 +209,8 @@ final class CharactersScene: DemoScene {
     }
 
     func renderOffscreen(engine: Engine, frame: Frame) {
-        if let creator {
-            creator.renderOffscreen(engine: engine, frame: frame)
+        if let login {
+            login.renderOffscreen(engine: engine, frame: frame)
             return
         }
         // The host's orbit camera drives the world camera.
@@ -187,6 +222,8 @@ final class CharactersScene: DemoScene {
     }
 
     func drawShadowCasters(_ pass: RenderPass) {}
-    func draw(_ pass: RenderPass) throws { sceneRenderer.draw(pass) }
-    func drawUI(_ list: UIDrawList) { if creator != nil { ui.draw(into: list) } }
+    func drawUI(_ list: UIDrawList) { login?.ui.draw(into: list) }
+    func draw(_ pass: RenderPass) throws {
+        if let login, let engine = currentEngine { login.render(engine: engine, pass: pass) } else { sceneRenderer.draw(pass) }
+    }
 }

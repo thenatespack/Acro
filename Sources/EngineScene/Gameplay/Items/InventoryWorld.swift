@@ -584,6 +584,8 @@ extension World {
             let d = items.definition(item.item, table: inventory.table)
             var look = d?.look ?? ItemLook()
             look.dye = look.dyeColors(properties: item.properties)
+            // Resolved here: the equipment slot ("mainHand") no longer says it is a two-hander.
+            if let d { look.sheath = look.sheath(in: d.slot) }
             visuals.append(EquippedVisual(slot: slot, item: item.item, visual: d?.visual ?? "", bone: d?.visualBone ?? "", quality: d?.quality ?? .common,
                                           look: look))
         }

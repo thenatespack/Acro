@@ -297,6 +297,36 @@ Editor MCP clients can use `character.new {template, proportions, colors}`, `cha
 
 Not yet: retargeting clips from skeletons whose bones rest rotated differently (most glTF rigs; clips from other assets play by plain name match), editing the skeleton or adding bones, and authored clip curves; the Animation Graph Builder is meant to replace the generated state machine.
 
+### Runtime characters: races and appearances
+
+Games build characters while they run, not only in the editor: a `CharacterAppearance` component (race, body type, slider positions, skin, hair and eye colors, hair and facial hair, other parts, markings) on any entity becomes a skinned, animated humanoid through the "appearance" system (`addGameplay` adds it; `World.addCharacterAppearances(assets:)` alone; networked clients add it in `NetPlayerGame`). It rebuilds when the appearance or the entity's `EquipmentVisuals` change, keeping its bone and mesh entities so a slider follows the pointer.
+
+```swift
+let hero = world.spawn(Transform(), Name("Hero"),
+                       CharacterAppearance(race: "dwarf", body: 0, sliders: ["height": 0.7, "build": 0.9],
+                                           hair: "short", hairColor: Vec3(0.62, 0.24, 0.1), facialHair: "greatBeard"))
+world.modify(CharacterAppearance.self, for: hero) { $0.sliders["nose"] = 1 }   // rebuilt next update
+```
+
+**Races** are data: `.race` JSON files (the id is the file name in lower case; a file named like a built-in race replaces it) or the eight built-in races (human, elf, dwarf, orc, halfling, troll, beastkin, draconid), each with a "Broad" and a "Slender" body type, four presets and their own palettes and parts. A race lists its template and style (the realistic humanoid; parts, faces and equipment regions need the humanoid), body types (base `proportions` and face amounts), slider ranges (`"height": [0.9, 1.1]`: the value at slider 0 and 1, the body type's value at 0.5), `skinTones`, `hairColors`, `eyeColors`, an `outfit` (shirt, trousers, shoes colors), `parts`, `markings`, `presets` and an optional `animationGraph` (else the template's stock clips play: idle, walk, run on `speed`, jump, attack, die). The stylized look comes from the races' larger heads and eyes and a softer skin (the stylized skin preset: a third of the scattering, no pores).
+
+- Sliders: body `height`, `build` (width), `head`, `torso`, `arms`, `legs`, `neck`; face `eyes`, `ears`, `earTips` (pointed ears), `jaw`, `nose`. There are no authored blend shapes yet, so face sliders are soft scaling fields around the eyes, ears, jaw and nose of the head mesh.
+- Parts (`{id, slot, bone, position, rotation, scale, color: hair|skin|eyes|marking|fixed, bodies}`) show as a `build` (a mesh build written into the race), an `asset` (a `.meshbuild`), a `scalp` cap (the head's scalp pushed out that many meters: short hair) and `shells` (a box of a body part in a bone's space pushed out along the normals: beards, stubble). Slots `hair` and `facialHair` are the appearance's `hair` and `facialHair`; others (`horns`, `tusks`, `ears`, `tail`) are in its `parts`. Hair (and parts with `hiddenByHelmet`) hide under helmets that hide hair.
+- Markings paint skin triangles under ellipsoid `strokes` (in a bone's space, `mirror` for both sides) in the marking's or the appearance's `markingColor` (a mesh of their own: skinned meshes have no vertex paint).
+
+How it is fast: the realistic body (the distance field, 0.9–1.7 s in a release build on an Apple M5, about 30 s in a debug build) is built once per process (`CharacterAssembler.prepare()`; the creator starts it at once) and every appearance is a deformation of it: face fields in the head's space, then each vertex follows its bones from the template's rest pose to the target rig's, stretched along and across each bone. A slider change rebuilds in about 7 ms (median, release, 154k triangles, the appearance system's whole update; 43 ms in a full plate set with five shells) and the GPU upload follows on the next frame. Equal input gives equal meshes.
+
+![The 8 built-in races, two body types each](images/characters-lineup.png)
+![The create screen with the preview](images/characters-creator-elf.png)
+
+Equipment on these characters (docs/Gameplay.md "Equipment looks"): items `covers` body regions (head, torso, upperArms, forearms, hands, thighs, shins, feet), which are hidden and, with a `shell`, wrapped in a skinned shell (the same triangles pushed out, with the body's weights; the edge band takes the second dye channel); rigid visuals hang on bones (helmets scaled with the head); held weapons are in hand when `EquipmentVisuals.drawn`, else on the back or hip.
+
+The **character creator** (`CharacterCreator`: a preview world that turns with a drag and zooms with the wheel, beside UI kit controls: race, body type and preset pickers, the sliders, palette sliders with swatches, part pickers per slot, marking checkboxes) is on the account create screen (docs/Accounts.md) and in the Demo (`Demo --scene characters`, `CHARACTERS_MODE=creator`). Games can put its `panel` in their own layouts.
+
+Editor MCP clients: `race.list`, `race.get {race}`, `race.new {from, folder, name}` (writes a `.race` copy to edit), `appearance.set {entity, race, body, preset, sliders, parts, markings, skin, hairColor, eyeColor}` and `appearance.get {entity}` (meshes, attachments by bone, hidden regions, hair hidden, triangles, height, build time and warnings). `.race` files import with warnings (slider ranges that miss a body type's value, unknown bones, parts that show nothing, presets naming parts the race lacks, missing assets); cooked games ship them as written. The inspector edits `CharacterAppearance` like any component.
+
+Not yet: authored blend shapes (face sliders are shape fields), clothing or armor authored on the skeleton (shells are pushed-out body regions; rigid visuals don't bend), grooms on hair parts were not exercised, and non-humanoid races.
+
 ## Sound Builder
 
 Sound Builder assets (`.sfx`) generate game sound effects from synth parameters, the way procedural textures generate images: a waveform (square, saw, sine, noise), pitch slide, vibrato, arpeggio, a volume envelope (attack, sustain, decay), low-pass and high-pass filters, and bit crush. Presets (jump, coin, laser, explosion, hit, power-up, blip) come with **Randomize** and **Mutate**. The sound is rendered by pure-Swift DSP, so the same parameters and `seed` give identical samples on every platform.

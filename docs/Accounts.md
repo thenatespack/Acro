@@ -199,8 +199,25 @@ are the synchronous path for tools and bots.
 `AcroLoginGame` shows the screens with the UI kit's game theme: **login** (email, password as
 bullets via `TextField.isSecure`, Log in / Create account; Enter submits), **character select**
 (name, race and class, realm with its status and load, Play, Delete with a confirmation, New
-character, Log out), **create** (name, realm, race, class; opens by itself when there are no
-characters) and **verify** (the emailed code). Play selects, then runs `makeGame` with the selection
+character, Log out), **create** (name, realm, class and the character creator; opens by itself when
+there are no characters) and **verify** (the emailed code).
+
+The create screen shows the character creator (ACRO_NEEDS 31, `CharacterCreator`, docs/Builders.md
+"Runtime characters"): the panel on the left, a 3D preview behind it (drag to turn, wheel to zoom), race,
+body type and preset pickers, body and face sliders, skin, hair and eye colors from the race's
+palettes, hair, facial hair and other parts, markings. The races are the built-in ones plus the
+game's `.race` files (`AcroLoginGame.assets`; exported players set it). **Create** saves the race id
+and the appearance (`CharacterAppearance` as JSON, well under the 4 KB limit) as the character's
+`appearance`. `showsCharacterCreator = false` keeps the plain form; `previewCreateScreen(realms:)`
+opens the screen without a login (screenshots, tests).
+
+The appearance reaches the game: `select` puts it in the connect token (`NetTokenIdentity` version 2
+carries `CharacterAppearance.compactBytes`, at most 160 bytes: race, body type, sliders and colors as
+bytes, parts and markings; the race from the character when the JSON has none), and the game
+server's default wiring (`DedicatedServer` spawning a player) puts it on the player's character
+(`World.applyTokenAppearance`, validated against the server's races), replicates it and
+`EquipmentVisuals` to everyone, and drops the placeholder cube. Clients build the character
+(`NetPlayerGame` runs the appearance system); the server doesn't build meshes. Play selects, then runs `makeGame` with the selection
 (`NetPlayerGame` with the token for exported players and web builds, `NetClientGame` for GameRunner)
 in its place. Browsers get wss:// or WebTransport addresses (`AcroSelection.server(forBrowser:)`);
 the page's `acro.login` has the state as JSON (screen, status, email, characters).
@@ -279,5 +296,8 @@ Migration set `AuthSchema.migrations`, recorded in `acro_auth_migrations` under 
   from the service: keep it on a private network); the heartbeat call is for orchestrators.
 - Deleted characters' game data isn't purged; names have no reservation period or profanity filter.
 - Key rotation (two token keys at once) isn't supported (as for item 3).
-- `AcroLoginGame` is functional, not pretty: no character preview (the appearance JSON is stored and
-  returned, not shown), no realm list screen of its own, no gamepad-specific hints.
+- `AcroLoginGame` is functional, not pretty: the character list shows no preview of each character
+  (only the create screen has one), no realm list screen of its own, no gamepad-specific hints.
+- The appearance JSON is validated by the game server against its races, not by the account
+  service (which checks only that it is a JSON object under 4 KB); changing an appearance after
+  creation (a barber) has no endpoint yet.
