@@ -486,6 +486,24 @@ public final class UIDrawList {
         add(corners, texture: nil, sampler: nil)
     }
 
+    /// A solid triangle (points in window points), without edge antialiasing: cooldown sweeps,
+    /// arrows, pie charts. Consecutive triangles merge into one draw with other solid shapes.
+    public func fillTriangle(_ a: Vec2, _ b: Vec2, _ c: Vec2, color: UIColor) {
+        // A degenerate quad whose box distance is always inside: full coverage everywhere.
+        let rgba = Vec4(color.r, color.g, color.b, color.a * opacity)
+        let inside = Vec2(repeating: 1e6)
+        let corners = [px(a), px(b), px(c), px(c)].map {
+            UIVertex(position: $0, uv: .zero, color: rgba, local: .zero, halfSize: inside, radii: .zero, params: .zero)
+        }
+        add(corners, texture: nil, sampler: nil)
+    }
+
+    /// A solid convex polygon (a fan from the first point).
+    public func fillConvexPolygon(_ points: [Vec2], color: UIColor) {
+        guard points.count >= 3 else { return }
+        for k in 1..<(points.count - 1) { fillTriangle(points[0], points[k], points[k + 1], color: color) }
+    }
+
     // MARK: Textured quads
 
     /// An axis-aligned textured rectangle without edge antialiasing or rounding, for glyphs
