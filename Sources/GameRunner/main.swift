@@ -18,7 +18,9 @@ let usage = """
                       [--ws-ping 15] [--tick-rate 20] [--health-port 8080 | --no-health]
                       [--log text|json] [--avatars] [--max-clients 16] [--snapshot-rate <hz>] [--save-slot <name>] [--autosave <s>]
                       [--stats-interval <s>] [--bandwidth <bytes/s>]   (a dedicated server: docs/Server.md)
+                      [--token-key <hex> (or ACRO_TOKEN_KEY) | --insecure-dev] [--token-protocol <id>] [--token-address <host:port>]
            GameRunner <target | module.dylib> [scene.json] --connect <host:port | ws://host:7778 | wss://host:7778> [--insecure] [--headless [--bot]]
+                      [--token <hex> (or ACRO_CONNECT_TOKEN)]
            GameRunner <target | module.dylib> --check
            GameRunner <target | module.dylib | none> [scene.json] --playtest <file.playtest.json | folder> [--playtest …] [--report <out.json>]
            GameRunner <target | module.dylib | none> <scene.json> --mcp
@@ -40,6 +42,7 @@ var build = true
 var server = false
 var connect: NetServerAddress?
 var insecure = false
+var token: NetConnectToken?
 var port: UInt16 = 7777
 var host = "::"
 var headless = false
@@ -80,7 +83,8 @@ while !arguments.isEmpty {
     case "--bot":
         bot = true
     case "--tick-rate", "--snapshot-rate", "--max-clients", "--health-port", "--health-host", "--no-health", "--log", "--avatars",
-         "--stats-interval", "--save-slot", "--autosave", "--bandwidth", "--ws-port", "--no-ws", "--cert", "--key", "--ws-ping":
+         "--stats-interval", "--save-slot", "--autosave", "--bandwidth", "--ws-port", "--no-ws", "--cert", "--key", "--ws-ping",
+         "--token-key", "--insecure-dev", "--token-protocol", "--token-address":
         do {
             _ = try serverOptions.apply(flag: argument) { value(argument) }
         } catch {
@@ -92,6 +96,10 @@ while !arguments.isEmpty {
         connect = parsed
     case "--insecure":
         insecure = true
+    case "--token":
+        let text = value("--token")
+        guard let parsed = try? NetConnectToken(hex: text) else { fail("--token isn't a connect token (hex)") }
+        token = parsed
     case "--headless":
         headless = true
     case "--check":
@@ -259,6 +267,7 @@ MainActor.assumeIsolated {
             #if canImport(Darwin) || canImport(Glibc)
             var options = NetRunOptions(role: connect.map { .client($0) } ?? .server)
             options.verifyCertificate = !insecure
+            options.token = token ?? ProcessInfo.processInfo.environment["ACRO_CONNECT_TOKEN"].flatMap { try? NetConnectToken(hex: $0) }
             options.port = port
             options.host = host
             options.headless = headless

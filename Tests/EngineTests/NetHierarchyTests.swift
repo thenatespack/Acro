@@ -48,8 +48,8 @@ import Testing
         }
         let serverEnd = network.makeEndpoint()
         let clientEnd = network.makeEndpoint()
-        let server = NetServer(world: serverWorld, transport: serverEnd, secret: 4)
-        let client = NetClient(world: clientWorld, transport: clientEnd, server: serverEnd.id, salt: 6)
+        let server = NetServer(world: serverWorld, transport: serverEnd, security: .insecureDevelopment, secret: 4)
+        let client = NetClient(world: clientWorld, transport: clientEnd, server: serverEnd.id, security: .insecureDevelopment, salt: 6)
         return (server, client)
     }
 
@@ -325,7 +325,7 @@ import Testing
                 world.ensureID(of: entity)
                 if nested && i % 2 == 1 { world.setParent(entity, to: roots.last!) } else { roots.append(entity) }
             }
-            let server = NetServer(world: world, transport: LoopbackNetwork().makeEndpoint())
+            let server = NetServer(world: world, transport: LoopbackNetwork().makeEndpoint(), security: .insecureDevelopment)
             let state = server.captureState()
             let full = NetSnapshot(tick: 1, serverTime: 0, state: state, baseline: nil, baselineTick: nil).encoded()
             let idle = NetSnapshot(tick: 2, serverTime: 0, state: server.captureState(), baseline: state, baselineTick: 1).encoded(baseline: state)

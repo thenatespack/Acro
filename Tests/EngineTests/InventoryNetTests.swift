@@ -50,8 +50,8 @@ import Testing
             }
             serverWorld.items.store = store
             let serverEnd = network.makeEndpoint(), clientEnd = network.makeEndpoint()
-            server = NetServer(world: serverWorld, transport: serverEnd, secret: 5)
-            client = NetClient(world: clientWorld, transport: clientEnd, server: serverEnd.id, salt: 8)
+            server = NetServer(world: serverWorld, transport: serverEnd, security: .insecureDevelopment, secret: 5)
+            client = NetClient(world: clientWorld, transport: clientEnd, server: serverEnd.id, security: .insecureDevelopment, salt: 8)
             serverMessages = NetServerMessages(server: server, protocolVersion: 1)
             clientMessages = NetClientMessages(client: client, protocolVersion: 1)
             inventoryServer = NetInventoryServer(messages: serverMessages, world: serverWorld, rateLimit: .unlimited)

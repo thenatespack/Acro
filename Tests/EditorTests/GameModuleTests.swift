@@ -124,8 +124,8 @@ private let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathCompon
         module.addSystems(to: serverWorld, context: GameContext(input: Input()))
         let network = LoopbackNetwork(conditions: LinkConditions(latency: 0.03, loss: 0.05), seed: 3)
         let serverEnd = network.makeEndpoint(), clientEnd = network.makeEndpoint()
-        let server = NetServer(world: serverWorld, transport: serverEnd, secret: 1)
-        let client = NetClient(world: clientWorld, transport: clientEnd, server: serverEnd.id, salt: 2)
+        let server = NetServer(world: serverWorld, transport: serverEnd, security: .insecureDevelopment, secret: 1)
+        let client = NetClient(world: clientWorld, transport: clientEnd, server: serverEnd.id, security: .insecureDevelopment, salt: 2)
         var time = 0.0
         for _ in 0..<120 {
             network.now = time

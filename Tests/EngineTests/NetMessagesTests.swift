@@ -110,14 +110,14 @@ struct NMKeyed: NetMessage, Equatable {
 
         init(conditions: LinkConditions = .perfect, seed: UInt64 = 1, clients count: Int = 1, versions: [UInt32]? = nil) {
             network = LoopbackNetwork(conditions: conditions, seed: seed)
-            server = NetServer(world: World(), transport: network.makeEndpoint(), secret: 99)
+            server = NetServer(world: World(), transport: network.makeEndpoint(), security: .insecureDevelopment, secret: 99)
             serverMessages = NetServerMessages(server: server, protocolVersion: NetMessagesTests.version)
             for i in 0..<count { addClient(version: versions?[i] ?? NetMessagesTests.version) }
         }
 
         func addClient(version: UInt32) {
             let serverID = (server.transport as! LoopbackTransport).id
-            let client = NetClient(world: World(), transport: network.makeEndpoint(), server: serverID, salt: UInt64(clients.count + 1) * 31)
+            let client = NetClient(world: World(), transport: network.makeEndpoint(), server: serverID, security: .insecureDevelopment, salt: UInt64(clients.count + 1) * 31)
             clients.append(client)
             clientMessages.append(NetClientMessages(client: client, protocolVersion: version))
             clientEvents.append([])
@@ -381,7 +381,7 @@ struct NMKeyed: NetMessage, Equatable {
 
         // Typed messages from a client that never sent its version are dropped, and it is kicked.
         let raw = NetClient(world: World(), transport: session.network.makeEndpoint(),
-                            server: (session.server.transport as! LoopbackTransport).id, salt: 5)
+                            server: (session.server.transport as! LoopbackTransport).id, security: .insecureDevelopment, salt: 5)
         session.rawClients.append(raw)
         session.run(seconds: 0.5)
         raw.send(message: NetMessageFrame.frames(id: NMChat.netID, payload: try! NMChat(text: "x").netEncoded())[0])

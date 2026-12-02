@@ -73,14 +73,55 @@ public struct DedicatedServerOptions: Equatable, Sendable {
     /// Snapshot payload bytes per second per client (`NetServer.bandwidthLimit`).
     public var bandwidthLimit: Int?
     public var logFormat = ServerLogFormat.json
+    /// Connect tokens (docs/Server.md "Connect tokens"): the key the login service shares with
+    /// the game servers (`--token-key <64 hex digits>`, or the `ACRO_TOKEN_KEY` environment
+    /// variable, which keeps it off the command line and out of process listings). With a key,
+    /// only clients with a valid connect token connect, and packets are encrypted (UDP, ws://) or
+    /// protected by TLS (wss://). Without one the server runs in insecure development mode and
+    /// says so loudly in its log.
+    public var tokenKey: NetKey?
+    /// `--insecure-dev`: no tokens, no encryption, even when `ACRO_TOKEN_KEY` is set.
+    public var insecureDevelopment = false
+    /// The tokens' protocol id (`--token-protocol`, decimal or 0x hex): the login service issues
+    /// tokens for it. Default "ACROGAME".
+    public var tokenProtocolID = DedicatedServerOptions.defaultTokenProtocolID
+    /// The server's public addresses as the login service writes them into tokens (`--token-address
+    /// host:port`, repeatable); a token must name one. Empty: any (every server shares the key).
+    public var tokenServerAddresses: [String] = []
+    public static let defaultTokenProtocolID: UInt64 = 0x454D_4147_4F52_4341 // "ACROGAME" little-endian
 
     public init() {}
+
+    /// The environment variable a server reads its token key from (when `--token-key` isn't given).
+    public static let tokenKeyEnvironmentVariable = "ACRO_TOKEN_KEY"
+
+    /// The connect-token policy these options ask for: `tokenKey`, else `ACRO_TOKEN_KEY` from
+    /// `environment` (unless `insecureDevelopment`), else insecure development mode. A malformed
+    /// environment key fails closed (a random key: nobody connects) with `problem` set.
+    public func security(environment: [String: String] = ProcessInfo.processInfo.environment)
+        -> (security: NetServerSecurity, source: String, problem: String?) {
+        if insecureDevelopment { return (.insecureDevelopment, "--insecure-dev", nil) }
+        func secure(_ key: NetKey) -> NetServerSecurity {
+            .connectTokens(NetConnectTokenValidator(key: key, protocolID: tokenProtocolID,
+                                                    serverAddresses: tokenServerAddresses.isEmpty ? nil : Set(tokenServerAddresses)))
+        }
+        if let tokenKey { return (secure(tokenKey), "--token-key", nil) }
+        if let text = environment[Self.tokenKeyEnvironmentVariable], !text.isEmpty {
+            guard let key = NetKey(hex: text.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                return (secure(.random()), Self.tokenKeyEnvironmentVariable,
+                        "\(Self.tokenKeyEnvironmentVariable) isn't 64 hex digits: no client can connect until it is fixed")
+            }
+            return (secure(key), Self.tokenKeyEnvironmentVariable, nil)
+        }
+        return (.insecureDevelopment, "no key", nil)
+    }
 
     /// The flags `apply` understands, for usage lines.
     public static let usage = """
         [--host ::] [--port 7777] [--ws-port 7778 | --no-ws] [--cert <chain.pem> --key <key.pem>] [--ws-ping 15] [--tick-rate 20] [--snapshot-rate <hz>] [--max-clients 16]
         [--health-port 8080 | --no-health] [--log json|text] [--avatars] [--replicate auto|all|marked]
         [--save-slot <name>] [--autosave <seconds>] [--bandwidth <bytes/s>] [--stats-interval <seconds>] [--duration <seconds>]
+        [--token-key <hex> (or ACRO_TOKEN_KEY) | --insecure-dev] [--token-protocol <id>] [--token-address <host:port>]...
         """
 
     /// Applies one command-line flag (`value` pulls the next argument); false when `flag` isn't a server flag.
@@ -115,6 +156,20 @@ public struct DedicatedServerOptions: Equatable, Sendable {
         case "--save-slot": saveSlot = try value()
         case "--autosave": autosaveInterval = try number(flag, 0...1e9)
         case "--bandwidth": bandwidthLimit = Int(try number(flag, 100...1e9))
+        case "--token-key":
+            let text = try value()
+            guard let key = NetKey(hex: text) else { throw ServerError("--token-key needs 64 hex digits (a 32-byte key)") }
+            guard !insecureDevelopment else { throw ServerError("--token-key and --insecure-dev contradict each other") }
+            tokenKey = key
+        case "--insecure-dev":
+            guard tokenKey == nil else { throw ServerError("--token-key and --insecure-dev contradict each other") }
+            insecureDevelopment = true
+        case "--token-protocol":
+            let text = try value()
+            let parsed = text.hasPrefix("0x") ? UInt64(text.dropFirst(2), radix: 16) : UInt64(text)
+            guard let id = parsed else { throw ServerError("--token-protocol needs a number (decimal or 0x hex), not '\(text)'") }
+            tokenProtocolID = id
+        case "--token-address": tokenServerAddresses.append(try value())
         case "--replicate":
             let text = try value()
             guard let mode = Replication(rawValue: text) else { throw ServerError("--replicate is auto, all or marked, not '\(text)'") }
@@ -165,6 +220,10 @@ public struct DedicatedServerHealth: Codable, Equatable, Sendable {
     public var webSocketSecure: Bool?
     /// Open WebSocket connections (clients, and connections still handshaking or closing).
     public var webSocketConnections: Int?
+    /// Clients need connect tokens (false: insecure development mode).
+    public var connectTokens: Bool?
+    /// Packets the security layer dropped (bad tokens, forged, replayed, rate-limited...).
+    public var securityDropped: Int?
 }
 
 @MainActor
@@ -209,6 +268,8 @@ public final class DedicatedServer {
 
     private let replicatesAll: Bool
     private let hasGround: Bool
+    /// Where the connect-token policy came from ("--token-key", "ACRO_TOKEN_KEY", "--insecure-dev", "no key").
+    private let securitySource: String
     private var avatarInputTime: [NetClientID: Double] = [:]
     private var connectedAt: [NetClientID: Double] = [:]
     private var startWall = DedicatedServer.monotonic()
@@ -229,7 +290,10 @@ public final class DedicatedServer {
         self.name = name
         self.scene = scene
         self.log = log ?? ServerLog(format: options.logFormat)
-        net = NetServer(world: world, transport: transport)
+        let security = options.security()
+        securitySource = security.source
+        net = NetServer(world: world, transport: transport, security: security.security)
+        if let problem = security.problem { self.log.error("server.tokenKey", ["message": .string(problem)]) }
         net.maxClients = options.maxClients
         net.sendInterval = 1 / (options.snapshotRate ?? options.tickRate)
         net.bandwidthLimit = options.bandwidthLimit
@@ -422,6 +486,12 @@ public final class DedicatedServer {
         startWall = Self.monotonic()
         window = (startWall, 0, 0, 0, Self.cpuSeconds())
         log.log(.info, "server.started", startFields())
+        if !net.security.isSecure {
+            log.warning("server.insecure", ["message": .string(
+                "INSECURE development mode: no connect tokens, no encryption; anyone who can reach the ports connects and anyone on "
+                + "the path can read and forge packets. Set ACRO_TOKEN_KEY (or --token-key) for anything public."),
+                "source": .string(securitySource)])
+        }
         let dt = 1 / options.tickRate
         var next = Self.monotonic()
         while stopReason == nil {
@@ -526,7 +596,8 @@ public final class DedicatedServer {
             cpuPercent: current.cpu.rounded(toPlaces: 2), memoryMB: (Double(Self.residentBytes()) / 1_048_576).rounded(toPlaces: 1),
             bytesOutPerSecond: bytesOut.rounded(toPlaces: 1), bytesInPerSecond: bytesIn.rounded(toPlaces: 1),
             clientsByTransport: clientsByTransport(), webSocketPort: webSocketTransport?.port,
-            webSocketSecure: webSocketTransport?.isSecure, webSocketConnections: webSocketTransport?.connectionCount)
+            webSocketSecure: webSocketTransport?.isSecure, webSocketConnections: webSocketTransport?.connectionCount,
+            connectTokens: net.security.isSecure, securityDropped: net.securityStats.total)
     }
 
     /// Connected clients per transport ("udp", "websocket"; every transport the server has, 0 included).
@@ -546,6 +617,7 @@ public final class DedicatedServer {
             ("maxClients", .int(options.maxClients)), ("entities", .int(world.entityCount)),
             ("replicated", .int(world.count(of: Replicated.self))), ("replicatesAll", .bool(replicatesAll)),
             ("avatars", .bool(options.avatars)), ("graphics", .string("none")), ("protocolVersion", .int(Int(messages.protocolVersion))),
+            ("connectTokens", .bool(net.security.isSecure)), ("security", .string(securitySource)),
         ]
         if let scene { fields.insert(("scene", .string(scene)), at: 1) }
         if let web = webSocketTransport {
