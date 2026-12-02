@@ -33,7 +33,15 @@ package final class CanvasWindow: PlatformWindow {
         case button(Int, down: Bool, clientX: Float, clientY: Float)
         case wheel(deltaX: Double, deltaY: Double, mode: Int)
         case focus(Bool)
+        /// The IME's marked text changed (`compositionupdate`).
+        case composition(String)
+        /// Text the IME committed (`compositionend`) or another source inserted (`input`).
+        case commit(String)
     }
+
+    /// A hidden `<textarea>` that has keyboard focus while the engine wants text input, so the
+    /// browser runs input methods (composition events, the candidate window at the caret) for it.
+    private var imeField: JSObject?
 
     private var events: [Event] = []
     private var listeners: [(target: JSObject, type: String, closure: JSClosure, capture: Bool)] = []
@@ -137,6 +145,7 @@ package final class CanvasWindow: PlatformWindow {
             wantsPointerLock = false
         }
         if !captured { input.mousePosition = lastPosition }
+        syncIME(input)
         input.setWindowFocused(focused)
         input.updateGamepads(gamepads?.snapshots() ?? [])
     }
@@ -166,6 +175,10 @@ package final class CanvasWindow: PlatformWindow {
             lastPosition = Vec2(clientX, clientY) - origin
             if !captured { input.mousePosition = lastPosition }
             if let button = WebInputMapping.mouseButton(index) { input.setButton(button, down: down) }
+        case .composition(let text):
+            input.setComposition(text, selectedUTF16: text.utf16.count..<text.utf16.count)
+        case .commit(let text):
+            input.commitText(text)
         case .wheel(let deltaX, let deltaY, let mode):
             input.addScroll(WebInputMapping.scroll(deltaX: deltaX, deltaY: deltaY, mode: mode, pageHeight: Float(size.height) / scale))
         case .focus(let focused):
@@ -261,9 +274,66 @@ package final class CanvasWindow: PlatformWindow {
         listeners.append((target, type, closure, capture))
     }
 
-    /// Whether `event` is aimed at a form field or editable element, which keeps its keys.
+    // MARK: IME
+
+    /// Focuses the hidden IME field at the caret while text input is on, and gives focus back to
+    /// the canvas when it ends.
+    private func syncIME(_ input: Input) {
+        if input.isTextInputActive {
+            let field = imeField ?? makeIMEField()
+            let r = input.textInputRect
+            if let style = field.style.object {
+                style.left = .string("\(origin.x + r.x)px")
+                style.top = .string("\(origin.y + r.y)px")
+                style.height = .string("\(max(r.height, 1))px")
+            }
+            if !(document.activeElement.object.map { $0 == field } ?? false) { _ = field.focus!() }
+        } else if let field = imeField, document.activeElement.object.map({ $0 == field }) ?? false {
+            field.value = .string("")
+            _ = field.blur!()
+            _ = canvas.focus!()
+        }
+    }
+
+    private func makeIMEField() -> JSObject {
+        let field = document.createElement!("textarea").object!
+        _ = field.setAttribute!("data-acro-ime", "1")
+        _ = field.setAttribute!("autocomplete", "off")
+        _ = field.setAttribute!("autocapitalize", "off")
+        _ = field.setAttribute!("spellcheck", "false")
+        _ = field.setAttribute!("aria-hidden", "true")
+        if let style = field.style.object {
+            for (key, value) in [("position", "fixed"), ("left", "0px"), ("top", "0px"), ("width", "2px"), ("height", "16px"), ("opacity", "0"),
+                                 ("border", "0"), ("padding", "0"), ("margin", "0"), ("resize", "none"), ("overflow", "hidden"),
+                                 ("pointerEvents", "none"), ("background", "transparent"), ("color", "transparent"),
+                                 ("caretColor", "transparent"), ("outline", "none")] {
+                style[dynamicMember: key] = .string(value)
+            }
+        }
+        _ = document.body.object?.appendChild!(field)
+        listen(field, "compositionupdate") { this, event in this.events.append(.composition(event.data.string ?? "")) }
+        listen(field, "compositionend") { this, event in
+            this.events.append(.commit(event.data.string ?? ""))
+            this.imeField?.value = .string("")
+        }
+        // Text that arrives without a key press (an on-screen keyboard, dictation, a test's
+        // insertText); typed keys are committed from keydown and their input is cancelled there.
+        listen(field, "input") { this, event in
+            let type = event.inputType.string ?? ""
+            this.imeField?.value = .string("")
+            guard event.isComposing.boolean != true, type != "insertCompositionText", type.hasPrefix("insert"),
+                  let data = event.data.string, !data.isEmpty else { return }
+            this.events.append(.commit(data))
+        }
+        imeField = field
+        return field
+    }
+
+    /// Whether `event` is aimed at a form field or editable element, which keeps its keys (the
+    /// engine's own IME field doesn't: its keys are the game's).
     private static func targetsEditable(_ event: JSObject) -> Bool {
         guard let target = event.target.object else { return false }
+        if !target.getAttribute!("data-acro-ime").isNull { return false }
         if target.isContentEditable.boolean == true { return true }
         let tag = target.tagName.string?.uppercased() ?? ""
         return tag == "INPUT" || tag == "TEXTAREA" || tag == "SELECT"
@@ -279,6 +349,9 @@ package final class CanvasWindow: PlatformWindow {
         for (type, down) in [("keydown", true), ("keyup", false)] {
             listen(window, type, passive: false) { this, event in
                 guard !Self.targetsEditable(event) else { return }
+                // Keys that drive an IME composition belong to it (no preventDefault, no key event):
+                // the field's composition events carry the text.
+                if event.isComposing.boolean == true || event.key.string == "Process" || event.keyCode.number == 229 { return }
                 let code = event.code.string ?? ""
                 let modifiers = Self.modifiers(event)
                 if down {

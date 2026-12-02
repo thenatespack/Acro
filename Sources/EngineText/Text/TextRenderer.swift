@@ -48,7 +48,7 @@ extension GlyphAtlas {
     /// (spaces) produce no quad.
     public func appendQuads(_ layout: TextLayout, font: Font, origin: Vec2, color: Vec4, to quads: inout TextQuads) {
         for placed in layout.glyphs {
-            guard let info = info(for: placed.glyph, in: font) else { continue }
+            guard let info = info(for: placed.glyph, in: font.resolve(placed.fallback)) else { continue }
             let min = origin + Vec2(placed.x, placed.y) + info.offset * layout.size
             quads.append(page: info.page, min: min, max: min + info.extent * layout.size,
                          uvMin: info.uvMin, uvMax: info.uvMax, color: color)

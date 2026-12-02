@@ -30,7 +30,7 @@ public enum SocialOp: String, Codable, CaseIterable, Sendable {
     // Presence (nodes only)
     case login, logout, presence, memberStatus
     // Chat
-    case chat, mute, unmute, leaveTrade, joinTrade
+    case chat, mute, unmute, leaveTrade, joinTrade, roll
     // Friends and ignores
     case addFriend, removeFriend, friendNote, addIgnore, removeIgnore
     // Groups

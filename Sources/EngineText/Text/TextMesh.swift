@@ -180,7 +180,7 @@ public struct TextMeshGeometry {
         boxMin = Vec2(left, top - height)
         boxMax = Vec2(left + width, top)
         for placed in layout.glyphs {
-            guard let info = atlas.info(for: placed.glyph, in: font) else { continue }
+            guard let info = atlas.info(for: placed.glyph, in: font.resolve(placed.fallback)) else { continue }
             let x0 = left + placed.x + info.offset.x * size, y0 = top - (placed.y + info.offset.y * size)
             let x1 = x0 + info.extent.x * size, y1 = y0 - info.extent.y * size
             while vertices.count <= info.page { vertices.append([]) }
