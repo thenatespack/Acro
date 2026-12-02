@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 405 tools.
+named by its id (see README › Use the editor › AI control). 411 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -50,6 +50,7 @@ optional arguments.
 | `log` | [`log.clear`](#logclear), [`log.read`](#logread) |
 | `loot` | [`loot.edit`](#lootedit), [`loot.examples`](#lootexamples), [`loot.get`](#lootget), [`loot.group`](#lootgroup), [`loot.new`](#lootnew), [`loot.preview`](#lootpreview), [`loot.set`](#lootset), [`loot.state`](#lootstate) |
 | `mail` | [`mail.send`](#mailsend), [`mail.state`](#mailstate) |
+| `map` | [`map.bake`](#mapbake), [`map.discovery`](#mapdiscovery), [`map.edit`](#mapedit), [`map.get`](#mapget), [`map.list`](#maplist), [`map.markers`](#mapmarkers) |
 | `material` | [`material.get`](#materialget), [`material.set`](#materialset) |
 | `materialGraph` | [`materialGraph.assign`](#materialgraphassign), [`materialGraph.edit`](#materialgraphedit), [`materialGraph.get`](#materialgraphget), [`materialGraph.new`](#materialgraphnew), [`materialGraph.nodes`](#materialgraphnodes), [`materialGraph.open`](#materialgraphopen), [`materialGraph.set`](#materialgraphset) |
 | `meshBuild` | [`meshBuild.compare`](#meshbuildcompare), [`meshBuild.edit`](#meshbuildedit), [`meshBuild.examples`](#meshbuildexamples), [`meshBuild.get`](#meshbuildget), [`meshBuild.new`](#meshbuildnew), [`meshBuild.open`](#meshbuildopen), [`meshBuild.preview`](#meshbuildpreview), [`meshBuild.set`](#meshbuildset), [`meshBuild.viewCamera`](#meshbuildviewcamera) |
@@ -3915,6 +3916,157 @@ Result:
 - `mutedUntil?`: number
 - `ok`: boolean
 - `owner`: string
+
+## map
+
+### `map.bake`
+
+**Bake Map** · _undoable_, _deferred_
+
+Bakes a zone map (.mapzone) for the minimap and world map: a tile pyramid of `zooms` levels of `tileSize` px tiles over the zone's square `bounds`, in `style` stylized (height tints, hill shading, contour lines, water below `waterLevel`, roads, rivers, rails and walls from .path files, buildings from the scene's meshes; works headless) or realistic (a top-down orthographic render of the scene: its materials, lighting and water; needs the editor window, else a shaded albedo of the terrain). `source` scene (the open scene, its placed .terrain and .path files, footprints of meshes 1.5 m tall or more, meshes named or tagged water, flight routes from paths placed by entities tagged route / flightPath / taxi, MapIcon {kind: label} place names) or terrain (one `terrain` centered at the origin and the paths that follow it). Writes `path` (default Maps/<name>.mapzone; baking over an existing file keeps its labels and continent unless given, as one undo step). Returns the zone's summary, bounds, warnings and the level-0 tile as a PNG. A .mapzone file: name (the zone; fog of war and the world map key on it), continent (zones of one continent make the world map's continent view), style (stylized | realistic), bounds {minX, minZ, maxX, maxZ} (world meters, square; north is -Z, east +X), tileSize (pixels, a power of two 64…1024), zooms (levels: level 0 is the zone in one tile, level k has 2^k x 2^k), discoveryCells (the fog-of-war grid per side, 32), source (what it was baked from), waterLevel, labels [{text, position [x, z], size}] (place names, shown where discovered), routes [{name, kind: flight, points [[x, z]…]}] (flight routes: paths placed by an entity tagged route / flightPath / taxi), tiles {"z/x/y": base64 PNG}. The importer makes each tile a texture (asset:<id>#tile_z_x_y) that the minimap and world map widgets draw on the GPU. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `bounds?`: [number]
+- `continent?`: string
+- `discoveryCells?`: integer
+- `name?`: string
+- `path?`: string
+- `source?`: string
+- `style?`: "stylized" \| "realistic"
+- `terrain?`: string
+- `tileSize?`: integer
+- `waterLevel?`: number
+- `zooms?`: integer
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `bounds`: {maxX: number, maxZ: number, minX: number, minZ: number}
+- `continent`: string
+- `image?`: {data?: string, height: integer, mimeType: string, width: integer}
+- `labels`: [{position?: number[2], size?: number, text?: string}]
+- `name`: string
+- `path`: string
+- `routes`: [string]
+- `style`: string
+- `summary`: string
+- `tileSize`: integer
+- `tiles`: integer
+- `warnings`: [string]
+- `zooms`: integer
+
+### `map.discovery`
+
+**Map Discovery**
+
+While playing: a player's discovered map areas (fog of war, the MapDiscovery component the "map" gameplay system fills as it explores; saved with the character, replicated to its owner only): per zone the share discovered. op reveal (around `position` [x, z] within `radius`, default the world's reveal radius), revealAll, reset (`zone` limits them to one zone).
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `op?`: string
+- `position?`: [number]
+- `radius?`: number
+- `zone?`: string
+
+Result:
+
+- `current`: string
+- `zones`: [{cells: integer, discovered: number, zone: string}]
+
+### `map.edit`
+
+**Edit Zone Map** · _undoable_
+
+Changes a .mapzone without baking it again (one undo step): name, continent, discoveryCells, place `labels` (replace) / `addLabels` / `removeLabels` (by text), flight `routes`, and `bounds` [minX, minZ, maxX, maxZ] (moves the tiles). Returns the result of map.get without the image. A .mapzone file: name (the zone; fog of war and the world map key on it), continent (zones of one continent make the world map's continent view), style (stylized | realistic), bounds {minX, minZ, maxX, maxZ} (world meters, square; north is -Z, east +X), tileSize (pixels, a power of two 64…1024), zooms (levels: level 0 is the zone in one tile, level k has 2^k x 2^k), discoveryCells (the fog-of-war grid per side, 32), source (what it was baked from), waterLevel, labels [{text, position [x, z], size}] (place names, shown where discovered), routes [{name, kind: flight, points [[x, z]…]}] (flight routes: paths placed by an entity tagged route / flightPath / taxi), tiles {"z/x/y": base64 PNG}. The importer makes each tile a texture (asset:<id>#tile_z_x_y) that the minimap and world map widgets draw on the GPU. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `addLabels?`: [{position?: number[2], size?: number, text?: string}]
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `bounds?`: [number]
+- `continent?`: string
+- `discoveryCells?`: integer
+- `labels?`: [{position?: number[2], size?: number, text?: string}]
+- `name?`: string
+- `path?`: string
+- `removeLabels?`: [string]
+- `routes?`: [{kind?: string, name?: string, points?: [number[2]]}]
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `bounds`: {maxX: number, maxZ: number, minX: number, minZ: number}
+- `continent`: string
+- `image?`: {data?: string, height: integer, mimeType: string, width: integer}
+- `labels`: [{position?: number[2], size?: number, text?: string}]
+- `name`: string
+- `path`: string
+- `routes`: [string]
+- `style`: string
+- `summary`: string
+- `tileSize`: integer
+- `tiles`: integer
+- `warnings`: [string]
+- `zooms`: integer
+
+### `map.get`
+
+**Get Zone Map** · _read-only_, _idempotent_
+
+Reads a .mapzone: name, continent, style, bounds, tile size and levels, labels, routes, warnings (missing or unreadable tiles, bad sizes) and one tile as a PNG (`tile` "z/x/y", default the level-0 tile; "" for none). A .mapzone file: name (the zone; fog of war and the world map key on it), continent (zones of one continent make the world map's continent view), style (stylized | realistic), bounds {minX, minZ, maxX, maxZ} (world meters, square; north is -Z, east +X), tileSize (pixels, a power of two 64…1024), zooms (levels: level 0 is the zone in one tile, level k has 2^k x 2^k), discoveryCells (the fog-of-war grid per side, 32), source (what it was baked from), waterLevel, labels [{text, position [x, z], size}] (place names, shown where discovered), routes [{name, kind: flight, points [[x, z]…]}] (flight routes: paths placed by an entity tagged route / flightPath / taxi), tiles {"z/x/y": base64 PNG}. The importer makes each tile a texture (asset:<id>#tile_z_x_y) that the minimap and world map widgets draw on the GPU.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+- `tile?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `bounds`: {maxX: number, maxZ: number, minX: number, minZ: number}
+- `continent`: string
+- `image?`: {data?: string, height: integer, mimeType: string, width: integer}
+- `labels`: [{position?: number[2], size?: number, text?: string}]
+- `name`: string
+- `path`: string
+- `routes`: [string]
+- `style`: string
+- `summary`: string
+- `tileSize`: integer
+- `tiles`: integer
+- `warnings`: [string]
+- `zooms`: integer
+
+### `map.list`
+
+**List Zone Maps** · _read-only_, _idempotent_
+
+Lists the project's .mapzone files: path, zone name, continent, world bounds and tile count. The world map's continent view puts a continent's zones together by their bounds.
+
+Arguments: none.
+
+Result:
+
+- `zones`: [{bounds: object, continent: string, name: string, path: string, tiles: integer}]
+
+### `map.markers`
+
+**Map Markers** · _read-only_
+
+While playing: the markers a player's minimap and world map show: party members (its social group's, those beyond relevance or on other zone servers at their group frames' positions; else its loot group), quest givers with quests it can take (state available), turn-in NPCs (ready / active), quest areas of unfinished objectives, vendors, flight masters (Tag flightMaster / taxi), innkeepers, trainers, gathering nodes (Tag gather / herb / ore / node), mobs (kinds all+mobs) and MapIcon entities, filtered by the player's phase.
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `kinds?`: string
+- `range?`: number
+
+Result:
+
+- `markers`: [{kind: string, label: string, position: [number], quest: string, radius: number, state: string}]
 
 ## material
 
@@ -8248,7 +8400,7 @@ Changes part of a .ui file in one undoable step, in this order: removeWidgets, a
 
 Arguments:
 
-- `addWidgets?`: [{align?: "auto" \| "start" \| "center" \| "end" \| "stretch", anchor?: string (10 cases), background?: string, bind?: string, borderColor?: string, cellSize?: number, color?: string, columns?: integer, cornerRadius?: number, event?: string, filter?: string, fit?: "fit" \| "fill" \| "stretch", follow?: boolean, fontSize?: number, grow?: number, height?: number, hidden?: boolean, hide?: object, id?: string, image?: string, justify?: "start" \| "center" \| "end" \| "spaceBetween", keybinds?: string, kind?: "progress" \| "health", max?: number, maxBind?: string, maxLength?: integer, min?: number, navDown?: string, navLeft?: string, navRight?: string, navUp?: string, offset?: number[2], on?: boolean, opacity?: number, padding?: number, parent?: string, placeholder?: string, primary?: boolean, segments?: integer, shadow?: boolean, show?: object, slots?: integer, spacing?: number, step?: number, tableColumns?: [object], text?: string, textAlign?: "left" \| "center" \| "right", toggleStyle?: "checkbox" \| "switch", trail?: boolean, tween?: number, type?: string (24 cases), value?: number, variant?: string, visibleWhen?: string, width?: number, wrap?: boolean}]
+- `addWidgets?`: [{align?: "auto" \| "start" \| "center" \| "end" \| "stretch", anchor?: string (10 cases), background?: string, bind?: string, borderColor?: string, cellSize?: number, color?: string, columns?: integer, cornerRadius?: number, event?: string, filter?: string, fit?: "fit" \| "fill" \| "stretch", follow?: boolean, fontSize?: number, grow?: number, height?: number, hidden?: boolean, hide?: object, id?: string, image?: string, justify?: "start" \| "center" \| "end" \| "spaceBetween", keybinds?: string, kind?: "progress" \| "health", mapRadius?: number, max?: number, maxBind?: string, maxLength?: integer, min?: number, navDown?: string, navLeft?: string, navRight?: string, navUp?: string, offset?: number[2], on?: boolean, opacity?: number, padding?: number, parent?: string, placeholder?: string, primary?: boolean, segments?: integer, shadow?: boolean, show?: object, slots?: integer, spacing?: number, step?: number, tableColumns?: [object], text?: string, textAlign?: "left" \| "center" \| "right", toggleStyle?: "checkbox" \| "switch", trail?: boolean, tween?: number, type?: string (26 cases), value?: number, variant?: string, visibleWhen?: string, width?: number, wrap?: boolean}]
 - `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
 - `bindings?`: object
 - `colors?`: object
@@ -8308,7 +8460,7 @@ Arguments:
 - `name?`: string
 - `preset?`: string
 - `theme?`: string
-- `widgets?`: [{align?: "auto" \| "start" \| "center" \| "end" \| "stretch", anchor?: string (10 cases), background?: string, bind?: string, borderColor?: string, cellSize?: number, color?: string, columns?: integer, cornerRadius?: number, event?: string, filter?: string, fit?: "fit" \| "fill" \| "stretch", follow?: boolean, fontSize?: number, grow?: number, height?: number, hidden?: boolean, hide?: object, id?: string, image?: string, justify?: "start" \| "center" \| "end" \| "spaceBetween", keybinds?: string, kind?: "progress" \| "health", max?: number, maxBind?: string, maxLength?: integer, min?: number, navDown?: string, navLeft?: string, navRight?: string, navUp?: string, offset?: number[2], on?: boolean, opacity?: number, padding?: number, parent?: string, placeholder?: string, primary?: boolean, segments?: integer, shadow?: boolean, show?: object, slots?: integer, spacing?: number, step?: number, tableColumns?: [object], text?: string, textAlign?: "left" \| "center" \| "right", toggleStyle?: "checkbox" \| "switch", trail?: boolean, tween?: number, type?: string (24 cases), value?: number, variant?: string, visibleWhen?: string, width?: number, wrap?: boolean}]
+- `widgets?`: [{align?: "auto" \| "start" \| "center" \| "end" \| "stretch", anchor?: string (10 cases), background?: string, bind?: string, borderColor?: string, cellSize?: number, color?: string, columns?: integer, cornerRadius?: number, event?: string, filter?: string, fit?: "fit" \| "fill" \| "stretch", follow?: boolean, fontSize?: number, grow?: number, height?: number, hidden?: boolean, hide?: object, id?: string, image?: string, justify?: "start" \| "center" \| "end" \| "spaceBetween", keybinds?: string, kind?: "progress" \| "health", mapRadius?: number, max?: number, maxBind?: string, maxLength?: integer, min?: number, navDown?: string, navLeft?: string, navRight?: string, navUp?: string, offset?: number[2], on?: boolean, opacity?: number, padding?: number, parent?: string, placeholder?: string, primary?: boolean, segments?: integer, shadow?: boolean, show?: object, slots?: integer, spacing?: number, step?: number, tableColumns?: [object], text?: string, textAlign?: "left" \| "center" \| "right", toggleStyle?: "checkbox" \| "switch", trail?: boolean, tween?: number, type?: string (26 cases), value?: number, variant?: string, visibleWhen?: string, width?: number, wrap?: boolean}]
 
 Result:
 

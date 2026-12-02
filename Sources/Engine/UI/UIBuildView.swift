@@ -137,13 +137,25 @@ public final class UIBuildView: Widget {
         images = Self.imageLoader(renderer: renderer, assets: assets)
     }
 
-    /// An `images` loader that draws project textures (by path or "asset:<id>") through `renderer`.
+    /// An `images` loader that draws project textures (by path, "asset:<id>" or one object of an
+    /// asset, "asset:<id>#<object>": a zone map's tile) through `renderer`; "texture:<key>" is a
+    /// texture registered with the renderer (`registerTexture(_:key:)`: the live minimap view).
     public static func imageLoader(renderer: SceneRenderer, assets: AssetDatabase) -> (String) -> GPUTexture? {
         { [weak renderer, weak assets] path in
-            guard let renderer, let assets, let id = assets.assetID(forTableValue: path) else { return nil }
+            guard let renderer, let assets else { return nil }
+            if path.hasPrefix(registeredTexturePrefix) {
+                return renderer.registeredTexture(String(path.dropFirst(registeredTexturePrefix.count)))
+            }
+            if let reference = AssetReference(path), reference.subAsset != nil, assets.record(reference.asset) != nil {
+                return renderer.texture(TextureHandle(reference.description))
+            }
+            guard let id = assets.assetID(forTableValue: path) else { return nil }
             return renderer.texture(TextureHandle(AssetReference(id).description))
         }
     }
+
+    /// The prefix of image paths that name a texture registered with the renderer.
+    public static let registeredTexturePrefix = "texture:"
 
     // MARK: Values
 
@@ -538,7 +550,7 @@ public final class UIBuildView: Widget {
         let fontSize: Float? = spec.fontSize > 0 ? spec.fontSize : nil
         let widget: Widget
         switch spec.type {
-        case .actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list, .combatText, .nameplates, .dialog, .rollFrame, .keybindList, .chatBox:
+        case .actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list, .combatText, .nameplates, .dialog, .rollFrame, .keybindList, .minimap, .worldMap, .chatBox:
             widget = HUDWidgets.make(spec, owner: self)
         case .panel:
             let panel = UIBuildPanel(name: spec.id)
@@ -698,7 +710,7 @@ public final class UIBuildView: Widget {
                 guard let field = widget as? TextField, !spec.bind.isEmpty, let value = values[spec.bind] else { continue }
                 let text = UIBuild.display(value)
                 if field.text != text { field.text = text }
-            case .actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list, .combatText, .nameplates, .dialog, .rollFrame, .keybindList, .chatBox:
+            case .actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list, .combatText, .nameplates, .dialog, .rollFrame, .keybindList, .minimap, .worldMap, .chatBox:
                 (widget as? HUDWidget)?.update(data: spec.bind.isEmpty ? nil : UIBuild.lookup(spec.bind, in: values), values: values)
             default: break
             }

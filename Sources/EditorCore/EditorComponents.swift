@@ -143,6 +143,9 @@ public enum EditorComponentCatalog {
         register(EncounterArea.self) { EncounterArea() }
         // Quests (Gameplay/Quests): an entity only some players see (per-player phasing).
         register(Phase.self) { Phase(quest: "wolfCull", state: .turnedIn) }
+        // Maps (Gameplay/Map): how an entity shows on the minimap and world map; a player's discovered areas.
+        register(MapIcon.self) { MapIcon(kind: "auto") }
+        register(MapDiscovery.self) { MapDiscovery() }
         ComponentRegistry.register(VisualScript.self)
         register(VisualScript.self) { VisualScript() }
         // Visual scripts list component fields from the same defaults Add Component uses.
