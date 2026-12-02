@@ -293,7 +293,7 @@ let package = Package(
         .target(name: "EditorCore", dependencies: ["Engine", "EngineMCP"], linkerSettings: windowsLinkerSettings),
         // The builder tabs, in modules that depend only on EditorCore so release builds compile
         // them in parallel (EditorCore/EditorBuilders.swift). EditorBuilders registers them all.
-        .target(name: "EditorBuildersMesh", dependencies: ["EditorCore", "Engine"], linkerSettings: windowsLinkerSettings),
+        .target(name: "EditorBuildersMesh", dependencies: ["EditorCore", "Engine", "EngineMCP"], linkerSettings: windowsLinkerSettings),
         .target(name: "EditorBuildersWorld", dependencies: ["EditorCore", "Engine"], linkerSettings: windowsLinkerSettings),
         .target(name: "EditorBuilders2D", dependencies: ["EditorCore", "Engine", "EngineMCP"], linkerSettings: windowsLinkerSettings),
         .target(name: "EditorBuildersAnimation", dependencies: ["EditorCore", "Engine"], linkerSettings: windowsLinkerSettings),

@@ -227,13 +227,14 @@ public struct MeshBuildImporter: AssetImporter {
 
     public var name: String { BuiltInImporterName.meshBuild }
     public var fileExtensions: [String] { ["meshbuild"] }
-    public var version: Int { 15 }  // 2: mirror and repeat, 3: sculpt, 4: sweep, loft and deform, 5: looks and baked occlusion,
+    public var version: Int { 16 }  // 2: mirror and repeat, 3: sculpt, 4: sweep, loft and deform, 5: looks and baked occlusion,
                                    // 6: sculpt children's looks, sweeps / lofts / deformers in sculpts, 7: edge wear,
                                    // 8: foliage, ribbons, leaf looks, noise budget, 9: edge wear noise in object space,
                                    // 10: sculpt look blending, leaf card variation,
                                    // 11: plant wind, detail levels, impostors, 12: baked occlusion off by default,
                                    // 13: physics materials, 14: triplanar looks, 15: loft spines, sweep up/twist, extrude holes/bevel
-                                   // (an extrude's `bevel` used to be ignored), lathe angle/wall
+                                   // (an extrude's `bevel` used to be ignored), lathe angle/wall,
+                                   // 16: sculpt simplify, bake and detail levels
 
     public func importAsset(_ context: inout ImportContext, settings: NoImportSettings) throws -> ImportedAsset {
         let file: MeshBuild
@@ -248,7 +249,8 @@ public struct MeshBuildImporter: AssetImporter {
         for warning in sculpting.build.sculptContextWarnings(sculpting) { context.warn(warning) }
         // A sculpt with several looks draws a mesh per look on parts of their own, appended (MeshBuildSculptLooks.swift).
         // Their looks blend across the boundaries (MeshBuildSculptBlend.swift): blend layers are parts too.
-        let pieces = sculpting.splittingLooks(blending: true)
+        // With detail levels, sculpts bring their own coarser decimations (MeshBuildSculptReduce.swift).
+        let pieces = sculpting.splittingLooks(blending: true, detailLevels: file.makesDetailLevels)
         let build = pieces.build
         let stem = context.assetPath.pathLastComponent.pathDeletingExtension
         var asset = ImportedAsset()
@@ -278,11 +280,17 @@ public struct MeshBuildImporter: AssetImporter {
             for warning in shapeWarnings { context.warn("part '\(part.name)': \(warning)") }
             return geometry
         }
-        Self.finishSurfaces(build, &geometries, occlusion: file.ao ?? false, firstIndex: firstIndex, layers: pieces.layerSurfaces)
-        Self.finishEdgeWear(build, &geometries, skipping: pieces.layers)
+        // Baked sculpts keep their atlas UVs (MeshBuildSculptReduce.swift).
+        let bakedParts = Set(pieces.bakes.values.flatMap(\.parts))
+        Self.finishSurfaces(build, &geometries, occlusion: file.ao ?? false, firstIndex: firstIndex, layers: pieces.layerSurfaces,
+                            keepingUVs: bakedParts, decimated: bakedParts)
+        Self.finishEdgeWear(build, &geometries, skipping: pieces.layers, edgeSources: pieces.fullMeshes)
         for warning in file.plantFieldWarnings { context.warn(warning) }
         // Plants sway and get detail levels (MeshBuildLOD.swift).
         let plant = MeshBuildPlant(build: build, file: file, geometries: geometries, firstIndex: firstIndex)
+        // Baked sculpts' textures (MeshBuildImporter+Bake.swift), by part.
+        let bakedTextures = pieces.bakes.isEmpty ? [:]
+            : Self.finishBakes(pieces, file: file, build: build, plant: plant, &geometries, &asset, &namer, &context)
         var lookTextures = LookTextureRefs()
         var leafTextures = LeafTextureRefs()  // MeshBuildImporter+Foliage.swift
 
@@ -304,6 +312,12 @@ public struct MeshBuildImporter: AssetImporter {
                 material = Self.leafMaterial(for: part, texture: texture, leaf: leafTextures.references(leaf, &asset, &namer, &context))
             }
             material.wind = plant.wind(forPart: i, part)
+            if let baked = bakedTextures[i] {
+                // The baked normals and occlusion ride in the occlusion slot, read with the atlas UVs (mesh_surface.glsl).
+                material.occlusionTexture = baked
+                material.occlusionStrength = 1
+                material.bakedSurface = true
+            }
             materials[i] = material
         }
         Self.finishBlends(pieces, &geometries, &materials)
@@ -339,7 +353,7 @@ public struct MeshBuildImporter: AssetImporter {
         }
 
         Self.addDetailLevels(file: file, build: build, plant: plant, geometries: geometries, materials: materials, nodes: &nodes,
-                             asset: &asset, namer: &namer, context: &context)
+                             asset: &asset, namer: &namer, context: &context, sculpts: pieces)
 
         // The tree: a part hangs from the first part with its `parent` name, unless that would
         // make a loop or the parent is missing (then from the root).
