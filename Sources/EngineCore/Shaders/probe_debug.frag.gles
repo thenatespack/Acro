@@ -1,7 +1,7 @@
 #version 300 es
 // Generated from probe_debug.frag by Scripts/compile-shaders.sh — do not edit.
 // Edit the GLSL and rerun the script (needs glslc and spirv-cross).
-// spirv-fnv1a64: bfe79b6d4ff694f0
+// spirv-fnv1a64: 57d19d9eb91536c0
 // glsl-fnv1a64: e93fe8d06869caa2
 // acro-ubo acro_fs_u0_0 0 0
 // acro-sampler acro_t2_25_s2_17 2 25 2 17 0
@@ -45,154 +45,154 @@ layout(std140) uniform acro_fs_u0_0
     vec4 _m32;
     vec4 _m33;
     vec4 _m34;
-} _273;
+} _302;
 
 uniform highp usampler2D acro_t2_25_s2_17;
 
 in vec3 acro_v1;
 in vec3 acro_v0;
 in vec4 acro_v3;
-layout(location = 0) out vec4 _3347;
-layout(location = 1) out vec2 _3354;
+layout(location = 0) out vec4 _3611;
+layout(location = 1) out vec2 _3618;
 in vec4 acro_v6;
 in vec4 acro_v7;
 
 void main()
 {
-    vec3 _3279 = normalize(acro_v1);
-    vec3 _5746;
+    vec3 _3543 = normalize(acro_v1);
+    vec3 _6010;
     if (acro_v3.x < 0.5)
     {
-        int _3298 = int(acro_v3.y + 0.5);
-        int _3301 = _3298 + 6;
-        int _4488 = int(texelFetch(acro_t2_25_s2_17, ivec2(_3301 & 1023, _3301 >> 10), 0).x);
-        vec3 _3307 = reflect(-normalize(_273._m6.xyz - acro_v0), _3279);
-        int _4500 = _3298 + 1;
-        int _4506 = _3298 + 2;
-        vec2 _4647 = (vec2((atan(dot(uintBitsToFloat(texelFetch(acro_t2_25_s2_17, ivec2(_3298 & 1023, _3298 >> 10), 0)).xyz, _3307), -dot(uintBitsToFloat(texelFetch(acro_t2_25_s2_17, ivec2(_4506 & 1023, _4506 >> 10), 0)).xyz, _3307)) * 0.15915493667125701904296875) + 0.5, acos(clamp(dot(uintBitsToFloat(texelFetch(acro_t2_25_s2_17, ivec2(_4500 & 1023, _4500 >> 10), 0)).xyz, _3307), -1.0, 1.0)) * 0.3183098733425140380859375) * vec2(256.0, 128.0)) - vec2(0.5);
-        vec2 _4649 = floor(_4647);
-        vec2 _4652 = _4647 - _4649;
-        int _4655 = int(_4649.x);
-        int _4658 = int(_4649.y);
-        int _5718;
-        if (_4655 < 0)
+        int _3562 = int(acro_v3.y + 0.5);
+        int _3565 = _3562 + 6;
+        int _4752 = int(texelFetch(acro_t2_25_s2_17, ivec2(_3565 & 1023, _3565 >> 10), 0).x);
+        vec3 _3571 = reflect(-normalize(_302._m6.xyz - acro_v0), _3543);
+        int _4764 = _3562 + 1;
+        int _4770 = _3562 + 2;
+        vec2 _4911 = (vec2((atan(dot(uintBitsToFloat(texelFetch(acro_t2_25_s2_17, ivec2(_3562 & 1023, _3562 >> 10), 0)).xyz, _3571), -dot(uintBitsToFloat(texelFetch(acro_t2_25_s2_17, ivec2(_4770 & 1023, _4770 >> 10), 0)).xyz, _3571)) * 0.15915493667125701904296875) + 0.5, acos(clamp(dot(uintBitsToFloat(texelFetch(acro_t2_25_s2_17, ivec2(_4764 & 1023, _4764 >> 10), 0)).xyz, _3571), -1.0, 1.0)) * 0.3183098733425140380859375) * vec2(256.0, 128.0)) - vec2(0.5);
+        vec2 _4913 = floor(_4911);
+        vec2 _4916 = _4911 - _4913;
+        int _4919 = int(_4913.x);
+        int _4922 = int(_4913.y);
+        int _5982;
+        if (_4919 < 0)
         {
-            _5718 = _4655 + 256;
+            _5982 = _4919 + 256;
         }
         else
         {
-            _5718 = _4655;
+            _5982 = _4919;
         }
-        int _5719;
-        if (_5718 >= 256)
+        int _5983;
+        if (_5982 >= 256)
         {
-            _5719 = _5718 - 256;
+            _5983 = _5982 - 256;
         }
         else
         {
-            _5719 = _5718;
+            _5983 = _5982;
         }
-        int _4678 = _5719 + 1;
-        int _5759 = (_4678 == 256) ? 0 : _4678;
-        int _4746 = _4488 + (max(_4658, 0) * 256);
-        int _4748 = _4746 + _5719;
-        int _4753 = _4748 >> 1;
-        uvec4 _4760 = texelFetch(acro_t2_25_s2_17, ivec2(_4753 & 1023, _4753 >> 10), 0);
-        uvec2 _5725;
-        if ((_4748 & 1) == 0)
+        int _4942 = _5983 + 1;
+        int _6023 = (_4942 == 256) ? 0 : _4942;
+        int _5010 = _4752 + (max(_4922, 0) * 256);
+        int _5012 = _5010 + _5983;
+        int _5017 = _5012 >> 1;
+        uvec4 _5024 = texelFetch(acro_t2_25_s2_17, ivec2(_5017 & 1023, _5017 >> 10), 0);
+        uvec2 _5989;
+        if ((_5012 & 1) == 0)
         {
-            _5725 = _4760.xy;
+            _5989 = _5024.xy;
         }
         else
         {
-            _5725 = _4760.zw;
+            _5989 = _5024.zw;
         }
-        int _4794 = _4746 + _5759;
-        int _4799 = _4794 >> 1;
-        uvec4 _4806 = texelFetch(acro_t2_25_s2_17, ivec2(_4799 & 1023, _4799 >> 10), 0);
-        uvec2 _5727;
-        if ((_4794 & 1) == 0)
+        int _5058 = _5010 + _6023;
+        int _5063 = _5058 >> 1;
+        uvec4 _5070 = texelFetch(acro_t2_25_s2_17, ivec2(_5063 & 1023, _5063 >> 10), 0);
+        uvec2 _5991;
+        if ((_5058 & 1) == 0)
         {
-            _5727 = _4806.xy;
+            _5991 = _5070.xy;
         }
         else
         {
-            _5727 = _4806.zw;
+            _5991 = _5070.zw;
         }
-        int _4838 = _4488 + (min((_4658 + 1), 127) * 256);
-        int _4840 = _4838 + _5719;
-        int _4845 = _4840 >> 1;
-        uvec4 _4852 = texelFetch(acro_t2_25_s2_17, ivec2(_4845 & 1023, _4845 >> 10), 0);
-        uvec2 _5730;
-        if ((_4840 & 1) == 0)
+        int _5102 = _4752 + (min((_4922 + 1), 127) * 256);
+        int _5104 = _5102 + _5983;
+        int _5109 = _5104 >> 1;
+        uvec4 _5116 = texelFetch(acro_t2_25_s2_17, ivec2(_5109 & 1023, _5109 >> 10), 0);
+        uvec2 _5994;
+        if ((_5104 & 1) == 0)
         {
-            _5730 = _4852.xy;
+            _5994 = _5116.xy;
         }
         else
         {
-            _5730 = _4852.zw;
+            _5994 = _5116.zw;
         }
-        int _4886 = _4838 + _5759;
-        int _4891 = _4886 >> 1;
-        uvec4 _4898 = texelFetch(acro_t2_25_s2_17, ivec2(_4891 & 1023, _4891 >> 10), 0);
-        uvec2 _5731;
-        if ((_4886 & 1) == 0)
+        int _5150 = _5102 + _6023;
+        int _5155 = _5150 >> 1;
+        uvec4 _5162 = texelFetch(acro_t2_25_s2_17, ivec2(_5155 & 1023, _5155 >> 10), 0);
+        uvec2 _5995;
+        if ((_5150 & 1) == 0)
         {
-            _5731 = _4898.xy;
+            _5995 = _5162.xy;
         }
         else
         {
-            _5731 = _4898.zw;
+            _5995 = _5162.zw;
         }
-        vec3 _4724 = vec3(_4652.x);
-        _5746 = mix(mix(vec3(unpackHalf2x16(_5725.x), unpackHalf2x16(_5725.y).x), vec3(unpackHalf2x16(_5727.x), unpackHalf2x16(_5727.y).x), _4724), mix(vec3(unpackHalf2x16(_5730.x), unpackHalf2x16(_5730.y).x), vec3(unpackHalf2x16(_5731.x), unpackHalf2x16(_5731.y).x), _4724), vec3(_4652.y));
+        vec3 _4988 = vec3(_4916.x);
+        _6010 = mix(mix(vec3(unpackHalf2x16(_5989.x), unpackHalf2x16(_5989.y).x), vec3(unpackHalf2x16(_5991.x), unpackHalf2x16(_5991.y).x), _4988), mix(vec3(unpackHalf2x16(_5994.x), unpackHalf2x16(_5994.y).x), vec3(unpackHalf2x16(_5995.x), unpackHalf2x16(_5995.y).x), _4988), vec3(_4916.y));
     }
     else
     {
-        int _3321 = int(acro_v3.y + 0.5);
-        int _5245 = _3321 + 3;
-        ivec2 _5250 = ivec2(_5245 & 1023, _5245 >> 10);
-        vec3 _5717;
-        if (unpackHalf2x16(texelFetch(acro_t2_25_s2_17, _5250, 0).y).y > 0.5)
+        int _3585 = int(acro_v3.y + 0.5);
+        int _5509 = _3585 + 3;
+        ivec2 _5514 = ivec2(_5509 & 1023, _5509 >> 10);
+        vec3 _5981;
+        if (unpackHalf2x16(texelFetch(acro_t2_25_s2_17, _5514, 0).y).y > 0.5)
         {
-            int _3331 = int(acro_v3.z + 0.5);
-            float _5266 = dot(uintBitsToFloat(texelFetch(acro_t2_25_s2_17, ivec2(_3331 & 1023, _3331 >> 10), 0)).xyz, _3279);
-            int _5268 = _3331 + 1;
-            float _5272 = dot(uintBitsToFloat(texelFetch(acro_t2_25_s2_17, ivec2(_5268 & 1023, _5268 >> 10), 0)).xyz, _3279);
-            int _5274 = _3331 + 2;
-            float _5278 = dot(uintBitsToFloat(texelFetch(acro_t2_25_s2_17, ivec2(_5274 & 1023, _5274 >> 10), 0)).xyz, _3279);
-            float _5335 = 1.09254801273345947265625 * _5266;
-            uvec4 _5404 = texelFetch(acro_t2_25_s2_17, ivec2(_3321 & 1023, _3321 >> 10), 0);
-            int _5409 = _3321 + 1;
-            uvec4 _5416 = texelFetch(acro_t2_25_s2_17, ivec2(_5409 & 1023, _5409 >> 10), 0);
-            int _5421 = _3321 + 2;
-            uvec4 _5428 = texelFetch(acro_t2_25_s2_17, ivec2(_5421 & 1023, _5421 >> 10), 0);
-            uvec4 _5440 = texelFetch(acro_t2_25_s2_17, _5250, 0);
-            vec2 _5446 = unpackHalf2x16(_5404.y);
-            vec2 _5455 = unpackHalf2x16(_5416.x);
-            vec2 _5464 = unpackHalf2x16(_5416.w);
-            vec2 _5473 = unpackHalf2x16(_5428.z);
-            vec3 _5561 = (((((((vec3(unpackHalf2x16(_5404.x), _5446.x) * 0.2820949852466583251953125) + (vec3(_5446.y, unpackHalf2x16(_5404.z)) * (0.48860299587249755859375 * _5272))) + (vec3(unpackHalf2x16(_5404.w), _5455.x) * (0.48860299587249755859375 * _5278))) + (vec3(_5455.y, unpackHalf2x16(_5416.y)) * (0.48860299587249755859375 * _5266))) + (vec3(unpackHalf2x16(_5416.z), _5464.x) * (_5335 * _5272))) + (vec3(_5464.y, unpackHalf2x16(_5428.x)) * ((1.09254801273345947265625 * _5272) * _5278))) + (vec3(unpackHalf2x16(_5428.y), _5473.x) * (0.3153919875621795654296875 * (((3.0 * _5278) * _5278) - 1.0)))) + (vec3(_5473.y, unpackHalf2x16(_5428.w)) * (_5335 * _5278));
-            _5717 = max(_5561 + (vec3(unpackHalf2x16(_5440.x), unpackHalf2x16(_5440.y).x) * (0.546274006366729736328125 * ((_5266 * _5266) - (_5272 * _5272)))), vec3(0.0));
+            int _3595 = int(acro_v3.z + 0.5);
+            float _5530 = dot(uintBitsToFloat(texelFetch(acro_t2_25_s2_17, ivec2(_3595 & 1023, _3595 >> 10), 0)).xyz, _3543);
+            int _5532 = _3595 + 1;
+            float _5536 = dot(uintBitsToFloat(texelFetch(acro_t2_25_s2_17, ivec2(_5532 & 1023, _5532 >> 10), 0)).xyz, _3543);
+            int _5538 = _3595 + 2;
+            float _5542 = dot(uintBitsToFloat(texelFetch(acro_t2_25_s2_17, ivec2(_5538 & 1023, _5538 >> 10), 0)).xyz, _3543);
+            float _5599 = 1.09254801273345947265625 * _5530;
+            uvec4 _5668 = texelFetch(acro_t2_25_s2_17, ivec2(_3585 & 1023, _3585 >> 10), 0);
+            int _5673 = _3585 + 1;
+            uvec4 _5680 = texelFetch(acro_t2_25_s2_17, ivec2(_5673 & 1023, _5673 >> 10), 0);
+            int _5685 = _3585 + 2;
+            uvec4 _5692 = texelFetch(acro_t2_25_s2_17, ivec2(_5685 & 1023, _5685 >> 10), 0);
+            uvec4 _5704 = texelFetch(acro_t2_25_s2_17, _5514, 0);
+            vec2 _5710 = unpackHalf2x16(_5668.y);
+            vec2 _5719 = unpackHalf2x16(_5680.x);
+            vec2 _5728 = unpackHalf2x16(_5680.w);
+            vec2 _5737 = unpackHalf2x16(_5692.z);
+            vec3 _5825 = (((((((vec3(unpackHalf2x16(_5668.x), _5710.x) * 0.2820949852466583251953125) + (vec3(_5710.y, unpackHalf2x16(_5668.z)) * (0.48860299587249755859375 * _5536))) + (vec3(unpackHalf2x16(_5668.w), _5719.x) * (0.48860299587249755859375 * _5542))) + (vec3(_5719.y, unpackHalf2x16(_5680.y)) * (0.48860299587249755859375 * _5530))) + (vec3(unpackHalf2x16(_5680.z), _5728.x) * (_5599 * _5536))) + (vec3(_5728.y, unpackHalf2x16(_5692.x)) * ((1.09254801273345947265625 * _5536) * _5542))) + (vec3(unpackHalf2x16(_5692.y), _5737.x) * (0.3153919875621795654296875 * (((3.0 * _5542) * _5542) - 1.0)))) + (vec3(_5737.y, unpackHalf2x16(_5692.w)) * (_5599 * _5542));
+            _5981 = max(_5825 + (vec3(unpackHalf2x16(_5704.x), unpackHalf2x16(_5704.y).x) * (0.546274006366729736328125 * ((_5530 * _5530) - (_5536 * _5536)))), vec3(0.0));
         }
         else
         {
-            _5717 = vec3(0.60000002384185791015625, 0.0, 0.0);
+            _5981 = vec3(0.60000002384185791015625, 0.0, 0.0);
         }
-        _5746 = _5717;
+        _6010 = _5981;
     }
-    _3347 = vec4(_5746, 1.0);
-    vec2 _5747;
+    _3611 = vec4(_6010, 1.0);
+    vec2 _6011;
     do
     {
         if (acro_v7.w <= 0.0)
         {
-            _5747 = vec2(0.0);
+            _6011 = vec2(0.0);
             break;
         }
-        _5747 = ((acro_v7.xy / vec2(acro_v7.w)) - (acro_v6.xy / vec2(acro_v6.w))) * vec2(0.5, -0.5);
+        _6011 = ((acro_v7.xy / vec2(acro_v7.w)) - (acro_v6.xy / vec2(acro_v6.w))) * vec2(0.5, -0.5);
         break;
     } while(false);
-    _3354 = _5747;
+    _3618 = _6011;
 }
 

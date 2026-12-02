@@ -4,6 +4,17 @@ Notable changes to Acro are listed here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+- `RenderQuality.shadowFilterTaps` and `shadowFilterSoftness`: the disk PCF used for sun and local-light shadows (low 4 taps over 1.5 texels, medium 8 / 2, high 12 / 2.5, ultra 16 / 3).
+- Demo scene `shadowface`: sun shadows on a face close-up (`SHADOWFACE_BUILD=<file.meshbuild>` for a mesh build figure such as the Realistic Human, camera, sun, split lambda and skin transmission from the environment).
+
+### Changed
+- Sun and local-light shadows filter with hardware comparison taps on a Vogel spiral turned per pixel by interleaved gradient noise instead of the 3x3 / 5x5 tent, so magnified shadow maps on close-ups no longer show stair steps. The first cascade gets the full radius; coarser ones keep about the same width in the world (at least one texel). The receiver normal offset grows with the filter's reach at grazing angles. Low quality goes from one bilinear tap to four.
+- `DirectionalLight.cascadeSplitLambda` defaults to 0.9 (was 0.75): with four cascades over 60 m the first covers about 1.8 m instead of 4 m (about 1.4 mm texels at 2048), the last is unchanged. Scenes that saved the old value keep it.
+
+### Fixed
+- Skin transmission from the sun lit up the whole shadow side of a face with a hard edge at the terminator: its thickness lookups used the cascade's depth bias (centimeters with the default light). They now compare without it, disk-filtered, and transmission only shows where the surface turns away from the light (N·L below 0.1, smoothly).
+
 ## [0.45.1] - 2026-12-01
 
 ### Added

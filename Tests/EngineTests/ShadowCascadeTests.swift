@@ -322,3 +322,36 @@ private func point(at position: Vec3, range: Float = 5, shadows: Bool = true) ->
     try world.setField("castsShadows", of: "SpotLight", for: spot, to: .bool(false))
     #expect(world.get(SpotLight.self, for: spot)?.castsShadows == false)
 }
+
+// MARK: Close-up filtering
+
+@Test func defaultSplitGivesCloseUpsMillimeterTexelsWithoutShrinkingTheLastCascade() throws {
+    // A face close-up: near plane 5 cm, the default light's 60 m of shadow.
+    let closeUp = Mat4.perspective(fovY: 40 * .pi / 180, aspect: 16 / 9, near: 0.05, far: 500)
+    let view = Mat4.lookAt(eye: Vec3(0.2, 1.6, -0.5), target: Vec3(0, 1.53, 0))
+    let sun = DirectionalLight()
+    func fit(_ lambda: Float) throws -> [ShadowCascades.Cascade] {
+        try #require(ShadowCascades.fit(view: view, projection: closeUp, maxDistance: sun.shadowExtent * 2, count: 4, lambda: lambda,
+                                        blend: sun.cascadeBlend, toLight: toLight, casterDistance: sun.shadowDistance, tileSize: 2048))
+    }
+    let now = try fit(sun.cascadeSplitLambda), before = try fit(0.75)
+    #expect(now[0].texelSize < 0.0016 && now[0].texelSize < before[0].texelSize * 0.5)
+    #expect(now[1].texelSize < before[1].texelSize && now[2].texelSize < before[2].texelSize)
+    #expect(abs(now[3].texelSize - before[3].texelSize) < before[3].texelSize * 0.01)
+}
+
+@Test func shadowUniformsCarryTheQualityFilter() throws {
+    let view = Mat4.lookAt(eye: Vec3(0, 2, 10), target: Vec3(0, 0, 0))
+    for quality in RenderQuality.allCases {
+        var lights: [PunctualLight] = []
+        let setup = try #require(ShadowSetup.build(
+            light: DirectionalLight(), toLight: toLight, focus: ShadowSetup.Focus(view: view, projection: projection, frustum: nil),
+            lights: &lights, items: [], quality: quality, showCascades: false))
+        #expect(setup.base.atlas.z == Float(quality.shadowFilterRadius))
+        #expect(setup.base.local.z == Float(quality.shadowFilterTaps) && setup.base.local.w == quality.shadowFilterSoftness)
+        // Every tap's reach (disk radius plus its own bilinear texel) stays inside the tile's margin.
+        #expect(quality.shadowFilterSoftness + 1 <= Float(ShadowCascades.marginTexels))
+    }
+    // Low stays cheap: a handful of taps.
+    #expect(RenderQuality.low.shadowFilterTaps <= 4)
+}
