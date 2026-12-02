@@ -6,6 +6,7 @@ import Foundation
 import EngineAssets
 import EngineCore
 import EnginePhysics
+import EngineRendering
 import EngineScene
 
 // Installs the gameplay systems a host runs while playing: interaction (InteractionSystem.swift),
@@ -28,8 +29,11 @@ public final class GameplaySystems {
     /// The "attributes" system: stats, modifiers and resource pools (EngineScene/Gameplay/Attributes.swift).
     public static let attributesSystemName = "attributes"
 
+    /// The "abilities" system: casting, cooldowns, projectiles, auras and pets (EngineScene/Gameplay/Abilities).
+    public static let abilitiesSystemName = "abilities"
+
     /// The system names `addGameplay` adds.
-    public static let systemNames = [attributesSystemName, InteractionSystem.systemName, InteractionSystem.devicesSystemName,
+    public static let systemNames = [attributesSystemName, abilitiesSystemName, InteractionSystem.systemName, InteractionSystem.devicesSystemName,
                                      CombatSystem.systemName, GameFeel.systemName]
 }
 
@@ -56,7 +60,8 @@ enum GameplayAttachment {
 
 extension World {
     /// Adds the gameplay systems: "attributes" (`.update`: recomputes changed stats, regenerates
-    /// resource pools, stat tables read from `assets`), "interaction" and "interaction.devices" (`.update`: focus,
+    /// resource pools, stat tables read from `assets`), "abilities" (`.update`: casts, cooldowns,
+    /// projectiles, auras and pets; `.ability` / `.aura` files read from `assets`), "interaction" and "interaction.devices" (`.update`: focus,
     /// prompts and uses from `input`; doors, levers and lids swinging), "combat" and "gameFeel"
     /// (`.lateUpdate`, after animation and ragdoll poses: hitboxes against hurtboxes, hit
     /// effects, camera shake). `assets` resolves effect VFX and sounds, `physics` gives impact
@@ -70,7 +75,13 @@ extension World {
         let systems = GameplaySystems(combat: CombatSystem(feel: feel, assets: assets, physics: physics, startingAfter: combat.lastSequence),
                                       interaction: InteractionSystem(input: input), feel: feel)
         useStatTables(from: assets)
+        useAbilities(from: assets)
+        abilities.petDrivenExternally = { pet, world in world.has(BehaviorTreeRunner.self, for: pet) }
         addSystem(GameplaySystems.attributesSystemName, stage: .update) { world in world.updateAttributes() }
+        addSystem(GameplaySystems.abilitiesSystemName, stage: .update) { world in
+            world.updateAbilities()
+            world.steerBehaviorTreePets()
+        }
         addSystem(InteractionSystem.systemName, stage: .update) { world in systems.interaction.update(world) }
         addSystem(InteractionSystem.devicesSystemName, stage: .update) { world in systems.interaction.updateDevices(world) }
         addSystem(CombatSystem.systemName, stage: .lateUpdate) { world in systems.combat.update(world) }
@@ -88,6 +99,16 @@ extension World {
         for name in GameplaySystems.systemNames { removeSystem(named: name) }
         GameplayAttachment.set(nil, for: self)
         resetTimeScale()
+    }
+
+    /// Points the `BehaviorTreeRunner` of every pet that has one at what it should attack, else its owner.
+    func steerBehaviorTreePets() {
+        var pets: [(Entity, Entity?)] = []
+        query(Pet.self, BehaviorTreeRunner.self) { entity, _, _ in pets.append((entity, petTarget(entity) ?? petOwner(entity))) }
+        for (pet, goal) in pets {
+            let ref = goal.flatMap { ensureID(of: $0) }.map { EntityRef($0) } ?? .none
+            modify(BehaviorTreeRunner.self, for: pet) { if $0.target != ref { $0.target = ref } }
+        }
     }
 
     /// The gameplay systems `addGameplay` installed, if any.
