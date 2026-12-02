@@ -171,6 +171,10 @@ public struct ItemDefinition: Codable, Equatable, Sendable {
     public var visual: String
     /// The bone the visual hangs on (empty: the slot's default, `ItemSlot.defaultBone`).
     public var bone: String
+    /// How it looks on a character with a `CharacterAppearance` (ItemLook.swift): body regions it
+    /// covers, the skinned shell over them, hiding hair, dye channels, per-race visuals, sheath.
+    /// Not in `init`'s parameters: set it after.
+    public var look = ItemLook()
 
     public init(id: String, name: String = "", description: String = "", icon: String = "", quality: ItemQuality = .common,
                 stackSize: Int = 1, slot: ItemSlot = .none, stats: [ItemStat] = [], useAbility: String = "", consumeOnUse: Bool = true,
@@ -200,7 +204,7 @@ public struct ItemDefinition: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, description, icon, quality, stackSize, slot, stats, useAbility, consumeOnUse, bind, unique, durability, sellPrice
-        case level, classes, requires, bagSlots, visual, bone
+        case level, classes, requires, bagSlots, visual, bone, look
     }
 
     public init(from decoder: any Decoder) throws {
@@ -212,6 +216,7 @@ public struct ItemDefinition: Codable, Equatable, Sendable {
                   durability: try c.value(.durability, d.durability), sellPrice: try c.value(.sellPrice, d.sellPrice), level: try c.value(.level, d.level),
                   classes: try c.value(.classes, d.classes), requires: try c.value(.requires, d.requires), bagSlots: try c.value(.bagSlots, d.bagSlots),
                   visual: try c.value(.visual, d.visual), bone: try c.value(.bone, d.bone))
+        look = try c.value(.look, ItemLook())
     }
 
     /// The name shown to players (the id when it has none).
@@ -238,6 +243,8 @@ public struct ItemDefinition: Codable, Equatable, Sendable {
             do { _ = try StatFormula(requires) } catch { result.append("requires: \(error)") }
         }
         if !visual.isEmpty, !isEquippable { result.append("it has a visual but can't be equipped") }
+        if look != ItemLook(), !isEquippable { result.append("it has a look (covers, shell, dye, visuals, sheath) but can't be equipped") }
+        if isEquippable { result += look.problems(slot: slot) }
         return result
     }
 }

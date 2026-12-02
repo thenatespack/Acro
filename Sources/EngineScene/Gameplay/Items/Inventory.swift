@@ -281,31 +281,71 @@ public struct EquippedVisual: Codable, Equatable, Hashable, Sendable {
     public var visual: String
     public var bone: String
     public var quality: ItemQuality
+    /// How it looks on an appearance-built character (`ItemLook`), dye colors resolved with the
+    /// instance's `dye.<channel>` properties.
+    public var look: ItemLook
 
-    public init(slot: String, item: String, visual: String = "", bone: String = "", quality: ItemQuality = .common) {
+    public init(slot: String, item: String, visual: String = "", bone: String = "", quality: ItemQuality = .common, look: ItemLook = ItemLook()) {
         self.slot = slot
         self.item = item
         self.visual = visual
         self.bone = bone
         self.quality = quality
+        self.look = look
+    }
+
+    private enum CodingKeys: String, CodingKey { case slot, item, visual, bone, quality, look }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(slot: try c.value(.slot, ""), item: try c.value(.item, ""), visual: try c.value(.visual, ""), bone: try c.value(.bone, ""),
+                  quality: try c.value(.quality, .common), look: try c.value(.look, ItemLook()))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(slot, forKey: .slot)
+        try c.encode(item, forKey: .item)
+        try c.encode(visual, forKey: .visual)
+        try c.encode(bone, forKey: .bone)
+        try c.encode(quality, forKey: .quality)
+        if look != ItemLook() { try c.encode(look, forKey: .look) }
+    }
+
+    /// The item slot kind of its equipment slot ("mainHand" → mainHand, "finger1" → finger).
+    public var slotKind: ItemSlot {
+        if let kind = ItemSlot(rawValue: slot) { return kind }
+        if slot.hasPrefix("finger") { return .finger }
+        if slot.hasPrefix("trinket") { return .trinket }
+        if slot.hasPrefix("bag") { return .bag }
+        return .none
     }
 }
 
 /// What other players see of a character's equipment: item ids and visuals by slot. The server
 /// writes it from the `Inventory`; replicate it to everyone (list it in `Replicated.components`).
-/// The "items" system attaches the visuals to the character's bones (`ItemState.attachVisual`).
+/// The "appearance" system (Engine) dresses characters that have a `CharacterAppearance` with
+/// it; on other characters the "items" system attaches the visuals to their bones
+/// (`ItemState.attachVisual`).
 public struct EquipmentVisuals: ReplicationScoped, Equatable, Sendable {
     public static let componentName = "EquipmentVisuals"
     public static let replicationAudience = ReplicationAudience.everyone
     public var items: [EquippedVisual]
+    /// Weapons in hand; false: sheathed on the back or at the hip. The server sets it from
+    /// combat (`isInCombat`, from targeting and threat) unless `ItemState.sheathing` overrides it.
+    public var drawn: Bool
 
-    public init(items: [EquippedVisual] = []) { self.items = items }
+    public init(items: [EquippedVisual] = [], drawn: Bool = false) {
+        self.items = items
+        self.drawn = drawn
+    }
 
-    private enum CodingKeys: String, CodingKey { case items }
+    private enum CodingKeys: String, CodingKey { case items, drawn }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         items = try c.value(.items, [])
+        drawn = try c.value(.drawn, false)
     }
 
     public func item(in slot: String) -> EquippedVisual? { items.first { $0.slot == slot } }

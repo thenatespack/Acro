@@ -89,6 +89,9 @@ public final class ItemState {
     /// Shows an equipped item on a character: returns the entity it made (a `.meshbuild` on a
     /// bone; EngineAssets installs one with `World.useItemTables`). Detaching despawns it.
     public var attachVisual: ((World, Entity, EquippedVisual) -> Entity?)?
+    /// Weapons drawn (true) or sheathed (false) whatever the combat state, per character; a
+    /// character not listed draws in combat (`World.isInCombat`) and sheathes out of it.
+    public var sheathing: [Entity: Bool] = [:]
     /// Changed inventories since `takeChanged()` (the net server sends them to their owners).
     public private(set) var changed: Set<Entity> = []
     public private(set) var log: [ItemLogEntry] = []
@@ -579,9 +582,34 @@ extension World {
         for slot in inventory.allEquipmentSlots {
             guard let item = inventory.equipment[slot] else { continue }
             let d = items.definition(item.item, table: inventory.table)
-            visuals.append(EquippedVisual(slot: slot, item: item.item, visual: d?.visual ?? "", bone: d?.visualBone ?? "", quality: d?.quality ?? .common))
+            var look = d?.look ?? ItemLook()
+            look.dye = look.dyeColors(properties: item.properties)
+            visuals.append(EquippedVisual(slot: slot, item: item.item, visual: d?.visual ?? "", bone: d?.visualBone ?? "", quality: d?.quality ?? .common,
+                                          look: look))
         }
         return EquipmentVisuals(items: visuals)
+    }
+
+    /// Draws (`true`) or sheathes (`false`) `entity`'s weapons whatever its combat state; nil
+    /// returns to drawing them in combat only. The server's "items" system applies it to
+    /// `EquipmentVisuals.drawn`.
+    public func setWeaponsDrawn(_ entity: Entity, _ drawn: Bool?) {
+        items.sheathing[entity] = drawn
+        updateWeaponsDrawn()
+    }
+
+    /// Sets each character's `EquipmentVisuals.drawn`: its `sheathing` override, else whether it
+    /// is in combat. Authority only.
+    func updateWeaponsDrawn() {
+        let state = items
+        guard state.isAuthority else { return }
+        var changes: [(Entity, Bool)] = []
+        query(EquipmentVisuals.self) { entity, visuals in
+            let drawn = state.sheathing[entity] ?? isInCombat(entity)
+            if visuals.drawn != drawn { changes.append((entity, drawn)) }
+        }
+        for (entity, drawn) in changes { modify(EquipmentVisuals.self, for: entity) { $0.drawn = drawn } }
+        for entity in state.sheathing.keys where !isAlive(entity) { state.sheathing[entity] = nil }
     }
 
     /// Makes `entity`'s item stat modifiers and `EquipmentVisuals` match `inventory`.
@@ -597,8 +625,10 @@ extension World {
                 }
             }
         }
-        let visuals = equipmentVisuals(inventory)
-        if get(EquipmentVisuals.self, for: entity) != visuals { add(visuals, to: entity) }
+        var visuals = equipmentVisuals(inventory)
+        let current = get(EquipmentVisuals.self, for: entity)
+        visuals.drawn = current?.drawn ?? false
+        if current != visuals { add(visuals, to: entity) }
     }
 
     // MARK: The "items" system
@@ -613,14 +643,18 @@ extension World {
             applyEquipment(of: entity, inventory)
         }
         for entity in state.synced.keys where !isAlive(entity) || !has(Inventory.self, for: entity) { state.synced[entity] = nil }
+        updateWeaponsDrawn()
         updateEquipmentAttachments()
     }
 
-    /// Attaches and detaches equipment visuals (`items.attachVisual`) to match each entity's `EquipmentVisuals`.
+    /// Attaches and detaches equipment visuals (`items.attachVisual`) to match each entity's
+    /// `EquipmentVisuals`. Characters with a `CharacterAppearance` are left to the "appearance"
+    /// system, which dresses them itself (covered regions, shells, sheathed weapons).
     public func updateEquipmentAttachments() {
         let state = items
         var wanted: [Entity: [String: EquippedVisual]] = [:]
         query(EquipmentVisuals.self) { entity, visuals in
+            guard !has(CharacterAppearance.self, for: entity) else { return }
             wanted[entity] = Dictionary(visuals.items.filter { !$0.visual.isEmpty }.map { ($0.slot, $0) }, uniquingKeysWith: { a, _ in a })
         }
         for (entity, attached) in state.attached {
