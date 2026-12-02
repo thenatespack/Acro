@@ -4,6 +4,12 @@ Notable changes to Acro are listed here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+- Skin, lips and eye looks for mesh build parts (importer version 18; every key optional, files without them build byte-identically): `look: "skin"` / `"lips"` give a part the engine's skin shading (subsurface scattering, two specular lobes, pores; transmission through thin parts when set) and `look: "eye"` turns a sphere into an eyeball drawn by the eye shader (refracted iris, pupil, limbal ring, veined sclera, glint) looking down the part's -Z, with no `.material` asset. Inline settings: `skin` {style realistic | stylized, tone, subsurface, radius, falloff, transmission, roughness, pores, poreScale, sheen} and `eye` {iris (a name or [r, g, b]), irisSize, pupilSize, limbalRing, sclera, veins, irisDepth}; mirror copies of eyes keep a valid eye frame. `MeshBuildSkin`, `MeshBuildEye`, `MeshBuildEyeColor`, `MeshBuildSurfaceLook`, `MeshBuildPart.skin` / `eye` / `surfaceLook`. The Mesh Builder's Look picker lists Skin, Lips and Eye with Skin style / Subsurface / Pores and Iris / Pupil rows.
+
+### Changed
+- The Realistic Human Mesh Builder example uses the skin look on its head, ears and arms, the lips look on its lips and the eye look for its eyes (one sphere each instead of stacked eyeball, iris, pupil and cornea spheres).
+
 ## [0.45.1] - 2026-12-01
 
 ### Added

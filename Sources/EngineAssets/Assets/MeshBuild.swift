@@ -162,6 +162,11 @@ public struct MeshBuildPart: Codable, Equatable, Sendable {
     public var wear: Float?
     /// The part axis the look's grain runs along (default: Y for round shapes, else the longest side).
     public var grain: MeshBuildAxis?
+    /// Skin settings for `look: "skin"` / `"lips"` (EngineMeshBuild/MeshBuildSkinLooks.swift); alone it implies `look: "skin"`.
+    /// Not in `init`'s parameters: set it after.
+    public var skin: MeshBuildSkin? = nil
+    /// Eye settings for `look: "eye"` on a sphere; alone it implies `look: "eye"`. Not in `init`'s parameters: set it after.
+    public var eye: MeshBuildEye? = nil
     /// Not in the file: the signs (±1 per axis) the mesh is reflected by, set on mirror copies by
     /// `MeshBuild.expansion()`; `geometry()` applies it.
     public var reflection = Vec3(1, 1, 1)
@@ -274,7 +279,7 @@ public struct MeshBuildPart: Codable, Equatable, Sendable {
          "axis": FieldHints(hidden: true), "deform": FieldHints(hidden: true), "subdivide": FieldHints(hidden: true),
          // Edited in the Mesh Builder's own Look rows.
          "look": FieldHints(hidden: true), "lookScale": FieldHints(hidden: true), "wear": FieldHints(hidden: true),
-         "grain": FieldHints(hidden: true),
+         "grain": FieldHints(hidden: true), "skin": FieldHints(hidden: true), "eye": FieldHints(hidden: true),
          // Foliage and ribbons: edited in the Mesh Builder's own Foliage rows.
          "cardSize": FieldHints(hidden: true), "count": FieldHints(hidden: true), "density": FieldHints(hidden: true),
          "seed": FieldHints(hidden: true), "on": FieldHints(hidden: true), "along": FieldHints(hidden: true),
@@ -347,7 +352,7 @@ public struct MeshBuildPart: Codable, Equatable, Sendable {
         // Curves and deformers.
         case path, radius, radii, closed, straight, sections, axis, deform, subdivide
         // Looks.
-        case look, lookScale, wear, grain
+        case look, lookScale, wear, grain, skin, eye
         // Foliage and ribbons.
         case cardSize, count, density, seed, on, along, open, ribbon
         // Fur and hair (GroomBuild.swift).
@@ -402,6 +407,9 @@ public struct MeshBuildPart: Codable, Equatable, Sendable {
                   lookScale: (try? c.decodeIfPresent(Float.self, forKey: .lookScale)) ?? nil,
                   wear: (try? c.decodeIfPresent(Float.self, forKey: .wear)) ?? nil,
                   grain: (try? c.decodeIfPresent(MeshBuildAxis.self, forKey: .grain)) ?? nil)
+        // Skin and eye looks: lenient.
+        skin = (try? c.decodeIfPresent(MeshBuildSkin.self, forKey: .skin)) ?? nil
+        eye = (try? c.decodeIfPresent(MeshBuildEye.self, forKey: .eye)) ?? nil
         // Sculpt fields (MeshBuildSculpt.swift).
         blend = try c.decodeIfPresent(MeshBuildBlend.self, forKey: .blend)
         smooth = try c.decodeIfPresent(Float.self, forKey: .smooth)

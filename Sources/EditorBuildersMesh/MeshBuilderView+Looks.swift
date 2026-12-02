@@ -3,12 +3,12 @@ import Engine
 import Foundation
 
 // The Mesh Builder's Look rows: a look picker (a dropdown plus a palette of swatches in each
-// look's own average color), a wear slider, the look's tile size and grain direction; and the
-// model's baked ambient occlusion switch.
+// look's own average color), a wear slider, the look's tile size and grain direction; the skin,
+// lips and eye looks' own rows (MeshBuildSkinLooks.swift); and the model's baked ambient occlusion switch.
 
 extension MeshBuilderView {
-    /// The look picker's options: "None" then every look's title.
-    static var lookOptions: [String] { ["None"] + MeshBuildLook.allCases.map(\.title) }
+    /// The look picker's options: "None", every texture look's title, then the skin, lips and eye looks.
+    static var lookOptions: [String] { ["None"] + MeshBuildLook.allCases.map(\.title) + MeshBuildSurfaceLook.allCases.map(\.title) }
 
     func addLookSection(for part: MeshBuildPart) {
         guard part.shape != .group, part.shape != .foliage, part.leafLook == nil else { return }  // leaf looks: MeshBuilderView+Foliage.swift
@@ -16,9 +16,22 @@ extension MeshBuilderView {
         view.addChild(Separator())
         view.addChild(Label("Look", role: .secondary))
         let current = part.resolvedLook
-        let selected = current.flatMap { MeshBuildLook.allCases.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+        let surface = part.surfaceLook
+        let looks = MeshBuildLook.allCases
+        let selected = current.flatMap { looks.firstIndex(of: $0) }.map { $0 + 1 }
+            ?? surface.flatMap { MeshBuildSurfaceLook.allCases.firstIndex(of: $0) }.map { $0 + 1 + looks.count } ?? 0
         let picker = Dropdown(options: Self.lookOptions, selectedIndex: selected, name: "meshBuildLook") { [unowned self] index in
-            editPart(name, label: "Part Look") { p in p.look = index == 0 ? nil : MeshBuildLook.allCases[index - 1].rawValue }
+            editPart(name, label: "Part Look") { p in
+                if index == 0 {
+                    p.look = nil
+                    p.skin = nil
+                    p.eye = nil
+                } else if index <= looks.count {
+                    p.look = looks[index - 1].rawValue
+                } else {
+                    p.look = MeshBuildSurfaceLook.allCases[index - 1 - looks.count].rawValue
+                }
+            }
         }
         picker.command = MeshBuildEditCommand.id.rawValue
         picker.tooltip = "A realistic surface from generated textures; the part's color tints it (keep the default color for the look's own)"
@@ -34,8 +47,12 @@ extension MeshBuilderView {
             palette.addChild(chip)
         }
         view.addChild(palette)
-        if let look = part.look, current == nil, !look.trimmingCharacters(in: .whitespaces).isEmpty {
+        if let look = part.look, current == nil, surface == nil, !look.trimmingCharacters(in: .whitespaces).isEmpty {
             view.addChild(note("Unknown look '\(look)'. Pick one above."))
+        }
+        if let surface {
+            addSurfaceLookRows(surface, for: part)
+            return
         }
         guard let look = current else { return }
 
@@ -82,6 +99,83 @@ extension MeshBuilderView {
         grain.tooltip = "The part axis the grain, brushing or planks run along (Auto: Y for round shapes, else the longest side)"
         grain.style.grow = 1
         view.addChild(HStack(spacing: 6, [rowLabel("Grain"), grain]))
+    }
+
+    /// The skin and lips looks' style, subsurface and pores rows; the eye look's iris and pupil rows.
+    func addSurfaceLookRows(_ surface: MeshBuildSurfaceLook, for part: MeshBuildPart) {
+        let name = part.name
+        func slider(_ label: String, value: Float, range: ClosedRange<Float>, id: String, tooltip: String,
+                    _ set: @escaping (inout MeshBuildPart, Float) -> Void) {
+            let caption = Label(String(format: "%.2f", value), role: .caption, name: id + "Value")
+            let slider = Slider(value: value, in: range, step: 0, name: id)
+            slider.style.grow = 1
+            slider.tooltip = tooltip
+            slider.accessibilityLabel = label
+            var dragging = false
+            let commit: (Float) -> Void = { [unowned self] v in
+                editPart(name, label: "Part \(label)") { set(&$0, (v * 100).rounded() / 100) }
+            }
+            slider.onEditBegan = { dragging = true }
+            slider.onChange = { v in
+                caption.text = String(format: "%.2f", v)
+                if !dragging { commit(v) }
+            }
+            slider.onEditEnded = { [unowned slider] in
+                dragging = false
+                commit(slider.value)
+            }
+            view.addChild(HStack(spacing: 6, [rowLabel(label), slider, caption]))
+        }
+        switch surface {
+        case .skin, .lips:
+            let styles = ["Realistic", "Stylized"]
+            let style = Dropdown(options: styles, selectedIndex: part.skinIsStylized ? 1 : 0, name: "meshBuildSkinStyle") {
+                [unowned self] index in
+                editPart(name, label: "Skin Style") { p in
+                    var skin = p.skin ?? MeshBuildSkin()
+                    skin.style = index == 0 ? nil : "stylized"
+                    p.skin = skin == MeshBuildSkin() ? nil : skin
+                }
+            }
+            style.command = MeshBuildEditCommand.id.rawValue
+            style.tooltip = "Realistic: light scattering under the skin, pores and an oily sheen; stylized: soft, little scattering, no pores"
+            style.style.grow = 1
+            view.addChild(HStack(spacing: 6, [rowLabel("Skin style"), style]))
+            let preset = MeshBuildSkinPreset.of(lips: surface == .lips, stylized: part.skinIsStylized)
+            slider("Subsurface", value: part.skin?.subsurface ?? preset.subsurface, range: 0...2, id: "meshBuildSkinSubsurface",
+                   tooltip: "How much light scatters under the surface (1: real skin)") { p, v in
+                var skin = p.skin ?? MeshBuildSkin()
+                skin.subsurface = v
+                p.skin = skin
+            }
+            slider("Pores", value: part.skin?.pores ?? preset.pores, range: 0...1, id: "meshBuildSkinPores",
+                   tooltip: "Pore and fine-crease bumps") { p, v in
+                var skin = p.skin ?? MeshBuildSkin()
+                skin.pores = v
+                p.skin = skin
+            }
+        case .eye:
+            let irises = ["Blue", "Green", "Hazel", "Brown", "Grey"]
+            let current = part.eye?.iris?.name.flatMap { n in irises.firstIndex { $0.lowercased() == n.lowercased() } } ?? 0
+            let iris = Dropdown(options: irises, selectedIndex: current, name: "meshBuildEyeIris") { [unowned self] index in
+                editPart(name, label: "Eye Iris") { p in
+                    var eye = p.eye ?? MeshBuildEye()
+                    eye.iris = index == 0 ? nil : MeshBuildEyeColor(name: irises[index].lowercased())
+                    p.eye = eye == MeshBuildEye() ? nil : eye
+                }
+            }
+            iris.command = MeshBuildEditCommand.id.rawValue
+            iris.tooltip = "The iris color (the file also takes [r, g, b])"
+            iris.style.grow = 1
+            view.addChild(HStack(spacing: 6, [rowLabel("Iris"), iris]))
+            slider("Pupil", value: part.eye?.pupilSize ?? MaterialEye().pupilSize, range: 0.1...0.8, id: "meshBuildEyePupil",
+                   tooltip: "Pupil radius over the iris radius") { p, v in
+                var eye = p.eye ?? MeshBuildEye()
+                eye.pupilSize = v
+                p.eye = eye
+            }
+            if part.shape != .sphere { view.addChild(note("The eye look needs a sphere part; its iris faces the part's -Z.")) }
+        }
     }
 
     /// The model-wide switch for baked ambient occlusion.

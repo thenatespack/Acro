@@ -57,7 +57,17 @@ public enum EditorMeshBuildCommands {
         file's ao (default false; the examples set true) bakes ambient occlusion, darkening parts where they meet; it \
         tessellates every mesh (to about 30k triangles a model), so leave it off for simple or repeated pieces. Use looks for anything meant \
         to look real. Example: {"name": "Lid", "shape": "box", "size": [0.8, 0.05, 0.6], "look": "planks", "wear": 0.4}, \
-        {"name": "Hinge", "look": "paintedMetal", "color": [0.1, 0.1, 0.1], "wear": 0.6}.
+        {"name": "Hinge", "look": "paintedMetal", "color": [0.1, 0.1, 0.1], "wear": 0.6}. \
+        Skin and eyes (no textures; the engine's skin and eye shading): look "skin" (subsurface scattering, \
+        two specular lobes, pores; transmission 0-1 lets light through thin parts, off by default) and "lips" (smoother, glossier, a rose tint of the tone), with \
+        an optional skin {style realistic|stylized (soft: little scattering, no pores), tone \
+        pale|light|medium|tan|brown|deep (used while color is left out; else color is the skin color), subsurface 0-2 \
+        (1 real skin), radius m (0.008), falloff [r,g,b], transmission 0-1, roughness, pores 0-1, poreScale per m, \
+        sheen 0-1}; look "eye" on a sphere: an eyeball whose iris faces the part's -Z (rotate the part to aim it), \
+        with an optional eye {iris blue|green|hazel|brown|grey or [r,g,b], irisSize (0.5 of the radius), pupilSize \
+        (0.36 of the iris), limbalRing 0-1, sclera [r,g,b], veins 0-1, irisDepth}; it draws the iris, pupil, cornea and \
+        glint itself. Example: {"name": "Face", "shape": "cage", "look": "skin", "color": [0.8, 0.6, 0.49]}, {"name": \
+        "Eye Left", "shape": "sphere", "size": [0.024, 0.024, 0.024], "look": "eye", "eye": {"iris": "brown"}}.
         """
 
     /// The `mirror` / `repeat` part keys (appended to `formatDoc`).

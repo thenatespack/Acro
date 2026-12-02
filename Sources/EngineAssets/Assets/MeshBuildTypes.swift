@@ -368,3 +368,127 @@ public struct MeshBuildFoliageTarget: Equatable, Sendable {
 
     package init(name: String) { self.name = name }
 }
+
+// MARK: - Skin and eye looks (EngineMeshBuild/MeshBuildSkinLooks.swift)
+
+/// A `look: "skin"` or `"lips"` part's skin settings (the engine's skin shading, MaterialSkin.swift):
+/// every key optional, unset keys take the preset's value.
+public struct MeshBuildSkin: Codable, Equatable, Sendable {
+    /// `"realistic"` (default: full subsurface, pores, two specular lobes) or `"stylized"` (soft:
+    /// little subsurface, no pores).
+    public var style: String?
+    /// A skin tone (pale, light, medium, tan, brown, deep) used while the part keeps the default `color`.
+    public var tone: String?
+    /// 0 none ... 1 real skin ... 2 a lot: how much light scatters under the surface.
+    public var subsurface: Float?
+    /// How far the light spreads under the surface, meters.
+    public var radius: Float?
+    /// How far red, green and blue travel relative to `radius`.
+    public var falloff: Vec3?
+    /// 0...1: light through thin parts lit from behind (ears, nostrils, fingers).
+    public var transmission: Float?
+    /// The surface's roughness (overrides the part's `roughness`).
+    public var roughness: Float?
+    /// 0...1: strength of the pore and fine-crease bumps.
+    public var pores: Float?
+    /// Pores per meter.
+    public var poreScale: Float?
+    /// 0...1: weight of the broad second specular lobe (the oily sheen).
+    public var sheen: Float?
+
+    public init(style: String? = nil, tone: String? = nil, subsurface: Float? = nil, radius: Float? = nil, falloff: Vec3? = nil,
+                transmission: Float? = nil, roughness: Float? = nil, pores: Float? = nil, poreScale: Float? = nil, sheen: Float? = nil) {
+        self.style = style
+        self.tone = tone
+        self.subsurface = subsurface
+        self.radius = radius
+        self.falloff = falloff
+        self.transmission = transmission
+        self.roughness = roughness
+        self.pores = pores
+        self.poreScale = poreScale
+        self.sheen = sheen
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case style, tone, subsurface, radius, falloff, transmission, roughness, pores, poreScale, sheen
+    }
+
+    /// Lenient: a value of the wrong type reads as unset.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(style: (try? c.decodeIfPresent(String.self, forKey: .style)) ?? nil,
+                  tone: (try? c.decodeIfPresent(String.self, forKey: .tone)) ?? nil,
+                  subsurface: (try? c.decodeIfPresent(Float.self, forKey: .subsurface)) ?? nil,
+                  radius: (try? c.decodeIfPresent(Float.self, forKey: .radius)) ?? nil,
+                  falloff: (try? c.decodeIfPresent(Vec3.self, forKey: .falloff)) ?? nil,
+                  transmission: (try? c.decodeIfPresent(Float.self, forKey: .transmission)) ?? nil,
+                  roughness: (try? c.decodeIfPresent(Float.self, forKey: .roughness)) ?? nil,
+                  pores: (try? c.decodeIfPresent(Float.self, forKey: .pores)) ?? nil,
+                  poreScale: (try? c.decodeIfPresent(Float.self, forKey: .poreScale)) ?? nil,
+                  sheen: (try? c.decodeIfPresent(Float.self, forKey: .sheen)) ?? nil)
+    }
+}
+
+/// An eye color: a name (`"blue"`, `"brown"`…) or `[r, g, b]` 0-1 sRGB.
+public struct MeshBuildEyeColor: Codable, Equatable, Sendable {
+    public var name: String?
+    public var color: Vec3?
+
+    public init(name: String) { self.name = name }
+    public init(_ color: Vec3) { self.color = color }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let name = try? c.decode(String.self) { self.name = name } else { color = try c.decode(Vec3.self) }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.singleValueContainer()
+        if let name { try c.encode(name) } else { try c.encode(color ?? .zero) }
+    }
+}
+
+/// A `look: "eye"` part's eye settings (the engine's eye shading on a sphere, the iris facing the
+/// part's -Z): every key optional.
+public struct MeshBuildEye: Codable, Equatable, Sendable {
+    /// Iris color: blue (default), green, hazel, brown, grey, or [r, g, b] sRGB.
+    public var iris: MeshBuildEyeColor?
+    /// Iris radius over the eyeball's radius (about 0.5).
+    public var irisSize: Float?
+    /// Pupil radius over the iris radius (0.2 bright light ... 0.6 dark).
+    public var pupilSize: Float?
+    /// 0...1: how dark the ring at the iris's edge is.
+    public var limbalRing: Float?
+    /// The white's color, [r, g, b] sRGB.
+    public var sclera: Vec3?
+    /// 0...1: red veins toward the corners.
+    public var veins: Float?
+    /// How deep the iris sits under the cornea, in eyeball radii (the parallax as the eye turns).
+    public var irisDepth: Float?
+
+    public init(iris: MeshBuildEyeColor? = nil, irisSize: Float? = nil, pupilSize: Float? = nil, limbalRing: Float? = nil,
+                sclera: Vec3? = nil, veins: Float? = nil, irisDepth: Float? = nil) {
+        self.iris = iris
+        self.irisSize = irisSize
+        self.pupilSize = pupilSize
+        self.limbalRing = limbalRing
+        self.sclera = sclera
+        self.veins = veins
+        self.irisDepth = irisDepth
+    }
+
+    private enum CodingKeys: String, CodingKey { case iris, irisSize, pupilSize, limbalRing, sclera, veins, irisDepth }
+
+    /// Lenient: a value of the wrong type reads as unset.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(iris: (try? c.decodeIfPresent(MeshBuildEyeColor.self, forKey: .iris)) ?? nil,
+                  irisSize: (try? c.decodeIfPresent(Float.self, forKey: .irisSize)) ?? nil,
+                  pupilSize: (try? c.decodeIfPresent(Float.self, forKey: .pupilSize)) ?? nil,
+                  limbalRing: (try? c.decodeIfPresent(Float.self, forKey: .limbalRing)) ?? nil,
+                  sclera: (try? c.decodeIfPresent(Vec3.self, forKey: .sclera)) ?? nil,
+                  veins: (try? c.decodeIfPresent(Float.self, forKey: .veins)) ?? nil,
+                  irisDepth: (try? c.decodeIfPresent(Float.self, forKey: .irisDepth)) ?? nil)
+    }
+}
