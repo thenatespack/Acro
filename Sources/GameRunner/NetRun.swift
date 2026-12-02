@@ -85,7 +85,15 @@ enum NetRun {
     // MARK: Server
 
     static func runServer(module: GameModule, sceneURL: URL?, options: NetRunOptions) throws -> Int32 {
+        if let host = options.server.instanceHostID { return try runInstanceHost(module: module, sceneURL: sceneURL, options: options, hostID: host) }
         let world = try makeWorld(module: module, sceneURL: sceneURL)
+        #if canImport(AcroBotKit)
+        if loadWorldOptions != nil, sceneURL == nil, let path = options.server.worldConfigPath,
+           let instances = (try? ZoneWorldConfig.load(path: path))?.instances {
+            // The load-test world of a world with the proof's instanced maps: their portals.
+            InstanceProofContent.addPortals(to: world, instances: instances)
+        }
+        #endif
         // Headless: no hit stop (it froze the whole zone), poses only for gameplay, sleeping far trees.
         world.allowsHitStop = false
         world.animationPoses = .gameplay
@@ -106,6 +114,44 @@ enum NetRun {
                                      protocolVersion: module.netProtocolVersion ?? 1, registerMessages: module.registerServerMessages,
                                      gameplay: module.gameplayServerConfiguration(), assets: { assets })
         return try server.run()
+    }
+
+    // MARK: Instance hosts
+
+    /// `--world <file> --instance-host <id>` (ACRO_NEEDS 17): a process of instances (InstanceHost.swift).
+    static func runInstanceHost(module: GameModule, sceneURL: URL?, options: NetRunOptions, hostID: String) throws -> Int32 {
+        var serverOptions = options.server
+        guard let path = serverOptions.worldConfigPath else { throw NetRunError("--instance-host needs --world <world.json>") }
+        let config = try ZoneWorldConfig.load(path: path)
+        let log = ServerLog(format: serverOptions.logFormat)
+        log.captureEngineLog()
+        if let duration = options.duration { serverOptions.duration = duration }
+        guard let url = GameplayStores.databaseURL(options: serverOptions), let opener = ZoneServer.socialBusOpener else {
+            throw NetRunError("an instance host needs the realm's database (--database or ACRO_DATABASE_URL)")
+        }
+        let bus = try opener(url, InstanceNames.hostNode(hostID), log)
+        guard let stores = try GameplayStores.make(options: serverOptions, saves: SaveGames(app: serverOptions.saveApp), log: log) else {
+            throw NetRunError("the instance host's stores didn't open")
+        }
+        let scenes = InstanceHost.sceneWorld(configPath: path)
+        let tickRate = serverOptions.tickRate
+        let factory: (InstanceDefinition) throws -> World = { definition in
+            #if canImport(AcroBotKit)
+            if let world = InstanceProofContent.makeWorld(definition, tickRate: tickRate) { return world }
+            #endif
+            let world = try scenes(definition)
+            world.behaviorLOD = BehaviorLODSettings()
+            for warning in module.addSystems(to: world, context: GameContext(input: Input())) { log.warning("game.systems", ["message": .string(warning)]) }
+            return world
+        }
+        let host = try InstanceHost(id: hostID, config: config, configPath: path, dedicated: serverOptions.instanceDedicated, port: serverOptions.instancePort,
+                                    options: serverOptions, bus: bus, stores: stores, log: log, worldFactory: factory)
+        host.protocolVersion = module.netProtocolVersion ?? 1
+        host.registerMessages = module.registerServerMessages
+        host.gameplay = module.gameplayServerConfiguration()
+        let assets = sceneURL.flatMap { ScenePlayback.projectAssets(containing: $0) }
+        host.assets = { assets }
+        return try host.run()
     }
 
     // MARK: Client

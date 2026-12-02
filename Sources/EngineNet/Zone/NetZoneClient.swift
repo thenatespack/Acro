@@ -51,6 +51,8 @@ public final class NetZoneClient {
         public var standbysDropped = 0
         /// Client time of the last switch.
         public var lastSwitchTime: Double = 0
+        /// Redirects into or out of an instance (the world was cleared).
+        public var mapChanges = 0
     }
     public private(set) var stats = Stats()
 
@@ -133,7 +135,13 @@ public final class NetZoneClient {
         standby?.client.disconnect()
         standby = nil
         client.disconnect()
-        next.takeOver(from: client)
+        if Self.isOtherMap(self.zone, zone) {
+            // Into or out of an instance (ACRO_NEEDS 17): another scene, nothing carries over.
+            client.forgetAppliedEntities()
+            stats.mapChanges += 1
+        } else {
+            next.takeOver(from: client)
+        }
         client = next
         messages.rebind(to: next, verified: false)
         self.zone = zone
@@ -179,6 +187,12 @@ public final class NetZoneClient {
         } catch {
             EngineLog.warning("zone standby to \(offer.zone) failed: \(error)", category: "net")
         }
+    }
+
+    /// Whether moving from zone `a` to `b` changes the scene: into or out of an instance, or between instances.
+    static func isOtherMap(_ a: String?, _ b: String?) -> Bool {
+        let ia = a.flatMap { InstanceNames.instance(ofZone: $0) }, ib = b.flatMap { InstanceNames.instance(ofZone: $0) }
+        return (ia != nil || ib != nil) && ia != ib
     }
 
     private func receive(_ redirect: ZoneRedirect) {

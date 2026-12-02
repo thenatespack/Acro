@@ -218,6 +218,8 @@ public enum MobEventKind: String, Codable, Sendable, CaseIterable {
     case encounterWipe
     /// Encounter `entity`'s boss died.
     case encounterWon
+    /// Encounter `entity`'s boss (`other`) enraged, `value` seconds after the pull.
+    case encounterEnrage
 }
 
 public struct MobEvent: Equatable, Sendable {
@@ -301,6 +303,8 @@ public final class MobState {
     public var lastSequence: Int { nextSequence - 1 }
     var spawners: [Entity: SpawnerRuntime] = [:]
     var encounters: [Entity: EncounterRuntime] = [:]
+    /// Units dealing more (or less) damage: an enraged boss's multiplier (`EncounterArea.enrage`).
+    public var damageMultipliers: [Entity: Float] = [:]
     /// When a behavior tree leaf last moved each mob home or away (the system moves it otherwise).
     var drivenAt: [Entity: Double] = [:]
     var random: UInt64 = 0x2545_F491_4F6C_DD1D

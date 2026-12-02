@@ -13,6 +13,9 @@ let usage = """
                           [--profile <mix>] [--sample <s>] [--tick-rate 20] <target>
                runs bots in this process (one JSON line per sample on standard output)
            AcroBots profile [<name>]      prints a built-in profile as JSON (mixed, fighter, social, explorer, idle)
+           AcroBots instance-proof --world-service <url> [--first <i>] [--raid-close-wait <s>] [--out report.json]
+               the instances proof (ACRO_NEEDS 17, Scripts/instance-proof.sh): 38 bots, four groups into one dungeon,
+               a raid kill and its lockout, a dungeon-finder pop with roles, a 2v2 arena match; exit 0 on PASS
     Targets:  --server <host:7777> [--token-key <hex> (or ACRO_TOKEN_KEY)]   a dedicated server (tokens minted here when it has a key)
               --world-service <http://host:9090>                           a multi-zone world (its /v1/dev/token: --dev-tokens)
               --login <https://login.example.com> [--password <p>] [--insecure]   the account service (register, character, select)
@@ -52,6 +55,8 @@ struct Parsed {
     var insecure = false
     var protocolVersion: UInt32 = 1
     var targetArguments: [String] = []
+    var raidCloseWait = 70.0
+    var report: String?
 }
 
 var p = Parsed()
@@ -80,6 +85,8 @@ while let flag = rest.popFirst() {
     case "--tick-rate": p.tickRate = max(1, number())
     case "--out": p.out = value()
     case "--label": p.label = value()
+    case "--raid-close-wait": p.raidCloseWait = number()
+    case "--report": p.report = value()
     case "--health": p.health.append(value())
     case "--server":
         p.server = value()
@@ -161,6 +168,37 @@ MainActor.assumeIsolated {
             }
         }
         swarm.run()
+    case "instance-proof":
+        var options = SwarmOptions()
+        options.indices = Array(p.first..<(p.first + InstanceProof.botsNeeded))
+        options.total = InstanceProof.botsNeeded
+        options.tickRate = p.tickRate
+        var profile = BotProfile()
+        profile.weights = ["idle": 1]
+        profile.speed = 7
+        let swarm = BotSwarm(options: options, profiles: BotProfileMix(single: profile), authority: authority())
+        let proof = InstanceProof(bots: swarm.bots, raidCloseWait: p.raidCloseWait)
+        let start = ProcessUsage.monotonic()
+        proof.log = { line in print(String(format: "%7.1f s  ", ProcessUsage.monotonic() - start) + line) }
+        let frame = 1 / p.tickRate
+        var last = start
+        while !proof.finished {
+            let now = ProcessUsage.monotonic()
+            swarm.step(dt: min(max(now - last, 0), 0.25), now: now)
+            last = now
+            proof.step(now: now)
+            let wait = frame - (ProcessUsage.monotonic() - now)
+            if wait > 0 { usleep(UInt32(wait * 1_000_000)) }
+        }
+        for bot in swarm.bots { bot.stop() }
+        usleep(200_000)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let json = (try? encoder.encode(proof.report)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        if let path = p.report { try? json.write(toFile: path, atomically: true, encoding: .utf8) }
+        print(json)
+        print(proof.report.passed ? "PASS" : "FAIL: " + proof.report.failures.joined(separator: "; "))
+        exit(proof.report.passed ? 0 : 1)
     case "load":
         guard p.bots > 0 else { fail("load needs --bots") }
         var options = LoadTestOptions()

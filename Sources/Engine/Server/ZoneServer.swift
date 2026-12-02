@@ -71,6 +71,8 @@ public final class ZoneServer {
         public var standbyOffers = 0
         public var linkConnects = 0
         public var culled = 0
+        /// Players sent into instances (ACRO_NEEDS 17).
+        public var instanceTransfers = 0
         /// Milliseconds from prepare to accepted (source side), last and worst.
         public var lastHandoffMs: Double = 0
         public var worstHandoffMs: Double = 0
@@ -130,6 +132,12 @@ public final class ZoneServer {
     /// Handoffs out, by owner.
     private var outgoing: [String: Outgoing] = [:]
 
+    // Instances (ACRO_NEEDS 17): tickets the director sent for players here, where instances are,
+    // and portal requests (edge-triggered, repeated every 15 s while standing in one).
+    private var instanceTickets: [String: InstanceTicket] = [:]
+    private var knownInstances: [String: [String]] = [:]
+    private var portalRequests: [String: (map: String, time: Double)] = [:]
+
     private struct Incoming {
         var entity: Entity
         var transfer: ZoneTransferState
@@ -150,6 +158,11 @@ public final class ZoneServer {
         store = server.world.characters.store as? (any ZonePresenceStore & GameplayTransactionStore)
         issuer = tokenKey.map { NetConnectTokenIssuer(key: $0, protocolID: server.options.tokenProtocolID) }
         for neighbor in neighbors { links[neighbor.id] = Link(zone: neighbor) }
+        server.world.social.eventListeners.append { [weak self] owner, event in
+            guard let self, case .instance(.transfer(let ticket)) = event else { return }
+            instanceTickets[owner] = ticket
+            knownInstances[ticket.instance] = ticket.addresses
+        }
         let previous = server.net.isVisible
         server.net.isVisible = { [unowned self] client, entity in
             if let view = linkViews[client] { return view.contains(entity) }
@@ -227,6 +240,14 @@ public final class ZoneServer {
         switch row {
         case .some(let r) where r.state == .active && r.zone == zone.id:
             attach(client, owner: owner, epoch: r.epoch)
+        case .some(let r) where InstanceNames.instance(ofZone: r.state == .active ? r.zone : r.target) != nil && !(r.state == .transferring && r.target == zone.id):
+            // In an instance (or on its way into one): there.
+            let target = r.state == .active ? r.zone : r.target
+            if let id = InstanceNames.instance(ofZone: target), let addresses = knownInstances[id] {
+                redirect(client, zone: target, addresses: addresses, reason: "the character is in \(id)")
+            } else {
+                refuse(client, "the character is in \(target); reconnect through the world service")
+            }
         case .some(let r) where r.state == .active:
             // Owned by another zone: a standby (it's near our border) or a client at the wrong server.
             if standbyFrom != nil {
@@ -254,7 +275,8 @@ public final class ZoneServer {
                 refuse(client, "the character is between zones")
             }
         default:
-            // Offline (or new): it belongs where it was saved.
+            // Offline (or new): it belongs where it was saved (back outside, when it was saved in an instance).
+            returnFromInstance(owner)
             if let record = try? world.characters.store?.loadCharacter(owner: owner), record.position.count == 3 {
                 let home = config.zone(at: record.position[0], record.position[2])
                 if home.id != zone.id {
@@ -344,6 +366,41 @@ public final class ZoneServer {
     }
     private var pendingKicks: [NetClientID: Double] = [:]
 
+    private func redirect(_ client: NetClientID, zone target: String, addresses: [String], reason: String) {
+        guard let token = net.connectToken(of: client),
+              let issued = try? issuer?.issue(clientID: token.clientID, serverAddresses: addresses, userData: ZoneTokenMark.plain(token.userData), validFor: 60) else {
+            refuse(client, reason)
+            return
+        }
+        stats.redirects += 1
+        server.messages.send(ZoneRedirect(zone: target, addresses: addresses, token: issued.encoded(), reason: reason), to: client)
+        log.info("zone.redirect", ["client": .int(Int(client.value)), "to": .string(target), "reason": .string(reason)])
+        pendingKicks[client] = time + 2
+    }
+
+    /// A character saved inside an instance (it logged out there, or the instance host died): its
+    /// record goes back to where it entered from (`instance.return`), or this zone's center.
+    private func returnFromInstance(_ owner: String) {
+        guard let store, let record = try? world.characters.store?.loadCharacter(owner: owner),
+              InstanceNames.instance(ofZone: record.scene) != nil else { return }
+        let records = world.characters.records ?? (store as? any GameRecordStore)
+        let back = (try? records?.loadRecord(kind: InstanceRecordKind.returnTo, key: owner)).flatMap { $0 }
+            .flatMap { try? JSONDecoder().decode(InstanceReturn.self, from: $0) }
+        var fixed = record
+        fixed.revision = record.revision + 1
+        fixed.scene = back?.scene ?? ""
+        fixed.position = back?.position ?? [centre.x, 0.05, centre.z]
+        if let rotation = back?.rotation, rotation.count == 4 { fixed.rotation = rotation }
+        let transaction = GameplayTransaction(characters: [CharacterCommit(record: fixed, expectedRevision: record.revision, reason: "out of an instance")],
+                                              records: [GameRecordCommit(kind: InstanceRecordKind.returnTo, key: owner, data: nil)])
+        do {
+            try store.commit(transaction)
+            log.info("zone.instanceReturn", ["owner": .string(owner), "from": .string(record.scene), "to": .string(back?.zone ?? zone.id)])
+        } catch {
+            log.warning("zone.instanceReturnFailed", ["owner": .string(owner), "error": .string("\(error)")])
+        }
+    }
+
     /// A token like `token` (same client id and identity) for `target`; `standby` marks it a standby's.
     private func issue(for target: ZoneDefinition, like token: NetConnectTokenContents, standby: Bool = false, validFor: UInt64 = 60) -> NetConnectToken? {
         let plain = ZoneTokenMark.plain(token.userData)
@@ -415,6 +472,7 @@ public final class ZoneServer {
             }
         }
         for (client, owner) in players where outgoing[owner] == nil { checkBorder(client, owner: owner) }
+        updateInstanceTravel()
         for owner in Array(outgoing.keys) { checkOutgoing(owner) }
         for (owner, arriving) in incoming where time > arriving.deadline {
             // Committed here, but its client never came: log it out (the record is the source's save).
@@ -515,6 +573,82 @@ public final class ZoneServer {
             linkViews[client] = view
             net.relevantTo[client] = view
         }
+    }
+
+    // MARK: Instances (ACRO_NEEDS 17)
+
+    private func updateInstanceTravel() {
+        // Tickets: the director said go.
+        for (owner, ticket) in instanceTickets.sorted(by: { $0.key < $1.key }) {
+            instanceTickets[owner] = nil
+            guard let client = players.first(where: { $0.value == owner })?.key, outgoing[owner] == nil, let avatar = server.avatars[client] else { continue }
+            enterInstance(client, owner: owner, avatar: avatar, ticket: ticket)
+        }
+        // Portals: walking into one asks the director (once on entering it, again every 15 s while in it).
+        for (client, owner) in players where outgoing[owner] == nil {
+            guard let avatar = server.avatars[client], let p = world.get(Transform.self, for: avatar)?.position,
+                  world.get(Health.self, for: avatar)?.dead != true else { continue }
+            guard let (_, portal) = world.instancePortals(near: p, exit: false).first, !portal.map.isEmpty else {
+                portalRequests[owner] = nil
+                continue
+            }
+            if let last = portalRequests[owner], last.map == portal.map, time - last.time < 15 { continue }
+            portalRequests[owner] = (portal.map, time)
+            world.social.request(.instanceEnter, as: owner, text: portal.map, value: portal.bringsGroup ? 0 : 1)
+            log.info("zone.portal", ["owner": .string(owner), "map": .string(portal.map)])
+        }
+    }
+
+    /// Hands `owner` to the instance of `ticket`: one transaction saves it, records where it
+    /// returns to and sets its presence `transferring` to the instance; the client is redirected.
+    private func enterInstance(_ client: NetClientID, owner: String, avatar: Entity, ticket: InstanceTicket) {
+        guard let store, let issuer, let row = try? store.loadPresence(owner: owner), row.state == .active, row.zone == zone.id,
+              let token = net.connectToken(of: client), !ticket.addresses.isEmpty else {
+            log.warning("zone.instance.refused", ["owner": .string(owner), "instance": .string(ticket.instance)])
+            return
+        }
+        let target = InstanceNames.zone(ticket.instance)
+        // Back outside the portal it walked into, not in it.
+        var position = world.get(Transform.self, for: avatar)?.position ?? centre
+        if let (portal, settings) = world.instancePortals(near: position, exit: false).first {
+            let c = Transform(matrix: world.worldMatrix(of: portal)).position
+            var away = Vec3(position.x - c.x, 0, position.z - c.z)
+            let d = (away.x * away.x + away.z * away.z).squareRoot()
+            away = d > 0.01 ? away * (1 / d) : Vec3(0, 0, 1)
+            position = Vec3(c.x, position.y, c.z) + away * (settings.radius + 2)
+        }
+        let rotation = world.get(Transform.self, for: avatar)?.rotation ?? Quat.identity
+        let back = InstanceReturn(zone: zone.id, scene: world.characters.scene, position: [position.x, position.y, position.z],
+                                  rotation: [rotation.vector.x, rotation.vector.y, rotation.vector.z, rotation.vector.w], instance: ticket.instance)
+        let transfer = world.captureZoneTransfer(of: avatar)
+        var transaction = GameplayTransaction(presence: [ZonePresenceCommit(presence: row.next(state: .transferring, target: target, transfer: try? JSONEncoder().encode(transfer)),
+                                                                            expectedEpoch: row.epoch, reason: "enter \(ticket.instance)")])
+        let save = world.characterSave(of: avatar, reason: "instance")
+        if let save {
+            transaction.characters = [save.commit]
+            transaction.records = save.records
+        }
+        if let commit = try? GameRecordCommit(kind: InstanceRecordKind.returnTo, key: owner, value: back) { transaction.records.append(commit) }
+        do { try store.commit(transaction) } catch {
+            log.error("zone.instance.failed", ["owner": .string(owner), "instance": .string(ticket.instance), "error": .string("\(error)")])
+            return
+        }
+        save?.stored()
+        server.gameplay?.social?.handOff(client)
+        world.forgetCharacter(avatar)
+        server.gameplay?.playerLeft(avatar)
+        server.releaseAvatar(of: client)
+        if world.isAlive(avatar) { world.despawn(avatar) }
+        players[client] = nil
+        portalRequests[owner] = nil
+        if let issued = try? issuer.issue(clientID: token.clientID, serverAddresses: ticket.addresses, userData: ZoneTokenMark.plain(token.userData), validFor: 60) {
+            server.messages.send(ZoneRedirect(zone: target, addresses: ticket.addresses, token: issued.encoded(), reason: ticket.reason), to: client)
+            net.flush(client)
+        }
+        pendingKicks[client] = time + 5
+        stats.instanceTransfers += 1
+        log.info("zone.instance.enter", ["owner": .string(owner), "instance": .string(ticket.instance), "map": .string(ticket.map),
+                                         "team": .int(ticket.team), "reason": .string(ticket.reason)])
     }
 
     // MARK: Handoff out
