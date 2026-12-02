@@ -378,6 +378,13 @@ public final class NetServer {
         clientStates[client]?.connection.send(message: message) ?? false
     }
 
+    /// Sends `client`'s queued reliable messages now instead of with the next update (a reply
+    /// another server is waiting for: a zone handoff's).
+    public func flush(_ client: NetClientID) {
+        guard let state = clientStates[client], state.connection.hasMessagesDue(now: now) else { return }
+        sendConnected(.keepAlive, to: state, budget: NetLimits.maxDatagramSize - NetPacket.maxOverhead)
+    }
+
     /// Disconnects `client` (it is told so, if the packets get through). `close` is what a
     /// connection-based transport (WebSocket) closes the connection with.
     public func disconnect(_ client: NetClientID, close: NetCloseReason = .kicked) {
@@ -1454,6 +1461,19 @@ public final class NetClient {
     /// complete one, or one listing where the entities still on their way sort: works under a
     /// budget that always defers something). Entities the server does have are matched by id.
     public var despawnsUnmatchedEntities = true
+    /// Apply snapshots to `world` (false: receive, acknowledge and buffer them only). A zone
+    /// client's standby connection to the next zone server runs with false until the handoff
+    /// switches to it (`takeOver(from:)`, ACRO_NEEDS 16).
+    public var appliesToWorld = true
+    /// Which entities replication may create, change or despawn in `world` (nil: all). A zone
+    /// server's link to its neighbor (mirroring the neighbor's entities into its own world)
+    /// refuses the ones it owns itself. Refused entities are left as they are.
+    public var acceptsEntity: ((EntityID) -> Bool)?
+    /// Components never applied (a mirror doesn't simulate the neighbor's character controller).
+    public var ignoredComponents: Set<String> = []
+    /// Called after an entity was applied: the entity, its id, whether it was just created or
+    /// matched, and the components the snapshot gave it.
+    public var didApply: ((Entity, EntityID, _ fresh: Bool, _ components: [String: [UInt8]]) -> Void)?
 
     public struct Stats: Equatable, Sendable {
         /// Snapshots decoded and stored.
@@ -1552,6 +1572,27 @@ public final class NetClient {
         sendHandshake()
     }
 
+    /// Events waiting for `pollEvents` (without taking them).
+    public var pendingEvents: [NetClientEvent] { events }
+
+    /// Takes over the replicated entities `previous` (a connection to another server of the same
+    /// world, ACRO_NEEDS 16) applied to the shared `world`: from the next update this client
+    /// changes and despawns them as its server says, so entities both servers have (the same
+    /// `EntityID`) stay as they are, without a despawn and spawn. `previous` stops applying.
+    public func takeOver(from previous: NetClient) {
+        precondition(previous.world === world, "takeOver needs a client of the same world")
+        for (id, components) in previous.applied where applied[id] == nil { applied[id] = components }
+        for (id, references) in previous.entityReferences where entityReferences[id] == nil { entityReferences[id] = references }
+        unresolvedParents.formUnion(previous.unresolvedParents)
+        predictedEntities.formUnion(previous.predictedEntities)
+        unmatched = []
+        hierarchyTick = nil
+        appliesToWorld = true
+        previous.appliesToWorld = false
+        previous.applied = [:]
+        previous.entityReferences = [:]
+    }
+
     /// Events since the last call: connected, disconnected, messages.
     public func pollEvents() -> [NetClientEvent] {
         defer { events = [] }
@@ -1609,7 +1650,7 @@ public final class NetClient {
             return
         }
         advanceClock(dt: dt)
-        apply()
+        if appliesToWorld { apply() }
         flush()
         if let stats = connection?.stats { rates.record(time: time, bytesIn: stats.bytesReceived, bytesOut: stats.bytesSent) }
     }
@@ -1918,7 +1959,8 @@ public final class NetClient {
         // Sorted: spawn order (and so storage and draw order) the same in every run. Everything
         // is spawned first, so components and parents can refer to entities listed after them.
         // An entity the client already has with the id (the same scene loaded) is used as is.
-        let ids = a.display.keys.sorted()
+        var ids = a.display.keys.sorted()
+        if let acceptsEntity { ids = ids.filter(acceptsEntity) }
         var fresh: Set<EntityID> = []
         for id in ids where world.entity(for: id) == nil || applied[id] == nil {
             if world.entity(for: id) == nil {
@@ -1938,6 +1980,7 @@ public final class NetClient {
             var previous = applied[id] ?? [:]
             for (name, bytes) in components where name != Transform.componentName && name != NetHierarchy.parentKey {
                 if predicted && !first && predictedComponents.contains(name) { continue }
+                if ignoredComponents.contains(name) { continue }
                 // Again when an entity it refers to arrived or was replaced since.
                 let references = entityReferences[id]?[name]
                 let stale = references?.contains { world.entity(for: $0.key) != $0.value } ?? false
@@ -1958,6 +2001,7 @@ public final class NetClient {
                 entityReferences[id]?[name] = nil
             }
             applied[id] = previous
+            didApply?(entity, id, first, components)
             if predicted && !first && predictedComponents.contains(Transform.componentName) { continue }
             if let bytes = components[Transform.componentName], let from = try? NetComponentCoder.decodeTransform(bytes) {
                 var transform = from
@@ -1973,6 +2017,13 @@ public final class NetClient {
             applyHierarchy(a.display, ids: ids)
         }
         for id in applied.keys.sorted() where a.display[id] == nil {
+            if let acceptsEntity, !acceptsEntity(id) {
+                // Not this client's to change any more (a mirror that became the server's own).
+                applied[id] = nil
+                entityReferences[id] = nil
+                unresolvedParents.remove(id)
+                continue
+            }
             if let entity = world.entity(for: id) {
                 // Replicated children still in the state stay (they were moved, or will be).
                 for child in world.children(of: entity) where world.id(of: child).map({ a.display[$0] != nil }) == true {

@@ -73,16 +73,20 @@ public struct GameplayTransaction: Equatable, Sendable {
     /// Social records (ACRO_NEEDS 18: mail, guild banks, guilds, characters' social state), for a
     /// store that is also a `SocialStore`.
     public var social: [SocialRecordCommit]
+    /// Zone presence rows (ACRO_NEEDS 16: which zone server owns a character), for a store that
+    /// is also a `ZonePresenceStore`: a handoff's save and its presence change in one transaction.
+    public var presence: [ZonePresenceCommit]
     public init(inventories: [InventoryCommit] = [], quests: [QuestCommit] = [], characters: [CharacterCommit] = [], records: [GameRecordCommit] = [],
-                social: [SocialRecordCommit] = []) {
+                social: [SocialRecordCommit] = [], presence: [ZonePresenceCommit] = []) {
         self.inventories = inventories
         self.quests = quests
         self.characters = characters
         self.records = records
         self.social = social
+        self.presence = presence
     }
 
-    public var isEmpty: Bool { inventories.isEmpty && quests.isEmpty && characters.isEmpty && records.isEmpty && social.isEmpty }
+    public var isEmpty: Bool { inventories.isEmpty && quests.isEmpty && characters.isEmpty && records.isEmpty && social.isEmpty && presence.isEmpty }
 
     public mutating func append(_ other: GameplayTransaction) {
         inventories += other.inventories
@@ -90,6 +94,7 @@ public struct GameplayTransaction: Equatable, Sendable {
         characters += other.characters
         records += other.records
         social += other.social
+        presence += other.presence
     }
 }
 
@@ -137,6 +142,8 @@ public final class MemoryGameStore: InventoryStore, QuestStore, CharacterStore, 
     public private(set) var state: State
     /// Social records (`SocialStore`), committed in the same transactions.
     public private(set) var social = SocialStoreState()
+    /// Zone presence rows (`ZonePresenceStore`), committed in the same transactions.
+    public internal(set) var presenceRows: [String: ZonePresence] = [:]
     public private(set) var transactions = 0
     /// Tests: make the next n commits fail (an outage).
     public var failNextCommits = 0
@@ -197,8 +204,17 @@ public final class MemoryGameStore: InventoryStore, QuestStore, CharacterStore, 
         }
         for record in transaction.records { next.records[record.holder] = record.data }
         let nextSocial = transaction.social.isEmpty ? social : try social.applying(transaction.social)
+        var nextPresence = presenceRows
+        for change in transaction.presence {
+            let stored = nextPresence[change.presence.owner]?.epoch ?? 0
+            guard stored == change.expectedEpoch else {
+                throw GameStoreError("zone presence of \(change.presence.owner) is at epoch \(stored), not \(change.expectedEpoch)", conflict: true)
+            }
+            nextPresence[change.presence.owner] = change.presence
+        }
         state = next
         social = nextSocial
+        presenceRows = nextPresence
         transactions += 1
     }
 }

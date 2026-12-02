@@ -110,6 +110,11 @@ public struct DedicatedServerOptions: Equatable, Sendable {
     /// The server's public addresses as the login service writes them into tokens (`--token-address
     /// host:port`, repeatable); a token must name one. Empty: any (every server shares the key).
     public var tokenServerAddresses: [String] = []
+    /// A multi-zone world (`--world world.json`, ACRO_NEEDS 16; docs/Server.md "Multi-zone worlds")
+    /// and the zone of it this server owns (`--zone <id>`). The zone's ports, health port and token
+    /// addresses come from the file unless given on the command line.
+    public var worldConfigPath: String?
+    public var zoneID: String?
     public static let defaultTokenProtocolID: UInt64 = 0x454D_4147_4F52_4341 // "ACROGAME" little-endian
 
     public init() {}
@@ -138,6 +143,24 @@ public struct DedicatedServerOptions: Equatable, Sendable {
         return (.insecureDevelopment, "no key", nil)
     }
 
+    /// The token key these options use (`--token-key`, else a well-formed `ACRO_TOKEN_KEY`), nil in
+    /// insecure mode. Zone servers issue standby and redirect tokens with it.
+    public func resolvedTokenKey(environment: [String: String] = ProcessInfo.processInfo.environment) -> NetKey? {
+        if insecureDevelopment { return nil }
+        if let tokenKey { return tokenKey }
+        return environment[Self.tokenKeyEnvironmentVariable].flatMap { NetKey(hex: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+
+    /// Applies the zone's settings (ports, health port, token addresses), keeping what the command
+    /// line set explicitly (`explicit`: the flags given).
+    public mutating func applyZone(_ zone: ZoneDefinition, explicit: Set<String> = []) {
+        if !explicit.contains("--port") { port = zone.port }
+        if !explicit.contains("--ws-port") && !explicit.contains("--no-ws") { webSocketPort = zone.webSocketPort }
+        if !explicit.contains("--health-port") && !explicit.contains("--no-health") { healthPort = zone.healthPort }
+        if tokenServerAddresses.isEmpty { tokenServerAddresses = zone.addresses }
+        if relevanceRadius == nil { relevanceRadius = 100 }
+    }
+
     /// The flags `apply` understands, for usage lines.
     public static let usage = """
         [--host ::] [--port 7777] [--ws-port 7778 | --no-ws] [--wt-port 7779] [--cert <chain.pem> --key <key.pem>] [--ws-ping 15] [--tick-rate 20] [--snapshot-rate <hz>] [--max-clients 16]
@@ -145,6 +168,7 @@ public struct DedicatedServerOptions: Equatable, Sendable {
         [--save-slot <name>] [--autosave <seconds>] [--database <postgres://…> (or ACRO_DATABASE_URL)] [--character-save <seconds>]
         [--bandwidth <bytes/s>] [--relevance <m> [--relevance-cell <m>]] [--stats-interval <seconds>] [--duration <seconds>]
         [--token-key <hex> (or ACRO_TOKEN_KEY) | --insecure-dev] [--token-protocol <id>] [--token-address <host:port>]...
+        [--world <world.json> --zone <id>]   (a zone server of a multi-zone world)
         """
 
     /// Applies one command-line flag (`value` pulls the next argument); false when `flag` isn't a server flag.
@@ -199,6 +223,8 @@ public struct DedicatedServerOptions: Equatable, Sendable {
             guard let id = parsed else { throw ServerError("--token-protocol needs a number (decimal or 0x hex), not '\(text)'") }
             tokenProtocolID = id
         case "--token-address": tokenServerAddresses.append(try value())
+        case "--world": worldConfigPath = try value()
+        case "--zone": zoneID = try value()
         case "--replicate":
             let text = try value()
             guard let mode = Replication(rawValue: text) else { throw ServerError("--replicate is auto, all or marked, not '\(text)'") }
@@ -263,6 +289,8 @@ public struct DedicatedServerHealth: Codable, Equatable, Sendable {
     public var profile: ServerProfileSummary?
     /// The gameplay stores (database or save game slots), when the server has them.
     public var database: GameplayStoreHealth?
+    /// The zone role (multi-zone worlds): players, links, handoffs.
+    public var zone: ZoneServer.Status?
 }
 
 @MainActor
@@ -307,7 +335,7 @@ public final class DedicatedServer {
     /// Transform), moved by the `NetCharacterInput`s it sends, despawned when it leaves. The
     /// client learns its entity's `EntityID` from a 16-byte reliable message (high then low
     /// half, little-endian), as in the `netcharacter` demo.
-    public private(set) var avatars: [NetClientID: Entity] = [:]
+    public internal(set) var avatars: [NetClientID: Entity] = [:]
     /// Why the server is stopping (`requestStop`), once it is.
     public private(set) var stopReason: String?
     public private(set) var isStopped = false
@@ -315,6 +343,12 @@ public final class DedicatedServer {
     public private(set) var healthEndpoint: ServerHealthEndpoint?
     /// The gameplay stores (`openStores`, which `run` calls): database, save game slots or nil (memory).
     public private(set) var stores: GameplayStores?
+    /// The zone role in a multi-zone world (`--world`, `--zone`), nil otherwise.
+    public private(set) var zone: ZoneServer?
+    /// Why the zone role couldn't start (thrown by `run`).
+    private var zoneError: String?
+    /// Avatars frozen for a zone handoff: their inputs are ignored.
+    private var frozen: Set<NetClientID> = []
     /// Why the stores couldn't be opened (thrown by `openStores` / `run`).
     private var storeError: (any Error)?
     private var storesOpened = false
@@ -341,7 +375,7 @@ public final class DedicatedServer {
     public init(world: World, transport: any NetTransport, options: DedicatedServerOptions, name: String, scene: String? = nil,
                 log: ServerLog? = nil, protocolVersion: UInt32 = 1, registerMessages: (@MainActor (NetServerMessages) -> Void)? = nil,
                 gameplay: NetGameplayServer.Configuration = NetGameplayServer.Configuration(),
-                assets: @escaping () -> AssetDatabase? = { nil }) {
+                assets: @escaping () -> AssetDatabase? = { nil }, stores givenStores: GameplayStores? = nil) {
         self.options = options
         self.world = world
         self.name = name
@@ -363,13 +397,34 @@ public final class DedicatedServer {
         messages = NetServerMessages(server: net, protocolVersion: protocolVersion)
         profiler = ServerProfiler(world: world)
         registerMessages?(messages)
+        // A zone of a multi-zone world: the world file, and the social bus between the zone servers.
+        var gameplay = gameplay
+        var zoneSetup: (ZoneWorldConfig, ZoneDefinition)?
+        if let path = options.worldConfigPath {
+            do {
+                let config = try ZoneWorldConfig.load(path: path)
+                guard let id = options.zoneID, let definition = config.zone(id: id) else {
+                    throw ZoneConfigError("--zone must name one of \(config.zones.map(\.id).joined(separator: ", "))")
+                }
+                zoneSetup = (config, definition)
+                gameplay.socialNode = ZoneServer.socialNode(id)
+                if gameplay.socialBus == nil, let url = GameplayStores.databaseURL(options: options), let opener = ZoneServer.socialBusOpener {
+                    gameplay.socialBus = try opener(url, ZoneServer.socialNode(id), self.log)
+                } else if gameplay.socialBus == nil {
+                    self.log.warning("zone.noSocialBus", ["message": .string("no database: chat, groups and guilds stay on this zone server")])
+                }
+            } catch {
+                zoneError = "\(error)"
+                self.log.error("zone.failed", ["error": .string("\(error)")])
+            }
+        }
         // The gameplay stores, one selection for everything (GameplayStores.make): the database
         // (`--database`), else save game slots beside `--save-slot`, else memory when the gameplay
         // services run. A failure to open them is thrown by `run` (`openStores`).
         let runsGameplay = options.gameplay && !gameplay.services.isEmpty
         var opened: GameplayStores?
         do {
-            opened = try GameplayStores.make(options: options, saves: SaveGames(app: options.saveApp), log: self.log)
+            opened = try givenStores ?? GameplayStores.make(options: options, saves: SaveGames(app: options.saveApp), log: self.log)
         } catch {
             storeError = error
             self.log.error("stores.failed", ["error": .string("\(error)")])
@@ -400,6 +455,15 @@ public final class DedicatedServer {
         if options.avatars && !world.systemNames(in: .fixedUpdate).contains("character") {
             // Characters move in the world's fixed steps ("character", PhysicsECS.swift).
             world.addPhysics(PhysicsWorld())
+        }
+        if let (config, definition) = zoneSetup {
+            let zone = ZoneServer(config: config, zone: definition, server: self, tokenKey: options.resolvedTokenKey())
+            if let problem = zone.problem {
+                zoneError = problem
+                self.log.error("zone.failed", ["error": .string(problem)])
+            }
+            if net.relevance == nil { net.relevance = NetRelevanceSettings() }
+            self.zone = zone
         }
         Self.current = self
     }
@@ -500,6 +564,7 @@ public final class DedicatedServer {
         net.update(time: time)
         handleEvents()
         gameplay?.update()
+        zone?.update()
         let busy = Self.monotonic() - started
         profiler.record(tickMs: busy * 1000, simulationMs: (simulated - started) * 1000, net: net.lastTimings)
         window.ticks += 1
@@ -525,23 +590,75 @@ public final class DedicatedServer {
                 let address = net.peer(of: client).map { "\($0)" } ?? "?"
                 log.info("client.connected", ["client": .int(Int(client.value)), "peer": .string(address), "transport": .string(transportName(of: client)),
                                               "clients": .int(net.clients.count)])
-                if options.avatars { spawnAvatar(for: client) }
-                if let avatar = avatars[client] {
-                    messages.players[client] = avatar
-                    gameplay?.preparePlayer(avatar, owner: NetGameplayServer.ownerName(client: client, token: net.connectToken(of: client)))
-                    loadCharacter(avatar, client: client)
+                if let zone {
+                    zone.connected(client)
+                } else if options.avatars {
+                    attachPlayer(client, avatar: nil)
                 }
                 for hook in onClientConnected { hook(client) }
             case .disconnected(let client, let reason):
-                clientLeft(client, reason: "\(reason)")
+                if zone?.disconnected(client) != true { clientLeft(client, reason: "\(reason)") }
                 for hook in onClientDisconnected { hook(client, reason) }
             case .message(let client, let bytes):
+                if let zone, let control = ZoneControl(decoding: bytes) {
+                    zone.receive(control, from: client)
+                    continue
+                }
                 for hook in onMessage { hook(client, bytes) }
             }
         }
     }
 
-    private func clientLeft(_ client: NetClientID, reason: String) {
+    /// Gives `client` its character: `avatar` (a zone handoff's, already in the world) or a new
+    /// one (`--avatars`), then the gameplay services' components and its stored character.
+    func attachPlayer(_ client: NetClientID, avatar: Entity?) {
+        if let avatar {
+            adoptAvatar(avatar, for: client)
+        } else if options.avatars {
+            spawnAvatar(for: client)
+        }
+        if let avatar = avatars[client] {
+            messages.players[client] = avatar
+            gameplay?.preparePlayer(avatar, owner: NetGameplayServer.ownerName(client: client, token: net.connectToken(of: client)))
+            loadCharacter(avatar, client: client)
+        }
+    }
+
+    /// Stops treating `client`'s avatar as its (it moved to another zone server): no save, no despawn.
+    func releaseAvatar(of client: NetClientID) {
+        frozen.remove(client)
+        if let avatar = avatars.removeValue(forKey: client) { net.owners[avatar] = nil }
+        messages.players[client] = nil
+        net.viewpoints[client] = nil
+        avatarInputTime[client] = nil
+    }
+
+    /// Freezes `client`'s avatar for a zone handoff: its inputs are ignored and requests have no
+    /// player, while its client keeps seeing what it saw (a viewpoint at the avatar, which it still owns).
+    func freeze(_ client: NetClientID) {
+        guard let avatar = avatars[client] else { return }
+        frozen.insert(client)
+        if var controller = world.get(CharacterController.self, for: avatar) {
+            controller.moveVelocity = .zero
+            controller.jump = false
+            world.add(controller, to: avatar)
+        }
+        net.viewpoints[client] = world.get(Transform.self, for: avatar)?.position
+        net.owners[avatar] = client
+        messages.players[client] = nil
+    }
+
+    /// Undoes `freeze` (the handoff was aborted).
+    func unfreeze(_ client: NetClientID) {
+        frozen.remove(client)
+        guard let avatar = avatars[client] else { return }
+        net.owners[avatar] = nil
+        net.viewpoints[client] = nil
+        messages.players[client] = avatar
+    }
+
+    func clientLeft(_ client: NetClientID, reason: String) {
+        frozen.remove(client)
         let seconds = connectedAt.removeValue(forKey: client).map { time - $0 } ?? 0
         if let avatar = avatars.removeValue(forKey: client) {
             if stores != nil, world.characters.tracked[avatar] != nil, !world.logoutCharacter(avatar) {
@@ -558,6 +675,22 @@ public final class DedicatedServer {
 
     // MARK: Avatars
 
+    /// A zone handoff's avatar (the mirror of the player, promoted) becomes `client`'s.
+    private func adoptAvatar(_ entity: Entity, for client: NetClientID) {
+        var controller = world.get(CharacterController.self, for: entity) ?? CharacterController()
+        if !hasGround { controller.gravityScale = 0 }
+        world.add(controller, to: entity)
+        world.add(Replicated(components: [Transform.componentName, CharacterController.componentName, Name.componentName, MeshRenderer.componentName]
+                                + (gameplay == nil ? [] : [Health.componentName, Target.componentName]), transform: .exact), to: entity)
+        if !world.has(MeshRenderer.self, for: entity) { world.add(MeshRenderer(mesh: .cube), to: entity) }
+        avatars[client] = entity
+        avatarInputTime[client] = time
+        guard let id = world.ensureID(of: entity) else { return }
+        var bytes: [UInt8] = []
+        for half in [id.high, id.low] { withUnsafeBytes(of: half.littleEndian) { bytes.append(contentsOf: $0) } }
+        net.send(message: bytes, to: client)
+    }
+
     private func spawnAvatar(for client: NetClientID) {
         var position = Vec3(0, 0.05, 0)
         // A spawn point the level marks by name, else the origin; players side by side.
@@ -570,7 +703,7 @@ public final class DedicatedServer {
         // Nothing to stand on: float instead of falling forever.
         if !hasGround { controller.gravityScale = 0 }
         let entity = world.spawn(
-            Transform(position: position), controller, Name("Player \(client.value)"), MeshRenderer(mesh: .cube),
+            Transform(position: position), controller, Name(net.connectToken(of: client).flatMap { NetTokenIdentity(userData: $0.userData)?.characterName } ?? "Player \(client.value)"), MeshRenderer(mesh: .cube),
             Replicated(components: [Transform.componentName, CharacterController.componentName, Name.componentName, MeshRenderer.componentName]
                            + (gameplay == nil ? [] : [Health.componentName, Target.componentName]),
                        transform: .exact))
@@ -593,6 +726,7 @@ public final class DedicatedServer {
     private func applyAvatarInputs() {
         for (client, entity) in avatars {
             let commands = net.takeInputs(from: client, max: 64)
+            if frozen.contains(client) { continue }
             guard var controller = world.get(CharacterController.self, for: entity) else { continue }
             if let last = commands.last(where: { (try? NetCharacterInput(decoding: $0.bytes)) != nil }),
                let input = try? NetCharacterInput(decoding: last.bytes) {
@@ -614,6 +748,8 @@ public final class DedicatedServer {
     public func run() throws -> Int32 {
         ServerSignals.install()
         try openStores()
+        if let zoneError { throw ServerError("zone: \(zoneError)") }
+        zone?.start()
         if let port = options.healthPort { healthEndpoint = try ServerHealthEndpoint(host: options.healthHost, port: port) }
         restore()
         startWall = Self.monotonic()
@@ -750,7 +886,7 @@ public final class DedicatedServer {
             webTransportPort: webTransportTransport?.port, webTransportConnections: webTransportTransport?.connectionCount,
             webTransportCertificateHash: webTransportTransport.map { Self.hex($0.certificateHash) },
             connectTokens: net.security.isSecure, securityDropped: net.securityStats.total, profile: profiler.summary(),
-            database: stores?.health())
+            database: stores?.health(), zone: zone?.health())
     }
 
     /// Connected clients per transport ("udp", "websocket"; every transport the server has, 0 included).

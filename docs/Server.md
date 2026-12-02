@@ -199,7 +199,7 @@ A second SIGINT exits at once (status 130). Docker's default stop timeout (10 s)
   for the game's own). `client.stats` log lines carry `relevant` (entities in the client's view)
   and `droppedByBudget`; the start line `relevanceRadius` and `relevanceCell`.
 - **Avatars** (`--avatars`): each client gets an entity with Transform, CharacterController,
-  Name ("Player N") and MeshRenderer (a cube), replicated with an exact Transform, at the entity
+  Name (the token's character name, else "Player N") and MeshRenderer (a cube), replicated with an exact Transform, at the entity
   named `PlayerSpawn` / `SpawnPoint` / `Spawn` (else the origin), 1.5 m apart. Its client learns
   the entity's `EntityID` from a 16-byte reliable message (high then low half, little-endian, as
   in the `netcharacter` demo) and moves it by sending `NetCharacterInput`s
@@ -593,9 +593,274 @@ too (the window between the quest and inventory commits is small), which is why 
 not luck, is what the check relies on. The harness and `GameRunner db status` were also built and run
 on Linux arm64 (Docker, `swift:6.4-noble`, headless) against the same database.
 
+## Multi-zone worlds (ACRO_NEEDS 16)
+
+One world split over several zone server processes, each owning a region of the map, with a
+world service per realm. A player walks across a border without a loading screen, keeps seeing
+the people on the other side, and keeps its cast going.
+
+| Piece | Where |
+|---|---|
+| The world file: realm, zones (rectangles of the XZ plane), addresses, border overlap | `ZoneWorldConfig`, `ZoneDefinition`, `ZoneRect` (EngineNet/Zone/ZoneWorld.swift) |
+| A dedicated server's zone role: mirrors, presence, handoff | `--world world.json --zone <id>`, `ZoneServer` (Engine/Server/ZoneServer.swift), `DedicatedServer.zone` |
+| The client side of a handoff | `NetZoneClient` (EngineNet/Zone/NetZoneClient.swift) |
+| Which zone owns a character (the handoff's arbiter) | `ZonePresence`, `ZonePresenceStore`, `GameplayTransaction.presence` (EngineScene); migration 3 `acro_zone_presence` |
+| In-flight state that moves with a player | `ZoneTransferState`, `World.captureZoneTransfer` / `applyZoneTransfer` / `forgetUnitState` |
+| The social bus between processes | `PostgresSocialBus` (EngineDB: LISTEN/NOTIFY) |
+| The world service: zone processes, crash recovery, the social hub, locate / reconnect | `WorldService`, `GameRunner world run` |
+| Bots and the proof | `GameRunner … --zone-bot`, `Scripts/zone-proof.sh` |
+
+### Topology: clients connect directly to zone servers
+
+There is no gateway. A client holds one connection, to the zone server that owns its character,
+with a connect token naming that server; at a border it gets a token for the next server from the
+current one (zone servers share `ACRO_TOKEN_KEY`, like the login service) and switches. Why:
+
+- Connect tokens already carry 1-8 server addresses and every server checks them alone, without
+  calling anyone; a zone server issuing a token for its neighbor is the same operation as the login
+  service issuing one for a realm.
+- A gateway would terminate every connection's encryption, carry every snapshot (a second hop and
+  a copy for all traffic), and be one process every player depends on. Interest management, the
+  bandwidth budget and the per-client baselines are per server anyway; a gateway would only relay.
+- The cost is on the client: it must hold a second connection for a moment and switch
+  (`NetZoneClient`, below). Games using the stock client get that for free.
+
+### The world file
+
+```json
+{
+  "realm": "Doug",
+  "overlap": 100,
+  "handoffMargin": 2,
+  "zones": [
+    {"id": "west", "rects": [[-6000, -6000, 0, 6000]], "host": "zone1.example.com", "port": 7801, "webSocketPort": 7811, "healthPort": 8101},
+    {"id": "east", "rects": [[0, -6000, 6000, 6000]], "host": "zone2.example.com", "port": 7802, "webSocketPort": 7812, "healthPort": 8102}
+  ],
+  "worldService": {"host": "0.0.0.0", "port": 9090, "restartDelay": 1, "loginURL": "https://login.example.com",
+                   "serverCommand": ["/srv/game/GameServer", "--avatars", "--log", "json"]}
+}
+```
+
+- `rects` are `[minX, minZ, maxX, maxZ]`, half-open (a point on a shared edge belongs to one
+  zone); a zone may have several (one continent strip, a set of zones). Regions mustn't overlap
+  (`validate`); a point outside every zone belongs to the nearest.
+- `overlap` (meters): a zone mirrors its entities within this distance of a neighbor's region to
+  that neighbor. Zones within `overlap` of each other are neighbors (they link).
+- `handoffMargin`: a player is handed over once it is this far inside the next region, so walking
+  along the line doesn't hand it back and forth.
+- A zone server started with `--world <file> --zone <id>` takes its UDP port, WebSocket port,
+  health port and token addresses (`addresses`: `host:port`, `ws://host:wsPort/`) from its entry,
+  unless given on the command line, and turns interest management on (100 m) if it was off.
+- `worldService.serverCommand`: how the world service starts a zone server; it appends
+  `--world <file> --zone <id>` and the zone's `arguments`, and passes its environment
+  (`ACRO_TOKEN_KEY`, `ACRO_DATABASE_URL`).
+
+A zone server needs the token key (tokens carry players across servers) and the database (presence
+rows and the bus); it refuses to start without them (`zone.failed`). At start it despawns the
+scene's units (`Health`) and spawners outside its region (their zone simulates them; `culled` in
+`zone.started`) and releases presence rows a previous run of the same zone left.
+
+### Border mirroring
+
+Each zone server keeps a **link** to every neighbor: a `NetClient` into its own world over the
+neighbor's game port, with a token it sealed itself (`ZoneLinkIdentity`: owner
+`zone-link:<id>`, so a player can't pose as one). The neighbor sends that link the replicated
+entities it owns within `overlap` of this zone's region (`NetServer.relevantTo` for the link
+client; nothing else passes `isVisible`): not its own mirrors (no echo), not scene entities both
+servers loaded (the same uid), except units. They arrive with the neighbor's `EntityID`s and become
+read-only `ZoneMirror`s here (a `Replicated` of the components that came, so this server's own
+clients get them like any entity; `CharacterController` and `RigidBody` aren't applied). The link's
+`NetClient.acceptsEntity` refuses ids this server owns, so a mirror promoted to a real entity in a
+handoff is never touched again by the link. A link that drops takes its mirrors with it; it
+reconnects every second.
+
+What mirrors are for: seeing across the border (players, mobs, their health and names; group
+frames come from the hub). What they are not:
+
+- **Not targets of abilities**: casting at a mirror fails with `CastFailure.otherZone` ("That
+  target is across the zone border; move closer"), and mirrors aren't in the unit grid, so mobs
+  don't aggro on them, area effects and tab targeting skip them. A player can still select one
+  (its target frame shows the mirrored health). Forwarding casts to the owning server is not done
+  (see "Not done yet").
+- Mobs don't cross: an NPC belongs to the zone it spawned in. A mob chasing a player over the
+  border stays that zone's (and visible to the other as a mirror while within the overlap); when
+  its target is handed off, the mob loses it from its threat table, as when a player leashes it.
+- The partner's cast bars and auras across the border aren't shown (events go to the clients of
+  the server where the unit is; a mirror carries only replicated components).
+
+### Handoff
+
+```
+ client          west (source)                   database                  east (target)
+   |  near the border: ZoneStandbyOffer (token for east, marked "standby") |
+   |------------------- standby connection, receiving east's view -------->|  (no avatar; viewpoint at its mirror)
+   |                     |-- link: "my player character-1 is your mirror X" ->|
+   |                     |<--------- link: standbyReady ----------------------|
+   |  crosses 2 m into east                                                    |
+   |                     |-- one transaction: save the character,          |
+   |                     |   presence active(west,e) -> transferring(east,e+1) + in-flight state
+   |                     |   freeze the avatar (no inputs, requests or simulation)
+   |                     |-- link: prepare(character-1, e+1) ---------------->|
+   |                     |                         |<-- compare-and-set: transferring(e+1) -> active(east,e+2)  (the commit point)
+   |                     |                         |    promote mirror X to the avatar, load the record,
+   |                     |                         |    restore auras, cooldowns, the cast, threat
+   |<---------------------------------- switchNow (on the standby connection) -|
+   |  switch: the standby takes over the world and the typed messages          |
+   |                     |<---------------- link: accepted --------------------|
+   |                     |-- turn its avatar into a mirror of east's
+```
+
+1. **Save.** The source commits, in one store transaction, the character (`World.characterSave`:
+   the record a logout would write, buyback list included) and the presence row `active(west, e) →
+   transferring(east, e+1)` with the in-flight state (`ZoneTransferState`, JSON): auras with their
+   remaining time, stacks and tick progress; cooldowns of any length, charges, global cooldowns,
+   school lockouts; the cast or channel in progress (elapsed, ticks done, pushbacks, its target by
+   id); diminishing returns; the combat timer; its threat entries. Group membership isn't in it:
+   it stays at the social hub.
+2. **Freeze.** The source stops simulating the player: inputs ignored, its in-flight state
+   removed from the world (so a channel tick can't land on both servers), its requests refused (no
+   player entity), its assignment held (`NetGameplayServer.heldAssignments`), its client still
+   seeing what it saw (a viewpoint at the avatar, which it still owns), its social node forgets it
+   without telling the hub (`NetSocialServer.handOff`).
+3. **Commit.** The target's compare-and-set on the presence row is the commit point. It promotes its
+   mirror of the player (same `EntityID`) to the avatar, loads the record the source saved,
+   restores the in-flight state (`applyZoneTransfer`; a cast at a unit that stayed behind is
+   dropped, threat on the other server's mobs too), sends `switchNow` on the client's standby
+   connection, a catch-up of the player's auras and cast bar (`NetAbilityServer.catchUp`, and
+   `adoptCast` so the cast's end is sent), and `accepted` to the source. The social node logs the
+   character in at the hub, which moves its presence there (a late logout from the old node is
+   ignored).
+4. **Switch.** The client (`NetZoneClient`) switches when it reads `switchNow`: the standby
+   connection takes over the world's replicated entities (`NetClient.takeOver`: entities both
+   servers have keep their id, so the partner, the scene, the player don't despawn) and the typed
+   messages (`NetClientMessages.rebind`: the gameplay clients and the HUD keep their state); the
+   old connection is closed. The world keeps drawing what it has in between.
+5. **Release.** On `accepted` the source turns its avatar into a mirror of the target's (strips
+   it to its replicated components), so its other players keep seeing the player without a despawn.
+
+Without a standby connection (an old client, a standby that failed), the source hands over anyway
+after 3 s over the border and sends a `ZoneRedirect` (a fresh token): the client reconnects, a short
+load instead of a switch.
+
+**Failures.** The presence row's epoch makes every change a compare-and-set, so of any two servers
+racing, one wins, and a character is simulated by at most one server:
+
+| What dies, when | What happens |
+|---|---|
+| Source, before its transaction | Nothing changed; its players reconnect where they were saved (the last periodic save). |
+| Source, after its transaction | The row says `transferring(east)` with the in-flight state. If the prepare reached east, east commits and the client switches on its standby; if not, the client times out, asks the world service, gets a token for east, and east completes the handoff from the row when it arrives. |
+| Target, before its commit | The source gets no answer within 3 s (or the link drops), reads the row: still `transferring` at its epoch → compare-and-set back to `active(west)` (abort), restore the in-flight state, unfreeze; or `offline` (the world service released it) → claim it back. The player stays, cast and all, and crosses once the target is back. |
+| Target, after its commit | The source sees `accepted`, or after the timeout reads `active(east)`, and lets go. The world service releases the row when east dies; the client reconnects where the character was saved. |
+| Neither, but the row moved under them | The target refuses, the source reads the row and reclaims or lets go as above. |
+
+Items never move in a handoff (inventories are committed with every change, revision-checked, and
+the item index refuses an instance in two places), so a crash can't duplicate or lose them.
+
+### Social bus and hub
+
+The social services (docs/Gameplay.md "Social services") span the zone servers: each zone's
+`SocialNode` (node `zone-<id>`) and the hub in the world service exchange envelopes over
+`PostgresSocialBus`: LISTEN/NOTIFY on the gameplay database the servers already share, one channel
+per node (`acro_bus_<node>`), a sender connection of its own; envelopes over 7,900 bytes go
+through `acro_bus_messages` (the notification carries the id). Notifications are queued off the
+main actor and delivered by `poll()` each tick. At most once: an envelope sent while a listener's
+connection is down is lost (the listener reconnects within a second); presence and group frames
+repeat, chat lines don't. Mail and guild bank operations commit against the shared store on the
+zone server, then notify the hub (as before).
+
+### The world service
+
+```sh
+GameRunner world run --world world.json [--database <url>] [--log-dir logs] [--dev-tokens] [--no-start]
+```
+
+- Starts every zone server (`serverCommand`), logs each to `<log-dir>/<zone>.log`, restarts one
+  that exits after `restartDelay`; one that runs but doesn't answer `/healthz` for ~10 s is killed
+  (SIGKILL) first, so nothing takes its players while it might still run them.
+- When a zone exits it releases its characters (`releasePresences`: active there → offline,
+  transferring to it → offline; transferring *from* it stays, for the target to complete) and logs
+  them out at the hub (`SocialHub.dropNode`); groups keep them as offline members.
+- Runs the social hub (one per realm), so groups and guild state survive any zone's restart.
+- HTTP (GET): `/healthz` (zones with status, pid, restarts, crashes, players; the hub's online
+  count per node), `/v1/status` (plus presence rows per zone), `/v1/locate?owner=&time=&sig=` (for
+  the login service: the zone owning a character, HMAC-signed with the token key, 60 s window),
+  `/v1/reconnect?token=<hex>` (a client whose zone server went away shows its last token, sealed
+  with the shared key and up to 10 minutes old, and gets a fresh one for the zone owning its
+  character now; 503 while that zone restarts), `/v1/dev/token?owner=&name=&account=` (only with
+  `--dev-tokens`: bots and local tests without a login service).
+- Sends realm heartbeats (population) to `loginURL` every 10 s, signed like a game server's.
+
+Which zone owns a character: its presence row (active → that zone, transferring → the target),
+else the zone containing its saved position. A client that arrives at the wrong zone server gets a
+`ZoneRedirect`. Zone servers' `/healthz` has `zone`: `owners` (characters simulated there now),
+`handingOff`, standbys, mirrors, links up, handoff stats (`handoffsOut`, `handoffsIn`, `aborted`,
+`refused`, `redirects`, `lastHandoffMs`, `worstHandoffMs`).
+
+Logs: `zone.started`, `zone.login`, `zone.standby`, `zone.redirect`, `zone.linkUp` / `linkLost` /
+`linkIn`, `zone.handoff.prepared` / `committed` / `arrived` / `accepted` (with `ms`) / `aborted` /
+`refused` / `noArrival`, `zone.released`; the world service `world.zoneStarted`, `zoneExited`,
+`released`, `hubDropped`, `zoneFenced`.
+
+### Measured
+
+`Scripts/zone-proof.sh` (M5 Mac, debug build, PostgreSQL 16 in Docker): the world service, two
+zone servers (west x < 0, east x ≥ 0, overlap 100 m), the hub in the world service, two headless
+bots (`GameRunner none World.scene --zone-bot`, the stock zone client) on the `ZoneProof` scene
+(`Scripts/zone-proof/`: a channel `Meditate`, 10 s, 10 ticks, cast while moving; a buff `Inspire`,
+60 s, 2 min cooldown). Bob stands at x = 14 (east), walking a 1.5 m circle; Alice logs in at
+x = -24 (west), invites Bob (a group across servers), casts Inspire, walks east at 3 m/s from 5 s
+and starts Meditate at 8 s; both whisper the other every second.
+
+| What | Result |
+|---|---|
+| Handoff | one, at 13.8 s (2 m into east): prepared → committed → arrived on the standby → accepted, 86-92 ms from the source's prepare to its `accepted` (198 ms before the link and reply were flushed at once); no redirect, no reconnect |
+| Alice seeing Bob (across the border, then on her server) | 0 frames missing in 30 s; longest gap between his position updates 16.7-66.7 ms, none over 100 ms within 3 s of the switch |
+| Bob seeing Alice (a mirror from west, then east's own) | 0 frames missing; no gap over 100 ms within 3 s of her switch |
+| The channel | started on west at 8.0 s, 5 ticks on west and 5 on east, succeeded on east at 18.15 s (10 s, as cast); Inspire's aura and cooldown arrived with her |
+| Group | 2 members at the switch and at the end |
+| Whispers between the processes (bot → zone → bus → hub → bus → zone → bot) | 28-29 delivered each way; mean 137-163 ms, p95 140-168 ms, worst 168 ms (target < 200) |
+
+Most of a whisper's time is ticks: the sender's zone handles it on its next tick (≤ 50 ms at 20 Hz),
+the hub at 100 Hz, the recipient's zone reads the bus on its next tick (≤ 50 ms) and its reply goes
+out with the tick after (≤ 50 ms); NOTIFY itself is under a millisecond here.
+
+Chaos (`CHAOS=1 KILLS=8 Scripts/zone-proof.sh`): both bots patrol between x = -12 and 12 at
+4 m/s (each crossing hands them over) for 132 s, each with a kit of 5 tokens and 100 money; every
+time a handoff is prepared the script SIGKILLs a zone server, alternately the source (just after
+its transaction) and the target; the world service restarts it. A sampler reads both zones'
+`/healthz` every 100 ms.
+
+| What | Result |
+|---|---|
+| Kills | 8 (4 sources, 4 targets), each within ~20 ms of `zone.handoff.prepared` |
+| Duplicate presence | 0 of 739 samples had a character simulated by both zones |
+| Handoffs | 34 prepared, 28 committed, 27 arrived, 28 accepted, 6 aborted (a dead target) |
+| Back in the world after a kill | 0.2-0.3 s when the source died (the target committed and the client switched on its standby), 4.8-6.1 s otherwise (the client's 5 s timeout, the restart, `/v1/reconnect`) |
+| Bots | Alice 12 switches, 3 reconnects; Bob 14 switches, 3 reconnects; 0 redirects |
+| Database after (`GameRunner world verify`) | both kits 5 tokens with 5 unique instance ids and 100 money, presence settled (offline after logout), records present: PASS |
+| An earlier run, 6 kills | 0 duplicates in 618 samples, 25 prepared, 4 aborted, kits intact |
+
+Tests: `ZoneHandoffTests` (two zone servers in one process on a loopback network with a shared
+store and hub: the walk with a channel, buff and group, a whisper, the walk back; a target that
+refuses (the row released under it) then a retry; a target that dies before committing; a source
+that dies mid-handoff; the world service's locate, reconnect and dev token answers; the config
+geometry; the transfer state round trip), `PostgresZoneTests` (the compare-and-set races and a
+rolled-back transaction in PostgreSQL, the bus with a spilled envelope).
+
 ## Not done yet
 
 - Lobbies, matchmaking, invites, host migration, NAT punch-through and relays (the rest of 8B).
+- Multi-zone worlds: casts at a unit across the border aren't forwarded to its server (refused with
+  `otherZone`); NPCs don't hand off (a mob stays its spawn zone's); the partner's cast bars and auras
+  aren't mirrored; the stock clients don't predict through the switch (the world keeps showing the
+  last snapshots for the ~50-100 ms of a switch; a game's own `NetCharacterPrediction` keeps its
+  predicted entities across `takeOver`, but its input sequence numbers start again on the new
+  server); one world service per realm (not replicated: if it dies, zones keep running but crashed
+  zones aren't restarted or released until it is back); the world service starts local processes
+  only (no Docker or remote hosts yet); a zone server's world loads the whole scene (no streaming
+  of other regions' static entities); a zone's region is fixed in the world file (no dynamic
+  splitting of a crowded zone); the bus is at most once; a standby connection costs the client the
+  neighbor's snapshots while it lingers near a border; tested with 2 zones and 2 bots only.
 - Windows servers: the transports run on Winsock now, but `DedicatedServer` (the tick loop, signals,
   the health endpoint) is still POSIX-only.
 - WebTransport (`--wt-port`) needs ngtcp2 1.x installed on the server (Homebrew; Debian 13's GnuTLS

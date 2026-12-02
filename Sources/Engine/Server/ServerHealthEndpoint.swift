@@ -31,6 +31,8 @@ public final class ServerHealthEndpoint {
     private var pending: [(fd: Int32, data: [UInt8], deadline: Double)] = []
     /// Requests answered so far.
     public private(set) var requests = 0
+    /// Pass the query string with the path (`/v1/locate?owner=…`; the world service). Off: it is cut.
+    public var keepsQuery = false
 
     /// Listens on `host`:`port` ("0.0.0.0" for every interface; port 0 picks a free one).
     public init(host: String = "0.0.0.0", port: UInt16) throws {
@@ -94,7 +96,7 @@ public final class ServerHealthEndpoint {
                     break
                 }
             }
-            if let request = Self.requestLine(connection.data) {
+            if let request = Self.requestLine(connection.data, keepsQuery: keepsQuery) {
                 let response = respond(request.method, request.path)
                 Self.send(response, to: connection.fd)
                 requests += 1
@@ -119,19 +121,20 @@ public final class ServerHealthEndpoint {
     }
 
     /// The method and path of a complete request (its headers ended), or nil.
-    static func requestLine(_ data: [UInt8]) -> (method: String, path: String)? {
+    static func requestLine(_ data: [UInt8], keepsQuery: Bool = false) -> (method: String, path: String)? {
         let text = String(decoding: data, as: UTF8.self)
         guard text.contains("\r\n\r\n") || text.contains("\n\n") else { return nil }
         let first = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         let words = first.split(separator: " ")
         guard words.count >= 2 else { return ("", "") }
         var path = String(words[1])
-        if let query = path.firstIndex(of: "?") { path = String(path[..<query]) }
+        if !keepsQuery, let query = path.firstIndex(of: "?") { path = String(path[..<query]) }
         return (String(words[0]), path)
     }
 
     static func send(_ response: Response, to fd: Int32) {
-        let reason = [200: "OK", 404: "Not Found", 405: "Method Not Allowed", 503: "Service Unavailable"][response.status] ?? "Status"
+        let reason = [200: "OK", 400: "Bad Request", 401: "Unauthorized", 404: "Not Found", 405: "Method Not Allowed", 409: "Conflict",
+                      503: "Service Unavailable"][response.status] ?? "Status"
         let body = Array(response.body.utf8)
         let head = "HTTP/1.0 \(response.status) \(reason)\r\nContent-Type: \(response.contentType)\r\nContent-Length: \(body.count)\r\n"
             + "Cache-Control: no-store\r\nConnection: close\r\n\r\n"

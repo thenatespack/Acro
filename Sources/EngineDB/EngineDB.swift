@@ -13,6 +13,12 @@ public enum EngineDB {
     public static func install() {
         GameplayStores.databaseOpener = { url, log in try openStores(url: url, log: log) }
         GameplayStores.databaseCommand = { arguments, environment in command(arguments, environment: environment) }
+        // Multi-zone worlds (ACRO_NEEDS 16): the social bus between zone servers and the hub, over LISTEN/NOTIFY.
+        ZoneServer.socialBusOpener = { url, node, log in
+            let bus = try PostgresSocialBus(url: url)
+            log.info("social.bus", ["kind": .string("postgres"), "node": .string(node)])
+            return bus
+        }
     }
 
     /// Connects to `url`, applies pending migrations and returns the gameplay stores on it.
