@@ -34,6 +34,9 @@ let usage = """
            GameRunner <target | module.dylib | none> <scene.json> --mcp
       Networked runs: [--duration <seconds>] [--replicate auto|all|marked]
            GameRunner db migrate | status [--database <url>]   (the gameplay database, docs/Server.md "Database")
+           GameRunner world run | seed | verify --world <world.json> …   (a multi-zone world's service: docs/Server.md "Multi-zone worlds")
+           GameRunner <target> [scene.json] --server --world <world.json> --zone <id> …   (one zone server of it)
+           GameRunner <target> [scene.json] --zone-bot --world-service <url> --owner <key> --name <name> [bot options]   (ZoneRun.swift)
            GameRunner --version
     """
 
@@ -113,6 +116,16 @@ if arguments.first == "db" {
     guard let command = GameplayStores.databaseCommand else { fail("this GameRunner was built without EngineDB: no database commands") }
     exit(command(Array(arguments.dropFirst()), ProcessInfo.processInfo.environment))
 }
+#if canImport(Darwin) || canImport(Glibc)
+if arguments.first == "world" {
+    let status = MainActor.assumeIsolated { ZoneWorldCommand.run(Array(arguments.dropFirst())) }
+    exit(status)
+}
+#endif
+/// Server flags given on the command line (a zone's settings from the world file don't override them).
+var explicitServerFlags: Set<String> = []
+/// `--zone-bot …`: the bot's own options (everything after it).
+var zoneBotArguments: [String]?
 @MainActor func value(_ option: String) -> String {
     guard !arguments.isEmpty else { fail("\(option) needs a value") }
     return arguments.removeFirst()
@@ -134,13 +147,19 @@ while !arguments.isEmpty {
     case "--port":
         guard let number = UInt16(value("--port")) else { fail("--port needs a port number") }
         port = number
+        explicitServerFlags.insert(argument)
+    case "--zone-bot":
+        zoneBotArguments = arguments
+        arguments = []
     case "--host":
         host = value("--host")
     case "--bot":
         bot = true
     case "--tick-rate", "--snapshot-rate", "--max-clients", "--health-port", "--health-host", "--no-health", "--log", "--avatars",
          "--stats-interval", "--save-slot", "--autosave", "--bandwidth", "--ws-port", "--no-ws", "--wt-port", "--cert", "--key", "--ws-ping",
-         "--token-key", "--insecure-dev", "--token-protocol", "--token-address", "--database", "--character-save":
+         "--token-key", "--insecure-dev", "--token-protocol", "--token-address", "--database", "--character-save", "--world", "--zone",
+         "--relevance", "--relevance-cell":
+        explicitServerFlags.insert(argument)
         do {
             _ = try serverOptions.apply(flag: argument) { value(argument) }
         } catch {
@@ -190,7 +209,7 @@ guard let moduleArgument = positional.first else { fail(usage) }
 let scenePath = positional.dropFirst().first
 if server && connect != nil { fail("--server and --connect exclude each other") }
 if loginURL != nil && (server || connect != nil) { fail("--login goes without --server and --connect (the login service picks the server)") }
-if headless && connect == nil && loginURL == nil { fail("--headless goes with --connect (--server is always headless)") }
+if headless && connect == nil && loginURL == nil && zoneBotArguments == nil { fail("--headless goes with --connect (--server is always headless)") }
 if bot && !headless { fail("--bot goes with --connect … --headless") }
 if (mcp || !playtests.isEmpty) && (server || connect != nil || check) { fail("--playtest and --mcp run alone (not with --server, --connect or --check)") }
 if mcp && !playtests.isEmpty { fail("--mcp and --playtest exclude each other") }
@@ -323,6 +342,12 @@ MainActor.assumeIsolated {
             exit(0)
         }
         let sceneURL = scenePath.map { URL(fileURLWithPath: $0) }
+        #if canImport(Darwin) || canImport(Glibc)
+        if let zoneBotArguments {
+            try ZoneBot(module: module, sceneURL: sceneURL, options: ZoneBot.parse(zoneBotArguments)).run()
+            exit(0)
+        }
+        #endif
         if let loginURL, headless {
             // A headless client logs in with credentials from the environment and plays the
             // character it names (made when missing), as a bot would.
@@ -375,6 +400,12 @@ MainActor.assumeIsolated {
             options.bot = bot
             serverOptions.port = port
             serverOptions.host = host
+            if let path = serverOptions.worldConfigPath, let id = serverOptions.zoneID {
+                // A zone server of a multi-zone world: its ports and token addresses from the world file.
+                let world = try ZoneWorldConfig.load(path: path)
+                guard let zone = world.zone(id: id) else { fail("--zone \(id) isn't in \(path): \(world.zones.map(\.id).joined(separator: ", "))") }
+                serverOptions.applyZone(zone, explicit: explicitServerFlags)
+            }
             options.server = serverOptions
             if server {
                 exit(try NetRun.runServer(module: module, sceneURL: sceneURL, options: options))

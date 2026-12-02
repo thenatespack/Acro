@@ -564,6 +564,47 @@ plus a few round trips for the last losses (< 2.4 s). That minimum of one entity
 over such a small budget (about 3.3 kB/s goes out while it drains); at 6,000 B/s the rate is the
 budget's (several entities per snapshot, 5,990 B/s sent).
 
+## Zone handoff on the client (ACRO_NEEDS item 16)
+
+A multi-zone world (docs/Server.md "Multi-zone worlds") has no gateway: a client connects directly to
+the zone server that owns its character and switches servers at a border. `NetZoneClient`
+(EngineNet/Zone) does it for a world, its typed messages and the gameplay clients:
+
+```swift
+let zone = NetZoneClient(world: world, client: client, messages: messages)   // messages: the game's NetClientMessages
+// each frame, instead of client.update + messages.update:
+for event in zone.update(dt: dt) { … }                                      // connected, disconnected, raw messages
+zone.sendInput(NetCharacterInput(move: move).encoded())
+zone.onSwitch = { newZone in … }
+try zone.reconnect(zone: id, addresses: addresses, token: token)            // after the zone server died (the world service's /v1/reconnect)
+```
+
+- Near a border the zone server sends a `ZoneStandbyOffer` (a token for the neighbor, marked as a
+  standby's: `ZoneTokenMark`, sealed in the token so a client can't forge it). The client opens a
+  **standby** `NetClient` to the neighbor with `appliesToWorld = false`: connected, version-checked,
+  receiving and acknowledging the neighbor's snapshots (its view from the player's mirror there),
+  not applying them. A standby without a fresh offer for 25 s is closed.
+- The neighbor commits the handoff and sends `ZoneControl.switchNow` (a raw reliable message, so the
+  client finds it among the standby's events before any typed handler) first, then the player's
+  assignment and a catch-up of its auras and cast bar. The client switches at once:
+  `NetClient.takeOver(from:)` hands the old connection's replicated entities to the standby (both
+  servers use the same `EntityID`s for the same entities, so nothing despawns: the scene, the
+  player, people on both sides), `NetClientMessages.rebind(to:verified:)` moves every handler (the
+  gameplay clients keep their cast bars, auras, cooldowns, chat), and the old connection is
+  closed. Events after `switchNow` on the standby are processed as the new connection's.
+- A `ZoneRedirect` (a fresh token for another zone: the character is owned there, or there was no
+  standby) reconnects with the world kept (a short wait, `stats.redirects`).
+- `NetClient` hooks used here and by the server-to-server links: `appliesToWorld`, `acceptsEntity`
+  (entities replication may create, change or despawn; refused ones are left alone),
+  `ignoredComponents`, `didApply`, `pendingEvents`, `takeOver(from:)`. `NetServer.flush(_:)` sends a
+  client's queued reliable messages at once (handoff replies). `NetServiceSignature` signs requests
+  between the game's services with the token key.
+
+Prediction: the stock clients show the server's positions; for the 50-100 ms of a switch the world
+holds the last snapshots of the old server and then interpolates on the new one. A game predicting
+its character (`NetCharacterPrediction`) keeps its `predictedEntities` across `takeOver`; its input
+sequence numbers start again on the new server, so it should reset its reconciliation on `onSwitch`.
+
 ## Interest management (ACRO_NEEDS item 2, Roadmap 4B)
 
 `NetServer` sent every replicated entity to every client: fine for 14 movers, impossible for a

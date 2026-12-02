@@ -145,6 +145,27 @@ public final class SocialHub {
         }
     }
 
+    /// A zone server went away without logging its characters out (it crashed, ACRO_NEEDS 16):
+    /// every character online on `node` is logged out (their groups keep them as offline
+    /// members). Returns how many.
+    @discardableResult
+    public func dropNode(_ node: String) -> Int {
+        let owners = online.filter { $0.value.node == node }.keys.sorted()
+        for owner in owners { _ = logout(owner) }
+        flush()
+        return owners.count
+    }
+
+    /// Characters online per node (the world service's "where is everyone").
+    public var onlineByNode: [String: Int] {
+        var counts: [String: Int] = [:]
+        for p in online.values { counts[p.node, default: 0] += 1 }
+        return counts
+    }
+
+    /// The node hosting `owner`, when it is online.
+    public func node(of owner: String) -> String? { online[owner]?.node }
+
     /// Expires invites and ready checks and sweeps expired mail. Call once per tick (any node's
     /// host may; `NetGameplayServer` does when it made the hub).
     public func update() {
@@ -315,7 +336,11 @@ public final class SocialHub {
         if c.op != .login, online[c.owner] == nil, !asServer { return .refused(.notLoggedIn, "\(c.owner) isn't online") }
         switch c.op {
         case .login: return login(c, node: node)
-        case .logout: return logout(c.owner)
+        case .logout:
+            // A logout from a node that no longer hosts the character (it moved on in a zone
+            // handoff, ACRO_NEEDS 16, and the new node's login came first) changes nothing.
+            if let p = online[c.owner], p.node != node { return SocialResult() }
+            return logout(c.owner)
         case .presence: return presence(c)
         case .memberStatus: return memberStatus(c)
         case .chat: return chat(c)

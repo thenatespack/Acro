@@ -249,6 +249,18 @@ public final class NetAbilityServer {
                   icon: aura.definition.icon)
     }
 
+    /// `unit`'s cast in progress started on another server (a zone handoff, ACRO_NEEDS 16): its end
+    /// is sent to clients like that of a cast with a bar started here.
+    public func adoptCast(of unit: Entity) {
+        if let cast = world.castState(of: unit), cast.duration > 0 { castsWithBars.insert(cast.id) }
+    }
+
+    /// Sends `client` the auras and cast bars of `units` as they are now (a client that switched
+    /// to this server in a zone handoff, ACRO_NEEDS 16).
+    public func catchUp(client: NetClientID, units: [EntityID]) {
+        catchUp(NetRelevanceChange(client: client, entered: units, left: []))
+    }
+
     /// A client that just got entities (they came into its relevance) learns their auras and
     /// cast bars, which went out before it had them.
     private func catchUp(_ change: NetRelevanceChange) {

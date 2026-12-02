@@ -164,6 +164,9 @@ public final class NetGameplayServer {
     public var services: NetGameplayServices { configuration.services }
 
     private var assigned: [NetClientID: EntityID?] = [:]
+    /// Clients whose player assignment isn't sent while they are in here: a player being handed
+    /// to another zone server (ACRO_NEEDS 16) keeps the assignment it has until it switches.
+    public var heldAssignments: Set<NetClientID> = []
 
     /// Makes the configured servers on `messages` for `world` and puts `stores` on the world
     /// (the configuration's stores win over `stores`; nil keeps the world's).
@@ -234,7 +237,7 @@ public final class NetGameplayServer {
     private func sendAssignments() {
         let verified = Set(messages.verifiedClients)
         for client in assigned.keys where !verified.contains(client) { assigned[client] = nil }
-        for client in verified.sorted() {
+        for client in verified.sorted() where !heldAssignments.contains(client) {
             let entity = messages.players[client].flatMap { world.isAlive($0) ? world.ensureID(of: $0) : nil }
             if let last = assigned[client], last == entity { continue }
             if messages.send(NetPlayerAssignment(entity: entity), to: client) { assigned[client] = entity }

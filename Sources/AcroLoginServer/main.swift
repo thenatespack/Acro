@@ -11,6 +11,7 @@ import Engine
 //                         [--max-characters 10] [--token-protocol <id>] [--log json|text] [--duration <s>]
 //   AcroLoginServer migrate
 //   AcroLoginServer realm add <name> --address <host:port | ws://… | wss://… | https://…>... [--health <url>] [--capacity n] [--closed]
+//                             [--world-service <url>]   (a multi-zone realm: tokens name the zone owning the character)
 //   AcroLoginServer realm list
 //   AcroLoginServer ban account <email> --reason <text> [--hours n]
 //   AcroLoginServer ban ip <address or cidr> --reason <text> [--hours n]
@@ -25,7 +26,7 @@ let usage = """
                                  [--realm-check <seconds>] [--argon2 m=19456,t=2,p=1] [--races a,b] [--classes x,y] [--max-characters n]
                                  [--token-protocol <id>] [--log json|text] [--duration <seconds>]
            AcroLoginServer migrate [--database <url>]
-           AcroLoginServer realm add <name> --address <addr> [--address <addr>]... [--health <url>] [--capacity <n>] [--closed]
+           AcroLoginServer realm add <name> --address <addr> [--address <addr>]... [--health <url>] [--capacity <n>] [--closed] [--world-service <url>]
            AcroLoginServer realm list
            AcroLoginServer ban account <email> --reason <text> [--hours <n>]
            AcroLoginServer ban ip <address/cidr> --reason <text> [--hours <n>]
@@ -126,7 +127,8 @@ do {
         case "add":
             guard positional.count == 2, let addresses = options["--address"] else { fail(usage) }
             let id = try service.upsertRealm(name: positional[1], addresses: addresses, healthURL: option("--health"),
-                                             capacity: option("--capacity").flatMap(Int.init) ?? 0, open: options["--closed"] == nil)
+                                             capacity: option("--capacity").flatMap(Int.init) ?? 0, open: options["--closed"] == nil,
+                                             worldURL: option("--world-service"))
             print(#"{"event":"realm.saved","id":\#(id)}"#)
         case "list":
             let encoder = JSONEncoder()
