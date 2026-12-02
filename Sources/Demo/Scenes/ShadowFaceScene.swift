@@ -46,9 +46,11 @@ final class ShadowFaceScene: DemoScene {
             let project = try Project.create(at: root, name: "ShadowFace")
             let database = AssetDatabase(project: project)
             let build = try AssetJSON.decoder().decode(MeshBuild.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+            let importStart = Date()
             let id = try database.createMeshBuild(build, at: "Models/Figure.meshbuild")
             database.refreshAsync()
             database.waitForAll()
+            print(String(format: "shadowface: figure imported in %.2f s", Date().timeIntervalSince(importStart)))
             guard let prefab = database.prefab(AssetReference(id)), let record = database.record(id) else {
                 throw AssetError.unreadable("the figure didn't import")
             }

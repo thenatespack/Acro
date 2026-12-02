@@ -47,8 +47,7 @@ extension MeshBuildImporter {
                 let e = bake.high.bounds.halfExtent * 2
                 extent = max(e.x, e.y, e.z, 0.01)
             }
-            let occlusion = MeshBuildAO.smoothed(MeshBuildAO.bake(placed, scale: MeshBuildAO.Scale(extent: extent))[0],
-                                                 indices: bake.high.indices)
+            let occlusion = MeshBuildAO.bake(placed, scale: MeshBuildAO.Scale(extent: extent))[0]
             let image = MeshBuildSurfaceBaker.bake(low: lows.map { geometries[$0]! }, high: bake.high, occlusion: occlusion,
                                                    size: bake.textureSize, rayDistance: bake.rayDistance)
             let name = "\(build.parts[sculpt].name) baked"

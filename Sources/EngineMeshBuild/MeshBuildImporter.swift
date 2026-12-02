@@ -240,14 +240,15 @@ public struct MeshBuildImporter: AssetImporter {
 
     public var name: String { BuiltInImporterName.meshBuild }
     public var fileExtensions: [String] { ["meshbuild"] }
-    public var version: Int { 18 }  // 2: mirror and repeat, 3: sculpt, 4: sweep, loft and deform, 5: looks and baked occlusion,
+    public var version: Int { 19 }  // 2: mirror and repeat, 3: sculpt, 4: sweep, loft and deform, 5: looks and baked occlusion,
                                    // 6: sculpt children's looks, sweeps / lofts / deformers in sculpts, 7: edge wear,
                                    // 8: foliage, ribbons, leaf looks, noise budget, 9: edge wear noise in object space,
                                    // 10: sculpt look blending, leaf card variation,
                                    // 11: plant wind, detail levels, impostors, 12: baked occlusion off by default,
                                    // 13: physics materials, 14: triplanar looks, 15: loft spines, sweep up/twist, extrude holes/bevel
                                    // (an extrude's `bevel` used to be ignored), lathe angle/wall, 16: subdivision cages,
-                                   // 17: sculpt simplify, bake and detail levels, 18: skin, lips and eye looks
+                                   // 17: sculpt simplify, bake and detail levels, 18: skin, lips and eye looks,
+                                   // 19: baked occlusion traced against the triangles (no voxel stair steps)
 
     public func importAsset(_ context: inout ImportContext, settings: NoImportSettings) throws -> ImportedAsset {
         let file: MeshBuild
