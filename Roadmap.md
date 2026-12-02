@@ -431,6 +431,13 @@ Lane: AI tooling. Touches a new telemetry module, `GameRunner`, and Scene view o
 - **Analytics and telemetry:** opt-in gameplay event logging from exported games (deaths,
   positions, timings) to a file or an endpoint you host. The editor shows heatmaps and paths in
   the Scene view, and `telemetry.*` MCP tools let an agent find balance problems.
+  - Done (ACRO_NEEDS 35, docs/LiveOps.md "Telemetry"): the basics. Opt-in client telemetry
+    (`TelemetryConsent`, `TelemetryClient`; exported players, GameRunner clients, web builds, bots):
+    session start and end, zone changes, deaths, quest completions, frame-rate buckets and a game's own
+    events, batched to the account service (`POST /v1/telemetry`, `acro_telemetry_events`) with an
+    anonymous install id, caps, rate limits and a retention period; shown on the realm's Grafana
+    dashboard. Also from item 35: Prometheus metrics, GM tools over MCP with an audit log, crash reports.
+  - Still open: positions and timings, heatmaps and paths in the Scene view, `telemetry.*` MCP tools.
 - **Auto-balance:** agents play many headless runs and tune Data Table values toward targets you
   set (win rate, time to kill, economy curves). Every change is reported with before and after
   numbers. Builds on agent playtesting, telemetry and the dedicated server build.
@@ -539,6 +546,13 @@ Lane: animation. Touches the Character Builder runtime and a default `.ui` layou
 - A customizer players use in game, with body and face sliders (blend shapes), outfits
   (equipment attachments), groom and color choices. Saved through `SaveGame` and replicated in
   multiplayer.
+- **Status (2026-12-02, ACRO_NEEDS 31):** done on the item 31 branch: `CharacterAppearance`
+  (replicated) built at run time by the "appearance" system from `.race` data (8 built-in races x 2
+  body types), body and face sliders as deformations of one cached body (about 7–10 ms a change, 43–55 ms in full plate,
+  release), region-covering equipment with skinned shells, helmets hiding hair, sheathed weapons, dye;
+  the `CharacterCreator` on the account create screen; `race.*` / `appearance.*` tools. Saved as the
+  account character's appearance and sent in the connect token (not `SaveGame`). Open: authored blend
+  shapes, armor authored on the skeleton, a barber.
 
 ### 18B. Split-screen and cinematic cameras
 

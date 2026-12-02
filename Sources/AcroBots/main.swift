@@ -20,6 +20,7 @@ let usage = """
               --world-service <http://host:9090>                           a multi-zone world (its /v1/dev/token: --dev-tokens)
               --login <https://login.example.com> [--password <p>] [--insecure]   the account service (register, character, select)
               [--protocol-version <n>] (the game's typed-message protocol; 1 for GameRunner none / --load-world)
+              [--telemetry <account service URL>] (each bot sends opt-in client telemetry there: docs/LiveOps.md)
     Profiles: a built-in name or a JSON file, or a weighted mix: "fighter:3,social:1,my-profile.json:2"
     """
 
@@ -57,6 +58,7 @@ struct Parsed {
     var targetArguments: [String] = []
     var raidCloseWait = 70.0
     var report: String?
+    var telemetry: String?
 }
 
 var p = Parsed()
@@ -111,6 +113,9 @@ while let flag = rest.popFirst() {
     case "--protocol-version":
         p.protocolVersion = UInt32(number())
         p.targetArguments += [flag, "\(p.protocolVersion)"]
+    case "--telemetry":
+        p.telemetry = value()
+        p.targetArguments += [flag, p.telemetry!]
     case "--help", "-h":
         print(usage)
         exit(0)
@@ -150,6 +155,7 @@ MainActor.assumeIsolated {
         options.sampleInterval = p.sample
         options.protocolVersion = p.protocolVersion
         options.tickRate = p.tickRate
+        options.telemetryURL = p.telemetry
         let swarm = BotSwarm(options: options, profiles: mix, authority: authority())
         if command == "run" {
             // Human-readable: a summary at the end instead of sample lines.

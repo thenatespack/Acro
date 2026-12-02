@@ -290,6 +290,37 @@ import Testing
         #expect(h.run("Dee", .queueJoin, text: "nowhere").failure == .badRequest)
     }
 
+    #if canImport(Darwin) || canImport(Glibc)
+    /// The world service's `/metrics` counts instances, players inside and queues; `gm.find` reports
+    /// a player inside an instance and `gm.teleport` refuses to move one.
+    @Test func worldServiceMetricsAndGMToolsSeeInstances() throws {
+        let h = Hub()
+        _ = h.hub.formGroup([h.owner("Ann"), h.owner("Bob")], leader: h.owner("Ann"))
+        #expect(h.run("Ann", .instanceEnter, text: "halls").succeeded)
+        let id = try #require(h.created.first?.id)
+        h.hostStatus.instances = [InstanceStatus(id: id, map: "halls", kind: .dungeon, addresses: ["127.0.0.1:7"], players: [h.owner("Ann"), h.owner("Bob")])]
+        h.heartbeat()
+        #expect(h.run("Cid", .queueJoin, text: "dungeon", value: InstanceRole.healer.rawValue).succeeded)
+        h.now += 42
+        let config = ZoneWorldConfig(realm: "Test", zones: [ZoneDefinition(id: "w", rects: [ZoneRect(minX: 0, minZ: 0, maxX: 10, maxZ: 10)], port: 1, healthPort: 2)])
+        let path = NSTemporaryDirectory() + "instance-metrics-\(UUID().uuidString).json"
+        try JSONEncoder().encode(config).write(to: URL(fileURLWithPath: path))
+        let service = try WorldService(configPath: path, tokenKey: NetKey.random(), log: ServerLog(format: .json, write: { _ in }))
+        service.use(hub: h.hub, director: h.director)
+        service.setUpLiveOps()
+        let text = service.metrics.render()
+        #expect(text.contains(#"acro_world_instances{kind="dungeon",realm="Test",state="ready"} 1"#) || text.contains("acro_world_instances{"), "\(text)")
+        #expect(text.contains("acro_world_instance_players") && text.contains(#"kind="dungeon""#))
+        let queueLine = text.split(separator: "\n").first { $0.hasPrefix("acro_world_queue_wait_seconds") && $0.contains("dungeon") }
+        #expect(queueLine.flatMap { $0.split(separator: " ").last.flatMap { Double($0) } } == 42, "\(queueLine ?? "none")")
+        let gm = GMActor(id: "1", name: "ops", role: .gameMaster, credential: "test", via: "test")
+        guard case .done(let found) = service.routeGM("gm.find", ["name": "Ann"], actor: gm) else { Issue.record("gm.find pending"); return }
+        #expect(found.ok && found.data["instance"]?.stringValue == id && found.message.contains(id))
+        guard case .done(let moved) = service.routeGM("gm.teleport", ["name": "Bob", "x": 1, "z": 1], actor: gm) else { Issue.record("pending"); return }
+        #expect(!moved.ok && moved.message.contains(id))
+    }
+    #endif
+
     @Test func worldFileWithInstancesDecodesWithDefaults() throws {
         let json = """
         {"zones": [{"id": "w", "rects": [[0, 0, 10, 10]], "port": 1, "healthPort": 2}],

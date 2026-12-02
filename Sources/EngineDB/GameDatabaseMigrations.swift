@@ -122,6 +122,54 @@ public enum GameDatabaseMigrations {
                 created_at timestamptz NOT NULL DEFAULT now()
             )
             """),
+        GameDatabaseMigration(version: 4, name: "live operations", sql: """
+            -- Live operations (ACRO_NEEDS 35, docs/LiveOps.md): every GM action, append-only. A
+            -- trigger refuses UPDATE, DELETE and TRUNCATE, so the log can't be rewritten through the
+            -- game's own connection (a database superuser can still drop the trigger: back the
+            -- table up off the machine, or ship it to a log store, for a stronger guarantee).
+            CREATE TABLE acro_gm_audit (
+                id bigserial PRIMARY KEY,
+                at timestamptz NOT NULL DEFAULT now(),
+                actor text NOT NULL,
+                actor_name text NOT NULL,
+                role text NOT NULL,
+                credential text NOT NULL,
+                via text NOT NULL,
+                action text NOT NULL,
+                target text NOT NULL,
+                zone text NOT NULL,
+                arguments jsonb NOT NULL,
+                before jsonb,
+                after jsonb,
+                result text NOT NULL,
+                message text NOT NULL
+            );
+            CREATE INDEX acro_gm_audit_target ON acro_gm_audit (lower(target), id);
+            CREATE INDEX acro_gm_audit_actor ON acro_gm_audit (actor, id);
+            CREATE FUNCTION acro_gm_audit_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE EXCEPTION 'acro_gm_audit is append-only';
+            END $$;
+            CREATE TRIGGER acro_gm_audit_no_update BEFORE UPDATE OR DELETE ON acro_gm_audit
+                FOR EACH ROW EXECUTE FUNCTION acro_gm_audit_immutable();
+            CREATE TRIGGER acro_gm_audit_no_truncate BEFORE TRUNCATE ON acro_gm_audit
+                FOR EACH STATEMENT EXECUTE FUNCTION acro_gm_audit_immutable();
+            -- Items players destroyed (and GM takes), so a GM can restore them once.
+            CREATE TABLE acro_item_history (
+                id bigserial PRIMARY KEY,
+                at timestamptz NOT NULL DEFAULT now(),
+                owner text NOT NULL,
+                item text NOT NULL,
+                count integer NOT NULL,
+                durability integer NOT NULL DEFAULT -1,
+                properties jsonb NOT NULL DEFAULT '{}',
+                instance bigint NOT NULL,
+                reason text NOT NULL,
+                restored_at timestamptz,
+                restored_by text
+            );
+            CREATE INDEX acro_item_history_owner ON acro_item_history (owner, id)
+            """),
     ]
 
     public static var latest: Int { all.map(\.version).max() ?? 0 }
@@ -167,9 +215,24 @@ public enum GameDatabaseMigrations {
     }
 
     /// A migration's statements. PostgresNIO runs one statement per query (the extended protocol),
-    /// so migrations are split at semicolons: they must not contain one inside a string, comment or body.
+    /// so migrations are split at semicolons: they must not contain one inside a string or comment;
+    /// a function body between `$$` quotes keeps its semicolons.
     public static func statements(_ sql: String) -> [String] {
-        sql.split(separator: ";").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { fragment in
+        var joined: [String] = []
+        var open: String?
+        for fragment in sql.split(separator: ";", omittingEmptySubsequences: false).map(String.init) {
+            if let current = open {
+                open = current + ";" + fragment
+            } else {
+                open = fragment
+            }
+            if open!.components(separatedBy: "$$").count % 2 == 1 {
+                joined.append(open!)
+                open = nil
+            }
+        }
+        if let open { joined.append(open) }
+        return joined.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { fragment in
             fragment.split(separator: "\n").contains { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("--") && !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         }
     }

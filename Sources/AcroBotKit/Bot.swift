@@ -248,6 +248,9 @@ public final class Bot {
     var trafficBase = (bytesIn: 0, bytesOut: 0, snapshots: 0)
     var nextTraffic: Double = 0
 
+    /// Opt-in client telemetry, as a game client would send it (`AcroBots --telemetry <url>`; docs/LiveOps.md).
+    public var telemetry: TelemetryClient?
+
     public init(identity: BotIdentity, profile: BotProfile, authority: any BotAuthority, metrics: SwarmMetrics, roster: BotRoster,
                 protocolVersion: UInt32 = 1) {
         self.identity = identity
@@ -300,7 +303,10 @@ public final class Bot {
         let zone = NetZoneClient(world: world, client: client, messages: messages, verifyCertificate: false)
         zone.makeTransport = { [unowned self] in try makeTransport($0) }
         zone.configure = { [unowned self] in tune($0) }
-        zone.onSwitch = { [weak metrics] _ in metrics?.edit { $0.zoneSwitches += 1 } }
+        zone.onSwitch = { [weak metrics, weak self] id in
+            metrics?.edit { $0.zoneSwitches += 1 }
+            self?.telemetry?.record("zone.change", data: ["zone": id])
+        }
         zone.onRedirect = { [weak metrics] _ in metrics?.edit { $0.redirects += 1 } }
         self.world = world
         self.gameplay = gameplay
@@ -348,6 +354,8 @@ public final class Bot {
     }
 
     public func stop() {
+        telemetry?.end(timeout: 1)
+        telemetry = nil
         zone?.disconnect()
         roster.remove(identity.name)
         state = .stopped
@@ -394,7 +402,11 @@ public final class Bot {
               let here = world.get(Transform.self, for: player)?.position else { return }
         if home == nil { home = here }
         let dead = world.get(Health.self, for: player)?.dead ?? false
-        if dead && !wasDead { metrics.edit { $0.deaths += 1 } }
+        if dead && !wasDead {
+            metrics.edit { $0.deaths += 1 }
+            telemetry?.record("death")
+        }
+        telemetry?.frame(dt: dt)
         wasDead = dead
         answerProposals()
         if let directive, !dead {
@@ -475,7 +487,10 @@ public final class Bot {
             replied("quest", reply.request, accepted: reply.accepted, failure: reply.failure)
             questRequestPending = false
             if reply.accepted, request.op == .accept { metrics.edit { $0.questsAccepted += 1 } }
-            if reply.accepted, request.op == .turnIn { metrics.edit { $0.questsTurnedIn += 1 } }
+            if reply.accepted, request.op == .turnIn {
+                metrics.edit { $0.questsTurnedIn += 1 }
+                telemetry?.record("quest.complete", data: ["quest": request.quest])
+            }
         }
         if let social = gameplay.social {
             social.chatCapacity = 16
