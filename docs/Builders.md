@@ -159,6 +159,28 @@ Three looks use the engine's skin and eye shading (the same as the Character Bui
 
 Skin and eye parts work in the Mesh Builder view, `meshBuild.preview` and placed copies, on Metal, Vulkan and the Web (WebGPU runs the screen-space scattering; WebGL 2 the pre-integrated fallback). The sidebar's Look picker lists Skin, Lips and Eye after the texture looks, with **Skin style**, **Subsurface** and **Pores** rows for skin and **Iris** and **Pupil** rows for eyes. One scattering profile is used per frame (the first skin material's radius and falloff), so different `radius` or `falloff` values in one view share the first one's.
 
+#### Paint: colour variation
+
+A part's `paint` breaks up its single colour without textures or UVs, the way an albedo map varies real skin (a lighter, yellower forehead, redder cheeks, nose and ears, darker nostrils and eye sockets) or a stylized character's painted blush. It is a list of strokes, applied in order, each over the result of the ones before:
+
+```json
+"paint": [
+  {"center": [0.036, 1.588, -0.086], "radius": 0.03, "color": [1, 0.82, 0.78], "strength": 0.65, "mode": "multiply"},
+  {"center": [0.006, 1.573, -0.1], "radius": [0.006, 0.006, 0.008], "color": [0.42, 0.3, 0.28], "strength": 0.85, "mode": "multiply"},
+  {"points": [412, 413], "color": [0.7, 0.5, 0.45]}
+]
+```
+
+- A **spot** has a `center` (meters in the part's space, before deformers and mirroring) and a `radius` (one number, or `[x, y, z]` for an ellipsoid along the part's axes; default 0.05). `falloff` (0–1, default 1) is the outer part of the radius that fades (smoothstep): 1 fades all the way from the middle, 0 is a hard edge. Put the center on the surface: a cage's smooth surface lies inside its points, and a spot that only grazes the surface barely shows.
+- On a `cage`, a stroke can list cage `points` instead: their weight goes through the same subdivision as the points, so the colour fades smoothly over the neighbouring faces.
+- `color` is sRGB; `strength` (0–1, default 1) is how much reaches the surface at the stroke's middle. `mode` `"mix"` (default) turns the surface toward the colour; `"multiply"` multiplies it in, so `[1, 0.85, 0.85]` reddens any tone alike (the better choice for skin). `roughness` (optional) is a factor on the roughness where the stroke reaches.
+- A welded mirrored cage paints both halves (spots are reflected across the weld plane, points are shared); mirror copies are reflected with their paint.
+- Paint works with every look: plain colours, texture looks, and the skin and lips looks (it multiplies the skin tone; the skin shader has a vertex paint variant, `mesh_skin_paint.frag`). It is stored per vertex, so it is as fine as the mesh: smooth on cages and curves, coarse on a plain box. Sculpts (whose vertex paint carries their look blending), foliage and eyes ignore it with a warning.
+- Without `paint` a part builds exactly as before (no paint stream, the same mesh).
+- Keep skin paint subtle: multiply colours within 10–20% of white at strengths 0.3–0.7. Thin dark details (the line between the lips) don't come out with paint on realistic skin: the subsurface blur spreads them; they need geometry or occlusion.
+
+The Realistic Human uses spots for its facial colour zones (forehead, cheeks, nose tip and wings, nostrils, eye sockets, a cooler jaw, round the mouth), its lips (deeper toward the parting line and corners), ears (redder, darker concha) and knuckles; the Stylized Human for a soft cheek blush and a warmer nose and ears. In the Mesh Builder, the sidebar's **Paint** rows show each stroke (colour swatch, Mix or Multiply, strength, the spot's center and radius or its cage points) with **Add spot** and **Remove**; tools set it with `meshBuild.edit` (`updateParts: {"Head": {"paint": [...]}}`).
+
 `.proctex` files gained noise generators that use the same tileable noise: `fbm`, `ridged`, `voronoi`, `cells` (stones, scales), `woodRings` and `streaks` (brushed lines or, with `fraction`, scratches). A `normalStrength` above 0 adds a `normal` texture (`"asset:<id>#normal"`, linear) computed from the texture's height, for any material's normal slot.
 
 Editor MCP clients can create and edit these assets with `meshBuild.new`, `meshBuild.edit`, `meshBuild.set`, and `meshBuild.get`, and show one in the Mesh Builder tab with `meshBuild.open`. `meshBuild.viewCamera` sets the tab's view camera absolutely (`yaw`, `pitch`, `distance`, and `focus` on a part or a point, in the same terms as `meshBuild.preview`), and each file keeps its own view: opening it again brings back the camera it was left with. See [MCPTools.md](MCPTools.md) for schemas and parameters.

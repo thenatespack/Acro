@@ -42,7 +42,7 @@ public enum EditorMeshBuildCommands {
         Results include `bounds` (size, min, max, base), `triangles` and warnings about floating, buried, hidden or \
         out-of-scale parts and a model off the ground. Workflow: build, look at it with meshBuild.preview, fix the warnings, repeat; \
         meshBuild.examples has correct builds to copy.
-        """ + " " + MeshBuildPart.shapesDoc + " " + MeshBuildPart.curvesDoc + " " + symmetryDoc + " " + MeshBuildPart.sculptDoc + " " + looksDoc + " " + MeshBuildPart.foliageDoc + " " + MeshBuildPart.cageDoc
+        """ + " " + MeshBuildPart.shapesDoc + " " + MeshBuildPart.curvesDoc + " " + symmetryDoc + " " + MeshBuildPart.sculptDoc + " " + looksDoc + " " + MeshBuildPart.foliageDoc + " " + MeshBuildPart.cageDoc + " " + MeshBuildPart.paintDoc
 
     /// The look part keys and the file's `ao` (appended to `formatDoc`).
     static let looksDoc = """

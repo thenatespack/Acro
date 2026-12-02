@@ -78,12 +78,14 @@ extension SceneRenderer {
     static let subsurfaceMaxTaps = 25
 
     /// The skin shader variant (mesh_skin.frag, or mesh_skin_probes.frag while the frame has probes).
-    func skinShader(skinned: Bool, probes: Bool) -> ShaderSource? {
-        let key = (skinned ? 2 : 0) + (probes ? 1 : 0)
+    /// `painted`: with vertex paint (mesh_paint.vert, mesh_skin_paint(_probes).frag; never with `skinned`).
+    func skinShader(skinned: Bool, probes: Bool, painted: Bool = false) -> ShaderSource? {
+        let key = (painted ? 4 : skinned ? 2 : 0) + (probes ? 1 : 0)
         if let shader = subsurface.shaders[key] { return shader }
         do {
-            let shader = try ShaderSource.load(vertex: skinned ? "mesh_skinned" : "mesh", fragment: probes ? "mesh_skin_probes" : "mesh_skin",
-                                               bundle: .engineResources)
+            let vertex = painted ? "mesh_paint" : skinned ? "mesh_skinned" : "mesh"
+            let fragment = (painted ? "mesh_skin_paint" : "mesh_skin") + (probes ? "_probes" : "")
+            let shader = try ShaderSource.load(vertex: vertex, fragment: fragment, bundle: .engineResources)
             subsurface.shaders[key] = shader
             return shader
         } catch {
