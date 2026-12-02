@@ -459,6 +459,127 @@ plus a few round trips for the last losses (< 2.4 s). That minimum of one entity
 over such a small budget (about 3.3 kB/s goes out while it drains); at 6,000 B/s the rate is the
 budget's (several entities per snapshot, 5,990 B/s sent).
 
+## Interest management (ACRO_NEEDS item 2, Roadmap 4B)
+
+`NetServer` sent every replicated entity to every client: fine for 14 movers, impossible for a
+zone with hundreds of players and thousands of NPCs. With `NetServer.relevance` set
+(`NetRelevanceSettings`; EngineNet/Net/NetRelevance.swift, Replication.swift) each client gets its
+own view:
+
+- **Grid and radius.** Every snapshot puts the replicated entities into a uniform grid on the XZ
+  plane (`cellSize`, 32 m) by world position, and each client gets those within `radius` (100 m)
+  of its **viewpoint**: its player entity (`NetServer.players[client]`; `NetServerMessages.players`
+  is the same dictionary) or `NetServer.viewpoints[client]` (a spectator camera). Distance is 3D.
+  An entity leaves only past radius × (1 + `hysteresis`, 0.1), so one walking along the edge doesn't
+  spawn and despawn every snapshot. A client with neither a player nor a viewpoint gets only the
+  entities relevant wherever it is (below).
+- **Per-entity overrides** (`Replicated`, every key optional in scene files):
+  `relevanceRadius` (a bigger radius for a world boss or siege engine; checked apart from the grid)
+  and `alwaysRelevant` (zone-wide objects). Entities without a Transform are relevant to everyone.
+  An attachment without its own setting takes its nearest replicated ancestor's, and a relevant
+  entity's replicated ancestors are always sent with it, so hierarchies arrive whole.
+- **Hooks.** `relevantTo[client]`: entities relevant wherever they are (group and raid members;
+  item 18's social system feeds it, nothing does yet). `owners[entity]`: other entities a client
+  owns (pets), always relevant to it. `isVisible(client, entity)`: false hides an entity whatever
+  its distance (per-player phasing, item 12, plugs in here); never asked for a client's own
+  entities.
+- **Spawn and despawn.** Each client's snapshot is a delta of *its* filtered state against what it
+  acknowledged (the per-client versioned baselines of card 672), so entering relevance is a spawn
+  (the whole entity) and leaving it a removal, and both survive loss like any change: a lost
+  snapshot means the next delta is against an older baseline that still lacks (or has) it. The
+  client despawns entities that leave (and, as before, its copies of scene entities the server
+  doesn't send it).
+- **Update rate by distance** (`bands`): changes of an entity within 30 m go every snapshot (20 Hz
+  at the dedicated server's rate), within 60 m at 10 Hz, beyond at 5 Hz. An entity whose band
+  isn't due keeps what the client has (the value in flight, or the acknowledged one); entities new
+  to the client always go. Empty `bands`: every change every snapshot.
+- **Priority and budget.** Under `bandwidthLimit` (snapshot payload bytes per second per client)
+  the existing priority accumulator decides what fits: each changed entity gains
+  `Replicated.priority` × a distance weight (2 at the viewpoint, 0.5 at the radius) per snapshot
+  it waits, the highest go first, and a sent entity starts again from zero, so far entities wait
+  longer but never starve (`priorityAccumulatorReachesEveryEntityUnderATightBudget`: 80 movers
+  under 1,500 B/s, none waits more than ~1 s). Candidates are sized only until the budget is full.
+- **Owner-only components.** A component type that is `ReplicationScoped` with `.owner`
+  (`Attributes`, `Inventory`) goes only to the client that owns the entity: its player (or an
+  `owners` entry), including their children. Everyone else gets the entity without it, i.e. the
+  public subset (`VisibleStats`, `EquipmentVisuals`). This applies with or without `relevance`:
+  other players' inventories and stat sheets never leave the server. An owner-only component on
+  an entity nobody owns (an NPC's `Attributes`) goes to nobody.
+- **Typed events by relevance.** `NetServerMessages.send(_:toClientsRelevantTo: id)` sends to the
+  clients that have the entity (acknowledged and shown) or own it (all clients without
+  `relevance`); `send(_:relevant:_:)` sends each client a message built from the items relevant to
+  it, encoding each distinct subset once. `NetAbilityServer` sends cast bars and aura events to the
+  clients the unit is relevant to and combat log lines to the clients relevant to their source or
+  target; `NetTargetServer` threat tables and combat state the same way. Cooldowns and inventory
+  updates stay owner-only. `NetServer.addRelevanceObserver` reports entities entering a client's
+  view (once it acknowledged a snapshot with them and `enterNotificationDelay`, 0.2 s, passed, so
+  the client shows them) and leaving it; the ability and target servers use it to catch the client
+  up (current auras with their remaining time, a cast in progress, threat tables, combat state).
+- **Network debugger.** `NetServer.relevanceStats(for:)` (`NetRelevanceStats`: relevant entities,
+  spawns and despawns, entities dropped by the budget and held by their band, snapshot bytes per
+  second and in total by component, with entity headers as "(entity)") and
+  `relevantEntities(of:)` (each entity with its distance, reason, the components this client gets,
+  its band's interval, acknowledged). `NetStatsReport` carries `relevantEntities`,
+  `droppedByBudget` and `bytesPerSecondByComponent`, so `net.stats` and the overlays show them; the
+  MCP tool `net.relevance {client, viewpoint?, limit?}` lists one client's view during editor
+  network play (`net.start {relevanceRadius, bandwidth}` turns it on; clients without a player see
+  from the scene's camera unless `viewpoint` sets one). Dedicated servers: `--relevance <m>`
+  (`--relevance-cell <m>`), and `client.stats` log lines carry `relevant` and `droppedByBudget`.
+- **Cost on the server.** Components are encoded once per snapshot for everyone; an unchanged
+  (Equatable-equal) component reuses last snapshot's bytes, and each entity records the tick its
+  value last changed, so a client whose baseline has that version skips the entity without
+  comparing bytes. `Health` got a compact encoding (14 bytes for a unit with a team instead of
+  ~150 through the keyed coder): it is on every unit.
+
+Measured (`NetZone relevance`, `NetRelevanceBenchmark` in NetZoneKit; release build, Apple
+silicon, one thread): one process, a `LoopbackNetwork` with 30 ms latency, 300 `NetClient`s (each
+with its own world, decoding, applying and acknowledging) and 2,000 NPCs (Transform, Name, Health,
+VisibleStats; 60% walking at 2.5 m/s, a few starting and stopping; 5 health changes per tick) on a
+1 km map, a third of the players and some NPCs crowded within 40 m of the center (the "busy hub"),
+the rest walking the map at 7 m/s; two world bosses with a 250 m radius, an always-relevant zone
+object; players replicate Attributes (owner-only) and VisibleStats. 20 Hz snapshots,
+`bandwidthLimit` 6,000 B/s, default relevance settings, 5 s of joining then the measured window.
+Bytes are what the server sent each client on the wire (packet and fragment headers included).
+
+| Run | Down per client, kbit/s: mean / p95 / max / worst 1 s window | `NetServer.update` per tick | Entities in view per client |
+|---|---|---|---|
+| 300 clients, 2,000 NPCs | 46.4 / 50.2 / 52.2 / 58.2 | 67 ms mean, 74 ms p95 (quiet machine); 125-165 ms with other builds running | 180 mean, 355 max (hub) |
+| The same, 5% loss each way | 46.6 / 50.3 / 51.9 / 57.8 | 137 ms mean (busy machine) | 180 |
+| 50 clients, 500 NPCs, 500 m map | 45.9 / 50.0 / 50.7 / 53.7 | 7.3 ms | 104 |
+| The same without relevance or budget | 450 / 450 / 450 / 471 | 28.7 ms | 553 (everything) |
+
+No client ever held another player's `Attributes` (checked every second in every client world).
+Snapshot bytes per client per second at the end of the 300-client run: Transform 3,238, entity
+headers 993, VisibleStats 242, Health 191, Name 80, removals 12.
+
+The bandwidth is the budget's: a hub client has ~350 entities in view, far more changes than
+6,000 B/s carries, so the priority accumulator spreads them: about 1,950 changed entities per client per second
+wait for a later snapshot, nearest and longest-waiting first. Server time is the whole `NetServer.update` (receive, capture, interest management,
+300 deltas, encoding) on one core, over the 50 ms of a 20 Hz tick: the per-client work (about
+1.3 µs per client-entity pair, mostly dictionary hashing of `EntityID`s) is independent per
+client and is the place for item 6's job system.
+
+Tests (`NetRelevanceTests`): spawn and despawn by distance under 10% loss with hysteresis;
+owner-only components with and without relevance, a pet's owner moving; always-relevant entities,
+a boss's radius and its attachment, group members, own entities and phasing; band rates (60 / 30 /
+15 updates in 3 s near / middle / far); the accumulator under a tight budget; typed events to
+relevant clients and enter / leave observers; aura catch-up through `NetAbilityServer`; the
+compact Health encoding; a small benchmark (24 clients, 240 NPCs) under 64 kbit/s with no
+owner-only leak. The full run: `ACRO_NET_BENCH_FULL=1 swift test -c release --filter
+NetRelevanceTests/fullBenchmark` or `swift run -c release NetZone relevance`.
+
+Not done: relevance is by distance only (no line of sight, no frustum, no per-team visibility);
+the grid is rebuilt every snapshot and is 2D (tall dungeons stack in one cell); the per-client work runs on one thread; per-field filtering is per component
+(split a component to hide some of its fields, as `Attributes` / `VisibleStats` do); the update
+bands are global (no per-entity rate); clients with a copy of the scene despawn the scene
+entities the server doesn't send them and get them back as plain replicated entities (only the
+replicated components) when they come into view, so a game that streams a world should spawn
+relevant entities from prefabs (item 19) or replicate what they need to look right; nothing feeds
+`relevantTo` yet (groups are item 18) and no quest phases use `isVisible` yet (item 12); typed
+events about an entity a client doesn't have yet are skipped until the catch-up, so a combat log
+line in that window (under ~0.3 s) is lost; mob behavior and loot events (items 11, 13) have no
+network messages of their own yet.
+
 ## Security basics
 
 - **Never trust the client**: clients send inputs (validated: rates, ranges), never state.
@@ -609,14 +730,14 @@ snapshots, a large backlog progressed about one entity per acknowledgement round
 
 Who a component is for: a component type can conform to `ReplicationScoped` and say its
 `replicationAudience` (`.everyone` or `.owner`; `Replicated.audience(ofComponent:)` reads it).
-Nothing filters on it yet, every client receives every listed component; it marks what interest
-management must send only to the owning client. `Attributes` (a player's full stat sheet and
-modifiers) is `.owner`, `VisibleStats` (health and power others see) `.everyone`; see
-[Gameplay.md](Gameplay.md).
+Since ACRO_NEEDS item 2 the server sends `.owner` components only to the client that owns the
+entity (`NetServer.players` / `owners`), see "Interest management". `Attributes` (a player's full
+stat sheet and modifiers) and `Inventory` are `.owner`, `VisibleStats` (health and power others
+see) and `EquipmentVisuals` `.everyone`; see [Gameplay.md](Gameplay.md).
 
 Not done yet: sibling order in replicated hierarchies, client input in editor network play
 and GameRunner clients (they only display; a game sends its own input commands),
-interest management (priority exists, distance-based priority is up to the game), clock sync
+clock sync
 beyond the interpolation clock, prediction of anything but a `CharacterController` (and of a
 character on moving platforms or blocked by other players: those show up as corrections; the
 replicated controller doesn't carry `groundBody`), lag compensation. The server applies a
@@ -719,6 +840,11 @@ registered with `messages.register(Chat.self)`.
   compression of large payloads; the version check is one number (no feature negotiation or
   schema hash, so forgetting to bump it after changing a message shows up as malformed
   messages); typed messages aren't in `net.stats` or the stats overlay.
+
+Events about a world entity go to the clients it is relevant to:
+`messages.send(event, toClientsRelevantTo: entityID)` (everyone without `NetServer.relevance`), and
+`messages.send(items, relevant:) { subset in Event(...) }` for batches (see "Interest
+management").
 
 Abilities use them (EngineNet/Net/AbilityNet.swift, [Gameplay.md](Gameplay.md#networking)):
 `NetAbilityServer` handles `CastRequest` / `CastCancelRequest` and sends `CastReply`,

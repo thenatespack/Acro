@@ -107,7 +107,8 @@ import Testing
         #expect(clientAura.crowdControl == .slow && clientAura.harmful && clientAura.remaining > 7.5)
         run(0.3)
         #expect(clientWorld.get(Health.self, for: clientMob)?.current == 170, "health replicated")
-        #expect(clientWorld.stat("moveSpeed", of: clientMob) == 3.5, "the slow's modifier replicated with Attributes")
+        // The mob's Attributes are owner-only (ACRO_NEEDS 2): the slow shows through the aura mirror, not its stat sheet.
+        #expect(clientWorld.get(Attributes.self, for: clientMob) == nil, "another unit's Attributes aren't sent")
         #expect(clientWorld.get(Attributes.self, for: clientMage)?.pool("mana")?.current == 80, "mana paid on the server")
         #expect(clientWorld.castState(of: clientMage) == nil, "the bar ended with the server's word")
         let clientLog = clientWorld.abilities.log

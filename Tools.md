@@ -2102,9 +2102,10 @@ and add `base` and `formula` columns); no dedicated stat sheet editor or live fo
 the Data Table tab (formulas are text cells, checked on save); pools are defined per entity on the
 component (no pool templates in a table, no class / race presets); modifiers themselves have no
 duration or stacking rules (timed, stacking buffs are auras, item 8, which add and remove their
-modifiers; equip is "add a source's modifiers" until items, item 10); ~~`Attributes.inCombat` is set by game code (combat state is item 9)~~ done in item 9: the "targeting" system sets it from the combat state (`targeting.drivesAttributes`); interest
+modifiers; equip is "add a source's modifiers" until items, item 10); ~~`Attributes.inCombat` is set by game code (combat state is item 9)~~ done in item 9: the "targeting" system sets it from the combat state (`targeting.drivesAttributes`); ~~interest
 management doesn't exist yet, so owner-only `Attributes` still go to every client (the marker is
-there for item 2); both components use the keyed binary coder (620 bytes for a hero with nine
+there for item 2)~~ done in item 2: `Attributes` go only to the entity's owner (`NetServer.players` /
+`owners`; an NPC's go to nobody), others get `VisibleStats`; both components use the keyed binary coder (620 bytes for a hero with nine
 stats, two modifiers and one pool) and `Attributes` is resent whole whenever anything in it changes, so a
 regenerating pool resends it every snapshot (no per-field deltas, quantization or regen
 prediction on clients); clients without the stat table can't break values down (tooltips show the
@@ -2112,6 +2113,34 @@ server's value only); no Visual Script nodes or UI widget bindings for stats and
 inspector editor for the `base` / `resistanceStats` dictionaries beyond existing keys (scene files
 and `attributes.set` can add them); stat values are `Float`; no playtest covers it (agents use
 the `attributes.*` tools while playing).
+
+### Interest management (`NetServer.relevance`, ACRO_NEEDS item 2)
+
+Engine code, not a content builder (no asset, importer or editor tab: relevance is configured
+in the server's code, `Replicated` fields in the inspector or scene files, and dedicated-server
+flags). EngineNet: `NetRelevanceSettings` (grid cell, radius, hysteresis, distance bands,
+enter-notification delay), `NetServer.relevance` / `players` / `owners` / `viewpoints` /
+`relevantTo` / `isVisible`, `addRelevanceObserver`, `isRelevant`, `clientsRelevant(to:)`,
+`owner(of:)`, `relevanceStats(for:)`, `relevantEntities(of:)`; `Replicated.relevanceRadius` /
+`alwaysRelevant`; owner-only components by `ReplicationScoped` `.owner`;
+`NetServerMessages.send(_:toClientsRelevantTo:)` / `send(_:relevant:_:)`; a compact `Health`
+encoding. MCP: `net.relevance {client, viewpoint?, limit?}`, `net.start {relevanceRadius,
+bandwidth}`, `net.stats` (relevant entities, budget drops, bytes per second by component).
+Dedicated server: `--relevance <m>`, `--relevance-cell <m>`. Benchmark: `NetZone relevance`
+(`NetRelevanceBenchmark`). See docs/Networking.md "Interest management". Tests:
+`NetRelevanceTests`, `EditorNetPlayTests.relevanceToolShowsWhatAClientGets`.
+Measured: 300 clients and 2,000 NPCs in one process: 46.4 kbit/s mean, 52.2 max per client (worst 1 s window 58.2) under a 6,000 B/s budget, no owner-only leak.
+Not done: distance only (no line of sight, frustum or team visibility); a 2D grid rebuilt every
+snapshot; per-client snapshot work on one thread (about 1.3 µs per client-entity pair: 67 ms per tick on a quiet Apple silicon core, up to ~165 ms with other builds running,
+for 300 clients and 2,000 NPCs, over a 20 Hz tick; item 6's job system is where it goes parallel);
+filtering is per component, not per field; distance bands are global (no per-entity rate);
+clients with a copy of the scene lose scene entities the server doesn't send them and get them
+back with only their replicated components, so streamed worlds need prefabs (item 19); nothing
+feeds `relevantTo` (groups, item 18) or uses `isVisible` (phasing, item 12) yet; events about an
+entity a client doesn't have yet are skipped until the catch-up (`enterNotificationDelay` after
+its ack), so a combat log line in that window is lost to it; mob and loot events (items 11, 13)
+have no network messages yet; the editor's network play has no players, so its clients see from
+the scene camera (or `net.relevance {viewpoint}`); no playtest covers it.
 
 ### Dedicated server (`DedicatedServer`, `game.buildServer`, ACRO_NEEDS item 1)
 
@@ -2197,7 +2226,10 @@ Not done:
   shown anywhere yet (the HUD kit is item 27), and no cast-time or GCD categories beyond names.
 - Diminishing returns apply to players (`Caster.player`) unless `diminishingReturnsOnAll`; there
   are only the five categories, and slows are diminished too (WoW doesn't).
-- Networking: every event goes to every client (interest filtering is item 2); combat log lines
+- Networking: ~~every event goes to every client (interest filtering is item 2)~~ done in item 2:
+  cast bars and aura events go to the clients the unit is relevant to, combat log lines to those
+  relevant to their source or target, and a client that gets a unit later is caught up on its
+  auras and cast (a line logged in the ~0.3 s before that is lost to it); combat log lines
   carry their strings (ability keys, names) each time, about 40–70 bytes a line; other players'
   aura stat changes reach clients only through `VisibleStats` (`Attributes` is owner-only). The
   client predicts the cast start and GCD only: an instant's cooldown arrives with the server's
@@ -2268,8 +2300,9 @@ Not done:
   feet); triggers never block; ground targets are tested 0.25 m above the point.
 - Faction reactions are fixed by the table (no reputation, no per-player standing, no "at war"
   toggles); units whose team the table doesn't list fall back to the team rule.
-- Networking: `ThreatListEvent` and `CombatStateEvent` go to every client (interest filtering is
-  item 2), threat tables are sent whole (no deltas); the client's tab picks from its mirror, so a
+- Networking: ~~`ThreatListEvent` and `CombatStateEvent` go to every client (interest filtering is
+  item 2)~~ done in item 2: they go to the clients the unit is relevant to, with a catch-up when a
+  unit enters a client's relevance; threat tables are sent whole (no deltas); the client's tab picks from its mirror, so a
   candidate the server's world disagrees about (a unit just out of sight there) is refused and
   rolled back. No game-module or `GameRunner --server` hook creates `NetTargetServer` (as for
   abilities). Fixate time on clients is the remaining at the last table update, not counted down.
@@ -2326,8 +2359,10 @@ Not done:
   `ranged` slot aren't modelled; `uniqueEquipped`, item sets, sockets and random-suffix generation
   are not built in (`properties` holds whatever a game puts there).
 - Networking: clients predict nothing (a move shows after a round trip, ~300 ms at 150 ms
-  latency); the mirror is sent by typed messages to the owner because per-client snapshot
-  filtering (item 2) doesn't exist; ground loot entities replicate to everyone with their contents.
+  latency); the mirror is sent by typed messages to the owner (since item 2 `Inventory` is owner-only
+  in snapshots too, so replicating it is safe, but whole: no per-slot deltas); ~~ground loot entities
+  replicate to everyone with their contents~~ with `NetServer.relevance` ground loot goes only to
+  clients near it, still with its contents (a `Loot` component is public).
   No game-module or `GameRunner --server` hook creates `NetInventoryServer` (like abilities).
   Requests carry numbers that must increase, so a client that reconnects starts a new sequence on
   a new connection (the server forgets a client's last number when it disconnects).
