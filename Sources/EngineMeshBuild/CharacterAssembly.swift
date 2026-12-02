@@ -181,8 +181,9 @@ public enum CharacterAssembler {
         if fe > 0 {
             if ears != 1 { q += (ears - 1) * fe * (q - Vec3(side * 0.064, a.y, a.z)) }
             if tips > 0, q.y > a.y {
-                let up = (q.y - a.y) / 0.03
-                q += fe * tips * Vec3(side * 0.012 * up * up, 0.042 * up * up, -0.03 * up * up)
+                // The top of the ear drawn up and back into a point (capped so far vertices don't spike).
+                let up = min((q.y - a.y) / 0.03, 1.25)
+                q += fe * tips * Vec3(side * 0.008 * up * up, 0.026 * up * up, -0.02 * up * up)
             }
         }
         if jaw != 1, q.y < 0.075, q.z > -0.045 {
@@ -324,24 +325,44 @@ public enum CharacterAssembler {
             var kept: [UInt32] = [], marked: [UInt32] = []
             kept.reserveCapacity(part.indices.count)
             let paintable = markings.filter { $0.parts.contains(part.name) }
+            // A garment mostly under armor goes entirely (no collar or cuff left poking out), its
+            // rest under the shell that took most of it.
+            var wholePart: Int?? = nil
+            if part.region != .skin, part.region != .eyes, !hidden.isEmpty {
+                var counts: [Int: Int] = [:]
+                var hiddenCount = 0
+                for region in part.regions where hidden.contains(region) {
+                    hiddenCount += 1
+                    if let owner = shellOwner[region] { counts[owner, default: 0] += 1 }
+                }
+                if hiddenCount * 5 >= part.regions.count * 4 {
+                    wholePart = .some(counts.max { a, b in a.value != b.value ? a.value < b.value : a.key > b.key }?.key)
+                }
+            }
             for t in 0..<part.regions.count {
                 let region = part.regions[t]
-                let tri = [part.indices[t * 3], part.indices[t * 3 + 1], part.indices[t * 3 + 2]]
-                if hidden.contains(region) {
-                    if let owner = shellOwner[region], !isEye { shellTriangles[owner, default: []].append((p, t)) }
+                let i0 = part.indices[t * 3], i1 = part.indices[t * 3 + 1], i2 = part.indices[t * 3 + 2]
+                if hidden.contains(region) || wholePart != nil {
+                    // Skin under the shirt (the torso) gets no shell of its own: the shirt's shell covers it,
+                    // and a second layer would lie on the neck's skin where they meet.
+                    if let owner = hidden.contains(region) ? shellOwner[region] : wholePart ?? nil, !isEye, !(part.region == .skin && region == .torso) {
+                        shellTriangles[owner, default: []].append((p, t))
+                    }
                     continue
                 }
                 if !paintable.isEmpty {
-                    let centroid = (part.vertices[Int(tri[0])].position + part.vertices[Int(tri[1])].position + part.vertices[Int(tri[2])].position) / 3
+                    let centroid = (part.vertices[Int(i0)].position + part.vertices[Int(i1)].position + part.vertices[Int(i2)].position) / 3
                     let painted = paintable.contains { marking in
                         marking.strokes.contains { stroke in
                             guard let b = base.rig.index(of: stroke.bone) else { return false }
                             return stroke.contains(centroid - map.base[b])
                         }
                     }
-                    if painted { marked += tri; continue }
+                    if painted { marked.append(i0); marked.append(i1); marked.append(i2); continue }
                 }
-                kept += tri
+                kept.append(i0)
+                kept.append(i1)
+                kept.append(i2)
             }
             let regionColor: Vec3
             switch part.region {
@@ -362,7 +383,30 @@ public enum CharacterAssembler {
             }
         }
 
+        let segmentEnd: [Vec3] = rig.bones.enumerated().map { i, bone in
+            let names: [String: String] = ["hips": "spine", "spine": "chest", "chest": "neck", "neck": "head"]
+            if let child = names[bone.name].flatMap({ rig.index(of: $0) }) { return rig.bones[child].position }
+            if let child = rig.bones.firstIndex(where: { $0.parent == i }) { return rig.bones[child].position }
+            let parent = bone.parent.map { rig.bones[$0].position } ?? bone.position
+            return bone.position + (bone.position - parent) * 0.5
+        }
+
+        // Shells push along the normal, flipped where it faces the bone (the inside of a collar or
+        // a hollow hem), so no shell sinks into the body.
+        func outward(_ vertex: MeshVertex, _ influence: SkinInfluence) -> Vec3 {
+            var best = 0
+            for k in 1..<4 where influence.weights[k] > influence.weights[best] { best = k }
+            let j = Int(influence.joints[best])
+            let a = rig.bones[j].position
+            let b = segmentEnd[j]
+            let ab = b - a
+            let t = min(max(dot(vertex.position - a, ab) / max(dot(ab, ab), 1e-8), 0), 1)
+            let radial = vertex.position - (a + ab * t)
+            return dot(radial, vertex.normal) < 0 ? -vertex.normal : vertex.normal
+        }
+
         // Equipment shells.
+        let trimWidth: Float = 0.016
         for (owner, triangles) in shellTriangles.sorted(by: { $0.key < $1.key }) {
             let item = items[owner]
             let dye = item.look.dye
@@ -373,49 +417,73 @@ public enum CharacterAssembler {
             var main = MeshGeometry(vertices: [], indices: [], skin: []), trim = MeshGeometry(vertices: [], indices: [], skin: [])
             for (p, list) in byPart.sorted(by: { $0.key < $1.key }) {
                 let part = base.parts[p]
-                // Boundary vertices (edges used by one triangle), for the trim band.
-                var edges: [UInt64: Int] = [:]
-                for t in list {
-                    for k in 0..<3 {
-                        let a = part.indices[t * 3 + k], b = part.indices[t * 3 + (k + 1) % 3]
-                        edges[UInt64(min(a, b)) << 32 | UInt64(max(a, b)), default: 0] += 1
-                    }
-                }
-                var band = Set<UInt32>()
+                let positions = deformed[p]
+                // The trim band: triangles whose corners lie within `trimWidth` of the shell's open
+                // edge (edges used by one triangle), measured in space so the band is even.
+                var isTrim = [Bool](repeating: false, count: list.count)
                 if trimColor != nil {
-                    for (key, count) in edges where count == 1 { band.insert(UInt32(key >> 32)); band.insert(UInt32(key & 0xFFFF_FFFF)) }
-                    // Two more rings.
-                    for _ in 0..<2 {
-                        var grown = band
-                        for t in list {
-                            let tri = (0..<3).map { part.indices[t * 3 + $0] }
-                            if tri.contains(where: band.contains) { for v in tri { grown.insert(v) } }
-                        }
-                        band = grown
-                    }
-                }
-                var mainList: [Int] = [], trimList: [Int] = []
-                for t in list {
-                    let tri = (0..<3).map { part.indices[t * 3 + $0] }
-                    if trimColor != nil, tri.allSatisfy(band.contains) { trimList.append(t) } else { mainList.append(t) }
-                }
-                for (target, ts, thickness) in [(0, mainList, item.look.shell), (1, trimList, item.look.shell * 1.12)] where !ts.isEmpty {
-                    var remap: [UInt32: UInt32] = [:]
-                    var g = target == 0 ? main : trim
-                    for t in ts {
+                    var edges: [UInt64: Int32] = [:]
+                    edges.reserveCapacity(list.count * 2)
+                    for t in list {
                         for k in 0..<3 {
-                            let v = part.indices[t * 3 + k]
-                            if let r = remap[v] { g.indices.append(r); continue }
-                            var vertex = deformed[p][Int(v)]
-                            vertex.position += vertex.normal * thickness
-                            let r = UInt32(g.vertices.count)
-                            remap[v] = r
-                            g.vertices.append(vertex)
-                            g.skin!.append(part.skin[Int(v)])
-                            g.indices.append(r)
+                            let a = part.indices[t * 3 + k], b = part.indices[t * 3 + (k + 1) % 3]
+                            edges[UInt64(min(a, b)) << 32 | UInt64(max(a, b)), default: 0] += 1
                         }
                     }
-                    if target == 0 { main = g } else { trim = g }
+                    var grid: [SIMD3<Int32>: [Vec3]] = [:]
+                    func cell(_ q: Vec3) -> SIMD3<Int32> {
+                        SIMD3<Int32>(Int32((q.x / trimWidth).rounded(.down)), Int32((q.y / trimWidth).rounded(.down)), Int32((q.z / trimWidth).rounded(.down)))
+                    }
+                    for (key, count) in edges where count == 1 {
+                        for v in [UInt32(key >> 32), UInt32(key & 0xFFFF_FFFF)] {
+                            let q = positions[Int(v)].position
+                            grid[cell(q), default: []].append(q)
+                        }
+                    }
+                    var near = [Int8](repeating: -1, count: positions.count)
+                    func isNear(_ v: UInt32) -> Bool {
+                        if near[Int(v)] >= 0 { return near[Int(v)] == 1 }
+                        let q = positions[Int(v)].position
+                        let c = cell(q)
+                        var found = false
+                        search: for dx in Int32(-1)...1 { for dy in Int32(-1)...1 { for dz in Int32(-1)...1 {
+                            for e in grid[c &+ SIMD3<Int32>(dx, dy, dz)] ?? [] where length(e - q) < trimWidth { found = true; break search }
+                        } } }
+                        near[Int(v)] = found ? 1 : 0
+                        return found
+                    }
+                    for (i, t) in list.enumerated() {
+                        let a = part.indices[t * 3], b = part.indices[t * 3 + 1], c = part.indices[t * 3 + 2]
+                        isTrim[i] = (isNear(a) ? 1 : 0) + (isNear(b) ? 1 : 0) + (isNear(c) ? 1 : 0) >= 2
+                    }
+                }
+                var remap = [UInt32](repeating: .max, count: positions.count)
+                var trimRemap = [UInt32](repeating: .max, count: positions.count)
+                for (i, t) in list.enumerated() {
+                    let toTrim = isTrim[i]
+                    let thickness = toTrim ? item.look.shell * 1.15 : item.look.shell
+                    for k in 0..<3 {
+                        let v = Int(part.indices[t * 3 + k])
+                        if toTrim {
+                            if trimRemap[v] == .max {
+                                trimRemap[v] = UInt32(trim.vertices.count)
+                                var vertex = positions[v]
+                                vertex.position += outward(vertex, part.skin[v]) * thickness
+                                trim.vertices.append(vertex)
+                                trim.skin!.append(part.skin[v])
+                            }
+                            trim.indices.append(trimRemap[v])
+                        } else {
+                            if remap[v] == .max {
+                                remap[v] = UInt32(main.vertices.count)
+                                var vertex = positions[v]
+                                vertex.position += outward(vertex, part.skin[v]) * thickness
+                                main.vertices.append(vertex)
+                                main.skin!.append(part.skin[v])
+                            }
+                            main.indices.append(remap[v])
+                        }
+                    }
                 }
             }
             let surface = item.look.finish.surface
@@ -506,20 +574,26 @@ public enum CharacterAssembler {
             if item.slot == "offHand" { bone = "hand.L" } else if item.slot == "mainHand" { bone = "hand.R" }
             var transform = Transform()
             var held = false
-            if let sheath = item.look.sheath(in: kind), !drawn, sheath != .none {
+            if let sheath = item.look.sheath ?? ItemSheath.default(for: kind), !drawn, sheath != .none {
                 held = true
                 let girth = 0.11 * pt.width * pt.height
                 switch sheath {
                 case .back:
                     bone = "chest"
                     let side: Float = item.slot == "offHand" ? -1 : 1
-                    transform = Transform(position: Vec3(0.1 * side, -0.14, -(girth + 0.05)),
-                                          rotation: Quat(angle: .pi + side * 0.45, axis: Vec3(0, 0, 1)))
+                    if item.slot == "offHand" {
+                        // A shield flat on the back, its face turned out.
+                        transform = Transform(position: Vec3(-0.06, 0.12, -(girth + 0.04)),
+                                              rotation: Quat(angle: -.pi / 2, axis: Vec3(0, 1, 0)) * Quat(angle: 0.15, axis: Vec3(1, 0, 0)))
+                    } else {
+                        transform = Transform(position: Vec3(0.1 * side, -0.14, -(girth + 0.06)),
+                                              rotation: Quat(angle: .pi + side * 0.45, axis: Vec3(0, 0, 1)))
+                    }
                 case .hip:
                     bone = "hips"
                     let side: Float = item.slot == "offHand" ? -1 : 1
-                    transform = Transform(position: Vec3(side * (0.15 * pt.width * pt.height + 0.05), 0.02, 0.04),
-                                          rotation: Quat(angle: 0.35, axis: Vec3(1, 0, 0)))
+                    transform = Transform(position: Vec3(side * (0.17 * pt.width * pt.height + 0.07), 0.03, 0.05),
+                                          rotation: Quat(angle: 0.4, axis: Vec3(1, 0, 0)) * Quat(angle: side * 0.12, axis: Vec3(0, 0, 1)))
                 case .none: break
                 }
             } else if ItemSheath.default(for: kind) != nil {

@@ -331,8 +331,15 @@ extension World {
     /// (`DedicatedServer`) calls it when it spawns a player. Returns the appearance (nil: the
     /// token has none).
     @discardableResult
-    public func applyTokenAppearance(_ player: Entity, token: NetConnectToken?) -> CharacterAppearance? {
-        guard let token, let identity = NetTokenIdentity(userData: token.userData), !identity.appearance.isEmpty,
+    public func applyTokenAppearance(_ player: Entity, token: NetConnectTokenContents?) -> CharacterAppearance? {
+        guard let token else { return nil }
+        return applyTokenAppearance(player, userData: token.userData)
+    }
+
+    /// `applyTokenAppearance(_:token:)` with the token's user data.
+    @discardableResult
+    public func applyTokenAppearance(_ player: Entity, userData: [UInt8]) -> CharacterAppearance? {
+        guard let identity = NetTokenIdentity(userData: userData), !identity.appearance.isEmpty,
               var appearance = CharacterAppearance(compactBytes: identity.appearance) else { return nil }
         appearance.race = appearance.race.lowercased()
         if let race = appearances.races[appearance.race] { appearance = race.validated(appearance, id: appearance.race).appearance }

@@ -24,12 +24,12 @@ public enum CharacterEquipmentSamples {
     /// the hand bone) and point down -Y, as the arm hangs.
     public static let meshBuilds: [String: MeshBuild] = [
         "Equipment/PlateHelm.meshbuild": MeshBuild(parts: [
-            part("Primary Dome", .hemisphere, Vec3(0, 0.16, -0.025), Vec3(0.2, 0.17, 0.235), rotation: Vec3(-16, 0, 0), metallic: 0.9, roughness: 0.3),
+            part("Primary Dome", .hemisphere, Vec3(0, 0.178, -0.028), Vec3(0.215, 0.205, 0.25), rotation: Vec3(-16, 0, 0), metallic: 0.9, roughness: 0.3),
             part("Primary Guard", .box, Vec3(0.083, 0.1, -0.02), Vec3(0.016, 0.1, 0.13), rotation: Vec3(0, 0, 4), metallic: 0.9, roughness: 0.3,
                  mirror: true, bevel: 0.006),
             part("Primary Neck", .box, Vec3(0, 0.09, -0.095), Vec3(0.17, 0.1, 0.016), rotation: Vec3(10, 0, 0), metallic: 0.9, roughness: 0.3, bevel: 0.006),
             part("Trim Nasal", .box, Vec3(0, 0.13, 0.112), Vec3(0.014, 0.065, 0.01), rotation: Vec3(-12, 0, 0), metallic: 0.9, roughness: 0.3, bevel: 0.004),
-            part("Trim Crest", .box, Vec3(0, 0.255, -0.03), Vec3(0.014, 0.04, 0.2), rotation: Vec3(-16, 0, 0), metallic: 0.9, roughness: 0.3, bevel: 0.006),
+            part("Trim Crest", .box, Vec3(0, 0.285, -0.035), Vec3(0.014, 0.035, 0.2), rotation: Vec3(-16, 0, 0), metallic: 0.9, roughness: 0.3, bevel: 0.006),
         ]),
         "Equipment/PlatePauldrons.meshbuild": MeshBuild(parts: [
             part("Primary Pauldron", .hemisphere, Vec3(0.205, 0.165, 0), Vec3(0.16, 0.085, 0.19), rotation: Vec3(0, 0, -28), metallic: 0.9, roughness: 0.3,
@@ -37,7 +37,7 @@ public enum CharacterEquipmentSamples {
             part("Trim Rim", .torus, Vec3(0.198, 0.152, 0), Vec3(0.16, 0.016, 0.19), rotation: Vec3(0, 0, -28), metallic: 0.9, roughness: 0.3, mirror: true),
         ]),
         "Equipment/LeatherHood.meshbuild": MeshBuild(parts: [
-            part("Primary Hood", .hemisphere, Vec3(0, 0.155, -0.035), Vec3(0.205, 0.165, 0.245), rotation: Vec3(-24, 0, 0), roughness: 0.75),
+            part("Primary Hood", .hemisphere, Vec3(0, 0.175, -0.035), Vec3(0.22, 0.205, 0.255), rotation: Vec3(-24, 0, 0), roughness: 0.75),
             part("Primary Back", .sphere, Vec3(0, 0.1, -0.075), Vec3(0.18, 0.17, 0.12), roughness: 0.75),
             part("Trim Band", .torus, Vec3(0, 0.165, -0.03), Vec3(0.2, 0.014, 0.235), rotation: Vec3(-24, 0, 0), roughness: 0.6),
         ]),
@@ -50,7 +50,7 @@ public enum CharacterEquipmentSamples {
             part("Grip", .cylinder, Vec3(0, -0.08, 0), Vec3(0.032, 0.13, 0.032), color: Vec3(0.3, 0.2, 0.12), roughness: 0.8),
             part("Trim Pommel", .sphere, Vec3(0, -0.005, 0), Vec3(repeating: 0.045), metallic: 1, roughness: 0.3),
             part("Trim Guard", .box, Vec3(0, -0.155, 0), Vec3(0.03, 0.03, 0.2), metallic: 1, roughness: 0.3, bevel: 0.006),
-            part("Primary Blade", .box, Vec3(0, -0.52, 0), Vec3(0.012, 0.72, 0.06), color: Vec3(0.85, 0.87, 0.9), metallic: 1, roughness: 0.22, bevel: 0.004),
+            part("Primary Blade", .box, Vec3(0, -0.45, 0), Vec3(0.012, 0.58, 0.06), color: Vec3(0.85, 0.87, 0.9), metallic: 1, roughness: 0.22, bevel: 0.004),
         ]),
         "Equipment/Greatsword.meshbuild": MeshBuild(parts: [
             part("Grip", .cylinder, Vec3(0, -0.06, 0), Vec3(0.036, 0.26, 0.036), color: Vec3(0.25, 0.16, 0.1), roughness: 0.8),
@@ -112,7 +112,9 @@ public enum CharacterEquipmentSamples {
             guard let d = items.first(where: { $0.id == id }) else { continue }
             let slots = d.slot.equipmentSlots(bagSlots: 0)
             guard let slot = slots.first(where: { s in !result.contains { $0.slot == s } }) else { continue }
-            result.append(EquippedVisual(slot: slot, item: id, visual: d.visual, bone: d.visualBone, quality: d.quality, look: d.look))
+            var look = d.look
+            look.sheath = look.sheath(in: d.slot)
+            result.append(EquippedVisual(slot: slot, item: id, visual: d.visual, bone: d.visualBone, quality: d.quality, look: look))
         }
         return EquipmentVisuals(items: result, drawn: drawn)
     }

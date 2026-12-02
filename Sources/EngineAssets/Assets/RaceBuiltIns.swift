@@ -38,8 +38,7 @@ enum BuiltInRaces {
             RacePart(id: "short", name: "Short", slot: "hair", scalp: 0.008),
             RacePart(id: "buzz", name: "Buzzed", slot: "hair", scalp: 0.0035),
             RacePart(id: "long", name: "Long", slot: "hair", build: build(
-                part("Back", .sphere, at: Vec3(0, 0.075, -0.07), size: Vec3(0.185, 0.27, 0.11)),
-                part("Lock", .capsule, at: Vec3(0.079, 0.08, 0.0), size: Vec3(0.03, 0.16, 0.05), rotation: Vec3(0, 0, -4), mirror: true)),
+                part("Back", .sphere, at: Vec3(0, 0.08, -0.075), size: Vec3(0.18, 0.28, 0.1))),
                 scalp: 0.009),
             RacePart(id: "bun", name: "Bun", slot: "hair", build: build(part("Bun", .sphere, at: Vec3(0, 0.215, -0.1), size: Vec3(repeating: 0.09))),
                      scalp: 0.008),
@@ -61,7 +60,7 @@ enum BuiltInRaces {
         return parts
     }
 
-    static let beardBox = (min: Vec3(-0.085, -0.035, -0.012), max: Vec3(0.085, 0.073, 0.14))
+    static let beardBox = (min: Vec3(-0.085, -0.02, -0.012), max: Vec3(0.085, 0.073, 0.14))
 
     static func facialHairParts(big: Bool = false) -> [RacePart] {
         var parts = [
