@@ -1,4 +1,7 @@
 import Engine
+#if canImport(AcroBotKit)
+import AcroBotKit
+#endif
 import Foundation
 
 #if canImport(Darwin) || canImport(Glibc)
@@ -50,6 +53,12 @@ enum NetRun {
     /// The starting world: `sceneURL`, else the module's networked world. Ids where missing are
     /// numbered in order (the same on server and clients).
     static func makeWorld(module: GameModule, sceneURL: URL?) throws -> World {
+        #if canImport(AcroBotKit)
+        if var options = loadWorldOptions, sceneURL == nil {
+            options.tickRate = serverOptions.tickRate
+            return LoadTestWorld.make(options)
+        }
+        #endif
         let world = DedicatedServer.numberedWorld()
         if let sceneURL {
             try world.load(Data(contentsOf: sceneURL))
