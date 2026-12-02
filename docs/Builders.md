@@ -350,6 +350,8 @@ let loot = enemies?.row("goblin")?.reference("drops")   // row column
 
 Cooked games ship the file as written; include tables game code loads by path with the cooker's `--include`. MCP clients use `table.new`, `table.edit`, `table.query`, `table.get`, `table.set`, `table.importCsv`, `table.exportCsv` and `table.open`; see [MCPTools.md](MCPTools.md).
 
+A table with a number column `base` and a text column `formula` is a stat table: the stat definitions of the `Attributes` component (one row per stat, with `min`, `max`, `category`, `display`, `visibility` and a formula over other stats). Its formulas are checked with the other cells (syntax, unknown stats, cycles); `attributes.newTable` writes a starter one. See [Gameplay.md](Gameplay.md).
+
 ## Pixel Sprite Builder
 
 Pixel Sprite assets (`.sprite`, JSON under `Assets/`) are pixel art with layers, frames and tags. Pixels are palette indices: each cel (one layer in one frame) is a list of row strings with one character per pixel, `.` for transparent and `0`-`9`, `a`-`z`, `A`-`Z` for palette entries 0-61, so a file reads like the picture:
