@@ -268,7 +268,7 @@ Other guides in this repository:
 - [Editor MCP tools](docs/MCPTools.md)
 - [Playtesting with an agent](docs/Playtesting.md)
 - [Networking design and implementation](docs/Networking.md)
-- [Gameplay systems: stats, modifiers and resource pools](docs/Gameplay.md)
+- [Gameplay systems: stats, modifiers, resource pools, abilities and auras](docs/Gameplay.md)
 - [Scripting options and measurements](docs/Scripting.md)
 - [Cross-platform notes](docs/cross-plat.md)
 - [Engine roadmap](Roadmap.md)

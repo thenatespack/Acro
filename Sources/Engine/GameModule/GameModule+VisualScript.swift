@@ -115,6 +115,7 @@ enum VisualScriptEngineNodes {
         VisualScriptAnimationNodes.register()
         VisualScriptIKNodes.register()
         VisualScriptCombatNodes.register()
+        VisualScriptAbilityNodes.register()
         VisualScriptCharacterNodes.register()
         VisualScriptCameraNodes.register()
         VisualScriptDialogueNodes.register()
@@ -155,6 +156,7 @@ enum VisualScriptEngineNodes {
         VisualScriptUINodes.addEventSource(to: runtime)
         VisualScriptBuilderLinkNodes.addEventSource(to: runtime)
         VisualScriptCombatNodes.addEventSource(to: runtime)
+        VisualScriptAbilityNodes.addEventSource(to: runtime)
         runtime.addEventSource("engine.sprites") { runtime in
             guard runtime.world.count(of: SpriteAnimator.self) > 0 else { return }
             var fired: [(Entity, [String], String?)] = []

@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 333 tools.
+named by its id (see README › Use the editor › AI control). 348 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -12,12 +12,14 @@ optional arguments.
 
 | Namespace | Tools |
 |---|---|
+| `ability` | [`ability.cast`](#abilitycast), [`ability.edit`](#abilityedit), [`ability.examples`](#abilityexamples), [`ability.get`](#abilityget), [`ability.log`](#abilitylog), [`ability.new`](#abilitynew), [`ability.open`](#abilityopen), [`ability.preview`](#abilitypreview), [`ability.set`](#abilityset), [`ability.state`](#abilitystate) |
 | `activity` | [`activity.clear`](#activityclear), [`activity.list`](#activitylist), [`activity.revert`](#activityrevert) |
 | `ai` | [`ai.settings`](#aisettings) |
 | `animGraph` | [`animGraph.assign`](#animgraphassign), [`animGraph.bones`](#animgraphbones), [`animGraph.clipEvents`](#animgraphclipevents), [`animGraph.edit`](#animgraphedit), [`animGraph.get`](#animgraphget), [`animGraph.hitboxes`](#animgraphhitboxes), [`animGraph.new`](#animgraphnew), [`animGraph.open`](#animgraphopen), [`animGraph.set`](#animgraphset), [`animGraph.setClipEvents`](#animgraphsetclipevents) |
 | `asset` | [`asset.applySettings`](#assetapplysettings), [`asset.assign`](#assetassign), [`asset.delete`](#assetdelete), [`asset.extractMaterials`](#assetextractmaterials), [`asset.get`](#assetget), [`asset.import`](#assetimport), [`asset.instantiate`](#assetinstantiate), [`asset.list`](#assetlist), [`asset.move`](#assetmove), [`asset.newFolder`](#assetnewfolder), [`asset.newMaterial`](#assetnewmaterial), [`asset.newProceduralTexture`](#assetnewproceduraltexture), [`asset.openPopOut`](#assetopenpopout), [`asset.reimport`](#assetreimport), [`asset.rename`](#assetrename), [`asset.select`](#assetselect), [`asset.setProceduralTexture`](#assetsetproceduraltexture), [`asset.waitForImports`](#assetwaitforimports) |
 | `attributes` | [`attributes.addModifier`](#attributesaddmodifier), [`attributes.gain`](#attributesgain), [`attributes.get`](#attributesget), [`attributes.newTable`](#attributesnewtable), [`attributes.removeModifiers`](#attributesremovemodifiers), [`attributes.set`](#attributesset), [`attributes.spend`](#attributesspend) |
 | `audio` | [`audio.info`](#audioinfo), [`audio.preview`](#audiopreview) |
+| `aura` | [`aura.edit`](#auraedit), [`aura.get`](#auraget), [`aura.new`](#auranew), [`aura.open`](#auraopen), [`aura.set`](#auraset) |
 | `behavior` | [`behavior.assign`](#behaviorassign), [`behavior.debug`](#behaviordebug), [`behavior.edit`](#behavioredit), [`behavior.get`](#behaviorget), [`behavior.navigation`](#behaviornavigation), [`behavior.new`](#behaviornew), [`behavior.open`](#behavioropen), [`behavior.set`](#behaviorset) |
 | `builder` | [`builder.select`](#builderselect) |
 | `cameraRig` | [`cameraRig.activate`](#camerarigactivate), [`cameraRig.setTarget`](#camerarigsettarget), [`cameraRig.state`](#camerarigstate) |
@@ -72,6 +74,234 @@ optional arguments.
 | `vfx` | [`vfx.edit`](#vfxedit), [`vfx.get`](#vfxget), [`vfx.new`](#vfxnew), [`vfx.open`](#vfxopen), [`vfx.set`](#vfxset) |
 | `view` | [`view.animateInEditMode`](#viewanimateineditmode), [`view.appearance`](#viewappearance), [`view.frameSelection`](#viewframeselection), [`view.gameCamera`](#viewgamecamera), [`view.goTo`](#viewgoto), [`view.home`](#viewhome), [`view.pick`](#viewpick), [`view.scenePostFX`](#viewscenepostfx), [`view.screenshot`](#viewscreenshot) |
 | `vscript` | [`vscript.attach`](#vscriptattach), [`vscript.edit`](#vscriptedit), [`vscript.get`](#vscriptget), [`vscript.new`](#vscriptnew), [`vscript.nodes`](#vscriptnodes), [`vscript.open`](#vscriptopen), [`vscript.set`](#vscriptset), [`vscript.step`](#vscriptstep), [`vscript.validate`](#vscriptvalidate) |
+
+## ability
+
+### `ability.cast`
+
+**Cast Ability**
+
+While playing: `caster` casts `ability` at `target` / `aim` through the same checks as game code (cost, cooldown, GCD, range, requirements, crowd control). Returns whether it started and why not. Step frames (play.step) to let casts finish; read the result with ability.state and ability.log.
+
+Arguments:
+
+- `ability`: string
+- `aim?`: number[3] — [x, y, z]
+- `caster`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `rank?`: integer
+- `target?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `castID`: integer
+- `castTime`: number
+- `failure?`: string
+- `gcd`: number
+- `message`: string
+- `succeeded`: boolean
+
+### `ability.edit`
+
+**Edit Ability** · _undoable_
+
+Changes part of an .ability file in one undoable step, in this order: fields (top-level keys merged), removeEffects, updateEffects, addEffects, removeAuras, updateAuras, addAuras, removeRequirements, addRequirements, ranks. Returns the summary, effects, auras and warnings. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `addAuras?`: [{breakOnDamage?: boolean, crowdControl?: string, description?: string, dispelType?: string, duration?: number, harmful?: boolean, icon?: string, id?: string, maxStacks?: integer, modifiers?: [object], name?: string, period?: number, refresh?: "duration" \| "pandemic" \| "add" \| "none", school?: string, stacking?: "perCaster" \| "shared", tick?: [object]}]
+- `addEffects?`: [{ability?: string, amount?: number, aura?: string, chance?: number, count?: integer, dispelType?: string, distance?: number, duration?: number, formula?: string, lockout?: number, on?: "target" \| "caster", pet?: object, pool?: string, prefab?: string, rank?: integer, school?: string, stacks?: integer, to?: "aim" \| "forward" \| "behindTarget" \| "target", type?: string (11 cases)}]
+- `addRequirements?`: [{aura?: string, behindTarget?: boolean, flag?: string, form?: string, max?: number, message?: string, min?: number, missing?: boolean, on?: "caster" \| "target", pool?: string, stance?: string, stat?: string, targetHealthBelow?: number}]
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `fields?`: any — Any JSON value.
+- `path?`: string
+- `ranks?`: [{amounts?: [number], castTime?: number, cooldown?: number, cost?: [object], level?: integer, range?: number}]
+- `removeAuras?`: [string]
+- `removeEffects?`: [integer]
+- `removeRequirements?`: [integer]
+- `updateAuras?`: object
+- `updateEffects?`: object
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `auras`: [string]
+- `effects`: [string]
+- `name`: string
+- `path`: string
+- `ranks`: integer
+- `requirements`: [string]
+- `summary`: string
+- `warnings`: [string]
+
+### `ability.examples`
+
+**Ability Examples** · _read-only_, _idempotent_
+
+Returns warning-free .ability files to copy or adapt: Frost Bolt (cast, projectile, damage, slow aura, ranks), Corruption (DoT, pandemic), Arcane Missiles (channel), Blizzard (ground channel), Cone of Cold (cone), Counterspell (interrupt, off GCD), Hammer of Justice (stun with diminishing returns), Renew (HoT on a friend), Cleanse (dispel), Eviscerate (combo points requirement, formula), Shadowstep (teleport behind, charges), Summon Water Elemental (pet), Taunt. Pass `name` for one; ability.new {example} writes one.
+
+Arguments:
+
+- `name?`: string
+
+Result:
+
+- `examples`: [{ability: object, about: string, name: string}]
+
+### `ability.get`
+
+**Get Ability** · _read-only_, _idempotent_
+
+Reads an .ability file as stored (defaults left out), a one-line summary and its warnings.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+
+Result:
+
+- `ability`: {auras?: [object], castTime?: number, castWhileMoving?: boolean, channel?: number, charges?: integer, cooldown?: number, cost?: [object], description?: string, effects?: [object], gcd?: number, gcdCategory?: string, icon?: string, interruptible?: boolean, minRange?: number, name?: string, projectile?: {prefab?: string, speed?: number}, pushback?: number, range?: number, ranks?: [object], requirements?: [object], school?: string, targeting?: {affects?: string, angle?: number, maxTargets?: integer, radius?: number, type?: "self" \| "unit" \| "friendlyUnit" \| "ground" \| "cone" \| "line", width?: number}, ticks?: integer}
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `path`: string
+- `summary`: string
+- `warnings`: [string]
+
+### `ability.log`
+
+**Combat Log** · _read-only_, _idempotent_
+
+The combat log: every cast start and end, effect (damage, heals, resources, knockbacks, teleports, interrupts, dispels, taunts, summons), aura change, cooldown and death, as text and fields. `after` continues from a previous call.
+
+Arguments:
+
+- `after?`: integer
+- `entity?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `limit?`: integer
+
+Result:
+
+- `last`: integer
+- `lines`: [{ability: string, amount: number, aura: string, kind: string (29 cases), school: string, sequence: integer, source?: entity id, target?: entity id, text: string, time: number}]
+
+### `ability.new`
+
+**New Ability**
+
+Writes an .ability file in `folder` (default: the Assets root) and imports it: `ability` as given, else the example `example` (ability.examples), else Frost Bolt. Returns a summary, effects, auras and warnings. Change it with ability.edit, try it with ability.preview. An .ability file (every key optional): name, description, icon, school (damage school: frost, fire, physical…; silence blocks non-physical), cost [{pool (any resource pool: mana, rage, energy, comboPoints…), amount, percentOfMax}], cooldown (s; with charges > 1 the recharge per charge), charges, gcdCategory ("global"; "none" = off the GCD), gcd (s; default the Caster's globalCooldown 1.5), castTime (s, 0 = instant), channel (s) + ticks, range, minRange, targeting {type self|unit|friendlyUnit|ground|cone|line, radius (ground area / splash), angle (cone degrees), width (line), maxTargets, affects enemies|allies|all}, requirements [{pool|stat + min/max, behindTarget, aura (+ on caster|target, missing), stance, form, flag, targetHealthBelow (%), message}], interruptible, pushback (s per hit, max 2), castWhileMoving, projectile {speed m/s, prefab}, effects [{type damage|heal|applyAura|resource|knockback|teleport|interrupt|dispel|taunt|summon|triggerAbility, amount, formula (over the caster's stats and pools, with amount, rank, stacks: "amount + spellPower * 0.8"), school, on target|caster, chance (%), aura (an id in `auras` or a .aura path), stacks, pool, distance, to aim|forward|behindTarget|target (teleport), lockout (interrupt s), dispelType + count, duration (taunt/summon), prefab + pet {mode assist|passive|stay, followDistance, attackRange, speed, attackAbility, attackDamage, attackInterval, attackSchool} (summon), ability + rank (trigger)}], auras [{id, name, description, icon, duration (0 = until removed), period + tick [damage/heal/resource effects, × stacks], harmful, dispelType (magic, curse, poison, disease…), maxStacks, refresh duration|pandemic|add|none, stacking perCaster|shared, modifiers [{stat, kind add|percent|multiply|override, value, perStack}] (applied to the unit's Attributes with the aura as source), crowdControl stun|root|silence|fear|slow (diminishing returns on players: 100/50/25%/immune within 18 s), breakOnDamage, school}], ranks [{level, cost, castTime, cooldown, range, amounts (per effect)}]. Units cast with a Caster component (spellbook, globalCooldown, stance/form/flags, player); game code calls world.cast(path, by:target:aim:). Problems come back as `warnings`.
+
+Arguments:
+
+- `ability?`: {auras?: [object], castTime?: number, castWhileMoving?: boolean, channel?: number, charges?: integer, cooldown?: number, cost?: [object], description?: string, effects?: [object], gcd?: number, gcdCategory?: string, icon?: string, interruptible?: boolean, minRange?: number, name?: string, projectile?: {prefab?: string, speed?: number}, pushback?: number, range?: number, ranks?: [object], requirements?: [object], school?: string, targeting?: {affects?: string, angle?: number, maxTargets?: integer, radius?: number, type?: "self" \| "unit" \| "friendlyUnit" \| "ground" \| "cone" \| "line", width?: number}, ticks?: integer}
+- `example?`: string
+- `folder?`: string
+- `name?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `auras`: [string]
+- `effects`: [string]
+- `name`: string
+- `path`: string
+- `ranks`: integer
+- `requirements`: [string]
+- `summary`: string
+- `warnings`: [string]
+
+### `ability.open`
+
+**Open in Ability Builder** · _idempotent_
+
+Opens an .ability file in the editor's Ability tab (a form for its settings, effects, auras, requirements and costs, plus a simulated preview of the combat log) and brings the tab to the front. view.screenshot {source: "panel", panel: "abilityBuilder"} shows it.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+
+Result:
+
+- `path`: string
+
+### `ability.preview`
+
+**Preview Ability** · _read-only_, _idempotent_
+
+Simulates an .ability without the game: a caster (Attributes with `casterStats`, pools for its costs) casts it `casts` times at a target dummy `distance` m ahead (a friend for friendly abilities, the aimed point for ground ones) at 60 steps per second. Returns the combat log as a timeline, total damage and healing, DPS, auras applied, resources spent, casts that failed, and warnings. Read-only.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `casterStats?`: object
+- `casts?`: integer
+- `distance?`: number
+- `path?`: string
+- `rank?`: integer
+- `seconds?`: number
+- `targetHealth?`: number
+
+Result:
+
+- `aurasApplied`: [string]
+- `casts`: integer
+- `damagePerSecond`: number
+- `failures`: [string]
+- `firstEffectAt?`: number
+- `spent`: object
+- `summary`: string
+- `timeline`: [string]
+- `totalDamage`: number
+- `totalHealing`: number
+- `warnings`: [string]
+
+### `ability.set`
+
+**Set Ability** · _undoable_, _idempotent_
+
+Replaces an .ability file's whole contents and reimports it (running games pick it up). Undoable. For a few changes, ability.edit is shorter. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `ability`: {auras?: [object], castTime?: number, castWhileMoving?: boolean, channel?: number, charges?: integer, cooldown?: number, cost?: [object], description?: string, effects?: [object], gcd?: number, gcdCategory?: string, icon?: string, interruptible?: boolean, minRange?: number, name?: string, projectile?: {prefab?: string, speed?: number}, pushback?: number, range?: number, ranks?: [object], requirements?: [object], school?: string, targeting?: {affects?: string, angle?: number, maxTargets?: integer, radius?: number, type?: "self" \| "unit" \| "friendlyUnit" \| "ground" \| "cone" \| "line", width?: number}, ticks?: integer}
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `auras`: [string]
+- `effects`: [string]
+- `name`: string
+- `path`: string
+- `ranks`: integer
+- `requirements`: [string]
+- `summary`: string
+- `warnings`: [string]
+
+### `ability.state`
+
+**Ability State** · _read-only_, _idempotent_
+
+An entity's ability state now: its cast bar (progress), cooldowns, charges, global cooldowns, school lockouts, auras (remaining, stacks, caster, crowd control), diminishing returns, movement multiplier, attack target and pets.
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `auras`: [{caster?: entity id, crowdControl?: "stun" \| "root" \| "silence" \| "fear" \| "slow", duration: number, harmful: boolean, id: integer, key: string, name: string, remaining: number, stacks: integer}]
+- `cast?`: {ability: string, aim?: number[3], castWhileMoving: boolean, channeled: boolean, duration: number, elapsed: number, id: integer, interruptible: boolean, name: string, predicted: boolean, pushbacks: integer, rank: integer, school: string, target?: {$entity: integer[2]}, ticks: integer, ticksDone: integer}
+- `castTarget?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `charges`: object
+- `cooldowns`: object
+- `crowdControl`: ["stun" \| "root" \| "silence" \| "fear" \| "slow"]
+- `diminishingReturns`: object
+- `globalCooldowns`: object
+- `lockouts`: object
+- `movementMultiplier`: number
+- `pets`: [entity id]
+- `target?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
 
 ## activity
 
@@ -841,6 +1071,99 @@ Arguments:
 Result:
 
 - `playing`: boolean
+
+## aura
+
+### `aura.edit`
+
+**Edit Aura** · _undoable_
+
+Changes some fields of a .aura file in one undoable step. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `fields`: any — Any JSON value.
+- `path?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `path`: string
+- `summary`: string
+- `warnings`: [string]
+
+### `aura.get`
+
+**Get Aura** · _read-only_, _idempotent_
+
+Reads a .aura file, a one-line summary and its warnings.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `aura`: {breakOnDamage?: boolean, crowdControl?: string, description?: string, dispelType?: string, duration?: number, harmful?: boolean, icon?: string, id?: string, maxStacks?: integer, modifiers?: [object], name?: string, period?: number, refresh?: "duration" \| "pandemic" \| "add" \| "none", school?: string, stacking?: "perCaster" \| "shared", tick?: [object]}
+- `path`: string
+- `summary`: string
+- `warnings`: [string]
+
+### `aura.new`
+
+**New Aura**
+
+Writes a .aura file (a buff or debuff that any ability applies by path: applyAura {aura: "Spells/Chill.aura"}) and imports it. Keys as an ability's `auras` entries: name, description, icon, duration, period + tick, harmful, dispelType, maxStacks, refresh, stacking, modifiers, crowdControl, breakOnDamage, school.
+
+Arguments:
+
+- `aura?`: {breakOnDamage?: boolean, crowdControl?: string, description?: string, dispelType?: string, duration?: number, harmful?: boolean, icon?: string, id?: string, maxStacks?: integer, modifiers?: [object], name?: string, period?: number, refresh?: "duration" \| "pandemic" \| "add" \| "none", school?: string, stacking?: "perCaster" \| "shared", tick?: [object]}
+- `folder?`: string
+- `name?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `path`: string
+- `summary`: string
+- `warnings`: [string]
+
+### `aura.open`
+
+**Open Aura** · _idempotent_
+
+Opens a .aura file in the Ability tab (its form) and brings the tab to the front.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+
+Result:
+
+- `path`: string
+
+### `aura.set`
+
+**Set Aura** · _undoable_, _idempotent_
+
+Replaces a .aura file's contents and reimports it. Undoable. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `aura`: {breakOnDamage?: boolean, crowdControl?: string, description?: string, dispelType?: string, duration?: number, harmful?: boolean, icon?: string, id?: string, maxStacks?: integer, modifiers?: [object], name?: string, period?: number, refresh?: "duration" \| "pandemic" \| "add" \| "none", school?: string, stacking?: "perCaster" \| "shared", tick?: [object]}
+- `path?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `path`: string
+- `summary`: string
+- `warnings`: [string]
 
 ## behavior
 

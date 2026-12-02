@@ -79,6 +79,8 @@ public enum EditorIcons {
         Container.componentName: "chest",
         Pickup.componentName: "pickup",
         Attributes.componentName: "sliders-horizontal",
+        Caster.componentName: "sparkles",
+        Pet.componentName: "bot",
         VisibleStats.componentName: "list",
         "Pulse": "gauge",
     ]
@@ -444,6 +446,7 @@ public enum EditorIcons {
         EditorLayout.visualScript: "network",
         EditorLayout.groomBuilder: "brush",
         EditorLayout.musicBuilder: "music",
+        EditorLayout.abilityBuilder: "sparkles",
     ]
 
     /// Console lines by level.

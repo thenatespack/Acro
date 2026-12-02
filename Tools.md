@@ -2040,9 +2040,9 @@ server and client agreeing after equip, buff and unequip), `AttributeToolsTests`
 Not done: no asset browser "New Stat Table" entry (use `attributes.newTable`, or New Data Table
 and add `base` and `formula` columns); no dedicated stat sheet editor or live formula preview in
 the Data Table tab (formulas are text cells, checked on save); pools are defined per entity on the
-component (no pool templates in a table, no class / race presets); modifiers have no duration or
-stacking rules (auras and buffs with timers are item 8; equip is "add a source's modifiers" until
-items, item 10); `Attributes.inCombat` is set by game code (combat state is item 9); interest
+component (no pool templates in a table, no class / race presets); modifiers themselves have no
+duration or stacking rules (timed, stacking buffs are auras, item 8, which add and remove their
+modifiers; equip is "add a source's modifiers" until items, item 10); `Attributes.inCombat` is set by game code (combat state is item 9); interest
 management doesn't exist yet, so owner-only `Attributes` still go to every client (the marker is
 there for item 2); both components use the keyed binary coder (620 bytes for a hero with nine
 stats, two modifiers and one pool) and `Attributes` is resent whole whenever anything in it changes, so a
@@ -2078,6 +2078,75 @@ no TLS or auth on the health endpoint; avatars are a stock cube character (GameR
 don't predict them); editor network play doesn't use `DedicatedServer` or the module's message
 handlers; no Acro playtest covers the server (playtests are single-client); the amd64 image was
 only checked under emulation on the Mac (built, ran the same client test, healthy), not natively.
+### Abilities, casting and auras (`.ability`, ACRO_NEEDS item 8)
+
+`.ability` files (EngineScene/Gameplay/Abilities, every key optional): cost in any resource pool,
+cooldown and charges, GCD categories, cast time, channels with ticks, range and min range,
+targeting (self, unit, friendly unit, ground, cone, line; splash, max targets, affects),
+requirements (pool or stat ranges on caster or target, behind target, has / lacks an aura,
+stance, form, flags, target health), effects (damage by school through `Health` resistances,
+heal, apply aura, resource, knockback, teleport, interrupt with school lockout, dispel, taunt,
+summon, trigger ability; formulas over stats and pools; chance), ranks, projectiles. Auras in the
+file or `.aura` files: duration, period ticks scaled by stacks, harmful / helpful, dispel type,
+max stacks, refresh (duration, pandemic, add, none), per-caster or shared, stat modifiers through
+`Attributes` with the aura as source (this is where item 7's modifier durations and stacking
+live), crowd control (stun, root, silence, fear, slow) with diminishing returns 100/50/25/immune
+per category in an 18 s window. Runtime: `World.cast` / `castFailure` / `cancelCast` /
+`interruptCast`, cast bars (`castState`), pushback, movement cancelling, cooldowns, charges, GCD
+categories, lockouts, projectiles, aura ticking, pets (`Pet`: follow, assist, stay; plain attacks
+or an attack ability; behavior trees drive pets that have a runner), and a combat log line for
+every effect (`CombatLogEntry`, `combatLogText`). Components `Caster` and `Pet`; the "abilities"
+system in `addGameplay`. Networking: `CastRequest`, `CastCancelRequest`, `CastReply`,
+`CastBarEvent`, `AuraEvent`, `CooldownEvent`, `CombatLogEvent`; `NetAbilityServer` (authoritative)
+and `NetAbilityClient` (predicts the cast start and GCD, rolls back refusals, mirrors the rest).
+Editor: the Ability tab (form + simulated preview), `ability.*` and `aura.*` tools, `ability.cast`
+/ `.state` / `.log` in play mode, Visual Script nodes (Cast Ability, Cancel Cast, Interrupt Cast,
+Apply / Remove Aura, Get Cast Bar, Get Cooldown, Has Aura, Get Crowd Control; On Cast Start / End,
+On Aura Applied / Removed, On Combat Log). See docs/Gameplay.md. Tests: `AbilitiesTests` (format,
+problems, Frost Bolt, instants / cooldowns / charges / GCD categories, pushback / movement /
+interrupt lockouts, channels, aura stacking / refresh / ticks / dispel, diminishing returns,
+requirements, area shapes and the other effects, pets, project files and hot reload),
+`AbilityNetTests` (Frost Bolt over 150 ms latency each way: GCD and cast bar predicted at the
+press, server start +183 ms, reply +366 ms, interrupt seen on the client +199 ms, a refused cast
+rolled back +333 ms), `AbilityToolsTests` (examples warning-free and previewed, tools, undo, the
+tab's form, play-mode tools, Visual Script node registration, an agent playtest saved and replayed).
+
+Not done:
+- Targeting and threat are item 9: a pet's "owner's target" is the unit the owner last cast a
+  hostile unit ability at (or `setAbilityTarget`); taunt is logged and recorded
+  (`World.tauntedBy`) and only pets obey it; casts have no line-of-sight check; casting and damage
+  don't set `Attributes.inCombat`.
+- No hit, crit, miss, dodge, parry or partial-resist rolls, no absorb shields, no haste (cast time
+  and GCD don't scale with stats), no spell queue window (a press just before the GCD ends is
+  refused, not queued), and no casting of off-GCD instants while casting (`alreadyCasting`).
+- Movement isn't driven: crowd control and slows don't touch `CharacterController`; movement code
+  multiplies by `World.movementMultiplier(of:)`. Knockbacks and teleports set the `Transform`
+  directly (no physics impulse or arc, no collision or ground check, can pass through walls).
+  Areas, cones and lines are flat (XZ; height ignored). Projectiles are homing points (no world
+  collision, can't miss); a projectile's prefab is just moved along.
+- Pets without a `BehaviorTreeRunner` walk straight to their goal (no pathfinding, no avoidance);
+  there is no pet command UI or pet bar (set `Pet.settings.mode`), and a summon's prefab gets
+  `Health` / team / `Pet` added if it lacks them.
+- The format has no animation, VFX or sound hooks (cast animation, impact effect), no icons
+  shown anywhere yet (the HUD kit is item 27), and no cast-time or GCD categories beyond names.
+- Diminishing returns apply to players (`Caster.player`) unless `diminishingReturnsOnAll`; there
+  are only the five categories, and slows are diminished too (WoW doesn't).
+- Networking: every event goes to every client (interest filtering is item 2); combat log lines
+  carry their strings (ability keys, names) each time, about 40–70 bytes a line; other players'
+  aura stat changes reach clients only through `VisibleStats` (`Attributes` is owner-only). The
+  client predicts the cast start and GCD only: an instant's cooldown arrives with the server's
+  `CooldownEvent` a round trip later, so a second press inside that window is predicted and then
+  rolled back. The client's cast bar starts half a round trip before the server's and isn't
+  re-timed; range is checked against the server's positions with no lag compensation. Clients
+  need the same ability files (they read them to check and predict). No game-module or
+  `GameRunner --server` hook creates `NetAbilityServer` (as for typed messages, item 5).
+- The Ability tab's form doesn't edit ranks, pet settings or `breakOnDamage` (use `ability.edit`
+  / the JSON), has no icon or prefab picker, and its preview is a simulated log, not a 3D view.
+- The agent playtest is made by a test (`AbilityToolsTests.agentPlaytestCastsFrostBoltThroughAVisualScript`:
+  a visual script casts Frost Bolt on an input action; the playtest presses it, asserts the
+  damage and the slowed `moveSpeed`, saves and replays) rather than committed to SampleGame, which
+  has no casters. Playtests don't record `ability.cast` calls, so a recorded playtest drives
+  abilities through input actions and visual scripts.
 
 ## Follow-ups
 
