@@ -2798,6 +2798,60 @@ Not done:
   keybind screen isn't shown in the editor's Game view unless the game opens it.
 - Screenshots come from the Demo app over the MMO HUD showcase, not GameRunner.
 
+### Minimap and world map (`.mapzone`, `minimap` / `worldMap` widgets, ACRO_NEEDS item 30)
+
+Zone maps baked in the editor (`map.bake`, **Bake Map** on a `.terrain`, **Rebake** on a `.mapzone`)
+from the open scene (placed terrains, paths, building footprints, water, flight routes from paths
+tagged route / flightPath / taxi, `MapIcon` labels) or one terrain: a stylized look (height tints,
+hill shading, contours, water, roads, rivers, rails, walls, buildings; CPU, works headless) or a
+realistic top-down orthographic render of the scene (editor window). `.mapzone` holds bounds, a
+tile pyramid (base64 PNGs), name, continent, style, labels, routes, fog grid size; the importer makes
+each tile a texture. World ↔ map ↔ tile math (`MapTransform`, `MapProjection`, `MapEdge`). Runtime:
+`world.maps` zones, `world.mapMarkers` (party, quest givers "!" when available, turn-ins "?" ready /
+active, quest areas, vendors, flight masters, innkeepers, trainers, gathering nodes, optional mobs,
+`MapIcon`; phasing respected), fog of war (`MapDiscovery`, revealed by the "map" gameplay system,
+saved in `CharacterRecord.values["map.discovered"]`, owner-only replication). Widgets: `minimap`
+(round or square, north up or rotating, zoom buttons and wheel, arrow, markers, tracked markers on
+the rim, tooltips, click to ping; tiles as GPU quads cut to the circle by the UI shader; a live
+top-down render where no zone is baked) and `worldMap` (zone / continent views, pan, zoom, fog,
+quest areas, routes, place names, party, player); the `mmoHud` minimap placeholder replaced; the
+`mmoMap` window opened by the `toggleMap` keybind (M) and a Map button. MCP `map.bake / get / edit /
+list / discovery / markers`. Docs: docs/Builders.md "Zone maps" and "Minimap and world map",
+docs/Gameplay.md "Minimap and world map". Tests `MapTests` (8), `MapToolsTests`. Screenshots (Metal,
+`Demo --scene worldmap`): docs/images/minimap-hud.png, worldmap.png, worldmap-continent.png.
+
+Cost (release Demo, Apple M5, 2560x1440, 16 markers, 180 frames): the HUD's map values 0.11–0.15 ms
+CPU per frame; UI paint 1.2 ms with the minimap vs 0.6 ms with it hidden (about 0.6 ms for the
+minimap's paint, the whole layout included in the first number); GPU, the scene pass (UI drawn in
+it) 4.45 vs 4.25 ms (about 0.2 ms, within run-to-run noise). The live fallback costs a 0.68 ms GPU
+pass on the frames it refreshes (3 in 180). Frame time is presentation-bound and not used.
+
+Not done:
+- **Party members beyond relevance** drop off the maps: a client only has replicated entities, and
+  the group position feed belongs to the social item (18), not on main. Pings are local only
+  (`GameplayHUDMap.onPing` is the hook to send them).
+- **Fog of war** is a coarse grid (32 cells per side by default) drawn as hard-edged dark cells; no
+  soft edges, and the minimap shows no fog. Cell size is per zone; changing `discoveryCells`
+  resets that zone's discovery.
+- **Baking:** a terrain's rotation and scale are ignored (its position is used); building footprints
+  are world-space bounding boxes of meshes, so rotated buildings become boxes and odd props can
+  slip through the height / area heuristics; labels and routes are baked into the file (no route
+  is read live from `.path` taxi data: item 26 isn't on main). The realistic render uses the first
+  chunk's shadow focus (zones over 2048 px per side may lose shadows in other chunks), and is only
+  a shaded albedo without the editor window or from a terrain alone. Tiles are base64 PNGs inside
+  the JSON (a 3-level 256 px zone is a few MB); no streaming or per-region packs (items 19/20).
+- **Live fallback** re-gathers the world on its refresh frames (an extra render-prep pass) and was
+  only checked on Metal in the Demo; WebGPU / Vulkan and the editor Game view path are untested.
+- **Continent view** places zones by their world bounds only; there is no world view above
+  continents, no zone-to-zone hover highlights beyond a tooltip, and no map of instances / indoor
+  levels.
+- **Editor:** no map tab; labels and routes are edited with `map.edit` or the JSON, not by
+  clicking on the map. The UI tab previews the widgets with sample markers (no baked tiles unless
+  the layout's sample value names a zone asset).
+- Measured in the Demo over `MMOHUDShowcase`, not GameRunner or a networked session; the networked
+  behavior (owner-only `MapDiscovery`, markers from replicated entities) is covered by design and
+  unit tests, not an end-to-end client test.
+
 ## Follow-ups
 
 Connections between builders: all of the 0.15.0 list is done in 0.16.0 (`.sprite` tile sets,

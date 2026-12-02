@@ -43,7 +43,7 @@ public enum BuiltinCommands {
       + EditorProceduralTextureCommands.all + EditorSettingsCommands.all + [ViewAnimateInEditModeCommand.self] + EditorPhysicsCommands.all
       + EditorCameraRigCommands.all
       + EditorLightingCommands.all + EditorAttributeCommands.all + EditorTargetingCommands.all + EditorInventoryCommands.all + EditorMobCommands.all
-      + EditorLootCommands.all + EditorQuestCommands.all
+      + EditorLootCommands.all + EditorQuestCommands.all + EditorMapCommands.all
 
     /// Every command: the core's (`core`) and the builder tabs' (`EditorBuilderRegistry`).
     public static var all: [any EditorCommand.Type] { core + EditorBuilderRegistry.commands }

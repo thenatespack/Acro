@@ -52,7 +52,7 @@ public enum UIBuildHUD {
     public static let listKeys = ["party", "raid", "nameplates", "spellbook", "bags", "equipment", "rolls", "quests", "questTracker",
                                   "combatLog", "combatText", "stats"]
     /// Objects.
-    public static let objectKeys = ["loot", "vendor", "dialog", "questSelected"]
+    public static let objectKeys = ["loot", "vendor", "dialog", "questSelected", "minimap", "worldMap"]
     /// Numbers, text and flags.
     public static let scalarKeys = ["money", "moneyText", "uiScale", "errorText", "combatLogFilter", "combatLogSearch", "inCombat",
                                     "hasTarget", "inRaid", "inParty"]
@@ -76,7 +76,7 @@ public enum UIBuildHUD {
     public static func shape(of type: UIBuildWidgetType) -> Shape? {
         switch type {
         case .actionBar, .unitGrid, .itemGrid, .list, .combatText, .nameplates, .rollFrame: .array
-        case .unitFrame, .castBar, .dialog: .object
+        case .unitFrame, .castBar, .dialog, .minimap, .worldMap: .object
         case .auraRow: .arrayOrObject
         default: nil
         }
@@ -96,6 +96,8 @@ public enum UIBuildHUD {
         case .nameplates: "nameplates"
         case .dialog: "dialog"
         case .rollFrame: "rolls"
+        case .minimap: "minimap"
+        case .worldMap: "worldMap"
         default: ""
         }
     }
@@ -104,6 +106,10 @@ public enum UIBuildHUD {
     public static let unitVariants = ["player", "target", "small", "party", "raid"]
     /// Aura row filters.
     public static let auraFilters = ["all", "buffs", "debuffs", "mine"]
+    /// Minimap looks: north up (the arrow turns) or rotating with the player (the map turns).
+    public static let minimapVariants = ["north", "rotating"]
+    /// The world map's first view.
+    public static let worldMapVariants = ["zone", "continent"]
 
     // MARK: Actions (the `action` field of a HUD widget's event value)
 
@@ -179,6 +185,22 @@ extension UIBuild {
         if w.type == .unitFrame || w.type == .unitGrid, !w.variant.isEmpty, !UIBuildHUD.unitVariants.contains(w.variant) {
             issues.append(UIBuildIssue(widget: name, "unknown variant '\(w.variant)' (one of \(UIBuildHUD.unitVariants.joined(separator: ", ")))"))
         }
+        if w.type == .minimap, !w.variant.isEmpty, !UIBuildHUD.minimapVariants.contains(w.variant) {
+            issues.append(UIBuildIssue(widget: name, "unknown variant '\(w.variant)' (one of \(UIBuildHUD.minimapVariants.joined(separator: ", ")))"))
+        }
+        if w.type == .worldMap, !w.variant.isEmpty, !UIBuildHUD.worldMapVariants.contains(w.variant) {
+            issues.append(UIBuildIssue(widget: name, "unknown variant '\(w.variant)' (one of \(UIBuildHUD.worldMapVariants.joined(separator: ", ")))"))
+        }
+        if w.type == .minimap || w.type == .worldMap {
+            if w.mapRadius < 0 { issues.append(UIBuildIssue(widget: name, "mapRadius can't be negative")) }
+            let known = Set(MapMarkerKind.all + ["all", "all+mobs", "default", "mobs", "quest", "quests", "flight", "vendors", "gather", "nodes", "areas", "taxi"])
+            for token in w.filter.split(whereSeparator: { $0 == "," || $0 == " " }) {
+                let bare = token.hasPrefix("-") ? String(token.dropFirst()) : String(token)
+                if !known.contains(bare), !known.contains(MapMarkerKind.all.first { $0.lowercased() == bare.lowercased() } ?? "") {
+                    issues.append(UIBuildIssue(widget: name, "unknown marker kind '\(bare)' in filter (\(MapMarkerKind.all.joined(separator: ", ")))"))
+                }
+            }
+        }
         if w.type == .auraRow, !w.filter.isEmpty, !UIBuildHUD.auraFilters.contains(w.filter) {
             issues.append(UIBuildIssue(widget: name, "unknown aura filter '\(w.filter)' (one of \(UIBuildHUD.auraFilters.joined(separator: ", ")))"))
         }
@@ -202,7 +224,7 @@ private func o(_ fields: [String: JSONValue]) -> JSONValue { .object(fields) }
 extension UIBuild {
     /// The MMO HUD presets: the HUD and its windows.
     public static let mmoPresetNames = ["mmoHud", "mmoBags", "mmoCharacter", "mmoQuestLog", "mmoVendor", "mmoLoot", "mmoCombatLog",
-                                        "mmoSpellbook"]
+                                        "mmoSpellbook", "mmoMap"]
 
     static func mmoPreset(_ name: String) -> UIBuild? {
         switch name {
@@ -214,16 +236,17 @@ extension UIBuild {
         case "mmoLoot": mmoLoot
         case "mmoCombatLog": mmoCombatLog
         case "mmoSpellbook": mmoSpellbook
+        case "mmoMap": mmoMap
         default: nil
         }
     }
 
     /// The window presets `GameplayHUD` opens by name (its `toggle…` events and gameplay windows).
     public static let mmoWindows = ["bags": "mmoBags", "character": "mmoCharacter", "questLog": "mmoQuestLog", "vendor": "mmoVendor",
-                                    "loot": "mmoLoot", "combatLog": "mmoCombatLog", "spellbook": "mmoSpellbook"]
+                                    "loot": "mmoLoot", "combatLog": "mmoCombatLog", "spellbook": "mmoSpellbook", "map": "mmoMap"]
 
     /// A classic MMO HUD: player frame top left with the target and its target beside it, the
-    /// minimap slot top right (ACRO_NEEDS 30) with the player's buffs and debuffs left of it,
+    /// minimap top right (ACRO_NEEDS 30) with the player's buffs and debuffs left of it,
     /// party (or raid) frames on the left, the quest tracker on the right, the chat slot bottom
     /// left (ACRO_NEEDS 28), two action bars bottom center with the cast bar above them, the
     /// window buttons bottom right, nameplates, floating combat text, roll popups and dialogs.
@@ -247,10 +270,9 @@ extension UIBuild {
                           visibleWhen: "inParty", slots: 5, columns: 1, variant: "party"),
             UIBuildWidget(id: "raidFrames", type: .unitGrid, anchor: .left, offset: Vec2(0, -10), event: "unit", bind: "raid",
                           visibleWhen: "inRaid", slots: 25, columns: 5, cellSize: 74, variant: "raid"),
-            // Top right: the minimap slot, with the player's auras beside it.
-            UIBuildWidget(id: "minimapSlot", type: .panel, anchor: .topRight, width: 180, height: 180, background: "#0A0E1499",
-                          borderColor: "#FFFFFF33", cornerRadius: 90),
-            UIBuildWidget(id: "minimapLabel", type: .label, parent: "minimapSlot", anchor: .center, text: "Minimap", color: "secondaryText"),
+            // Top right: the minimap (round: corner radius half its size), with the player's auras beside it.
+            UIBuildWidget(id: "minimap", type: .minimap, anchor: .topRight, width: 180, height: 180, cornerRadius: 90, event: "minimap",
+                          bind: "minimap", cellSize: 14, variant: "north", mapRadius: 90),
             UIBuildWidget(id: "playerBuffs", type: .auraRow, anchor: .topRight, offset: Vec2(196, 0), bind: "player.auras", slots: 16,
                           columns: 8, cellSize: 32, filter: "buffs"),
             UIBuildWidget(id: "playerDebuffs", type: .auraRow, anchor: .topRight, offset: Vec2(196, 92), bind: "player.auras", slots: 8,
@@ -279,6 +301,7 @@ extension UIBuild {
             UIBuildWidget(id: "bagsButton", type: .button, parent: "menuButtons", height: 26, text: "Bags", fontSize: 11, event: "toggleBags"),
             UIBuildWidget(id: "questLogButton", type: .button, parent: "menuButtons", height: 26, text: "Quests", fontSize: 11, event: "toggleQuestLog"),
             UIBuildWidget(id: "combatLogButton", type: .button, parent: "menuButtons", height: 26, text: "Log", fontSize: 11, event: "toggleCombatLog"),
+            UIBuildWidget(id: "mapButton", type: .button, parent: "menuButtons", height: 26, text: "Map", fontSize: 11, event: "toggleMap"),
             // Popups.
             UIBuildWidget(id: "rolls", type: .rollFrame, anchor: .top, offset: Vec2(0, 150), event: "roll", bind: "rolls", cellSize: 40),
             UIBuildWidget(id: "dialog", type: .dialog, anchor: .fill, event: "dialog", bind: "dialog", visibleWhen: "dialog"),
@@ -393,6 +416,16 @@ extension UIBuild {
                ], values: ["combatLog": MMOSamples.combatLog, "combatLogFilter": s(""), "combatLogSearch": s("")])
     }
 
+    /// The world map (M): the zone the player is in, or the continent of zone maps, with fog of
+    /// war, quest areas, flight routes, place names, the player and the party. Drag pans, the
+    /// wheel zooms, the buttons in its corner switch zone / continent; click pings.
+    public static var mmoMap: UIBuild {
+        window("map", title: "{worldMap.title}", anchor: .center, width: 820, height: 600, close: "closeMap", body: [
+            UIBuildWidget(id: "worldMap", type: .worldMap, anchor: .fill, offset: Vec2(0, 34), cornerRadius: 6, event: "worldMap", bind: "worldMap",
+                          cellSize: 16, variant: "zone"),
+        ], values: ["worldMap": MMOSamples.worldMap])
+    }
+
     /// The spellbook: the player's abilities; drag one onto an action bar.
     public static var mmoSpellbook: UIBuild {
         window("spellbook", title: "Spellbook", anchor: .left, offset: Vec2(200, 0), width: 330, height: 400, close: "closeSpellbook",
@@ -467,7 +500,40 @@ enum MMOSamples {
             "questTracker": .array([o(["text": s("Wolf Cull")]), o(["text": s("  Wolves slain: 3/5")]),
                                     o(["text": s("Pelts for Ilsa")]), o(["text": s("  Wolf pelt: 1/4")])]),
             "combatText": .array([]), "nameplates": .array([]), "rolls": .array([]), "moneyText": s("12g 34s 56c"),
+            "minimap": minimap,
         ]
+    }
+
+    static func marker(_ kind: String, _ x: Double, _ z: Double, label: String, state: String = "", tracked: Bool = false, radius: Double = 0)
+        -> JSONValue {
+        var fields: [String: JSONValue] = ["kind": s(kind), "x": n(x), "z": n(z), "label": s(label)]
+        if !state.isEmpty { fields["state"] = s(state) }
+        if tracked { fields["tracked"] = b(true) }
+        if radius > 0 { fields["radius"] = n(radius) }
+        return o(fields)
+    }
+
+    /// A minimap with no zone baked (the preview draws its plain backdrop) and a few markers.
+    static var minimap: JSONValue {
+        o(["zoneName": s("Elmsbrook Vale"), "player": o(["x": n(0), "z": n(0), "heading": n(0.6)]), "markers": minimapMarkers])
+    }
+
+    static var minimapMarkers: JSONValue {
+        .array([
+            marker("party", 18, -12, label: "Brann"), marker("party", 30, 22, label: "Ilsa"), marker("party", -140, 60, label: "Mara", tracked: true),
+            marker("questGiver", -26, -30, label: "Ranger Ilsa\nWolf Cull", state: "available"),
+            marker("questTurnIn", 40, -40, label: "Old Brann\nPelts for Ilsa", state: "ready"),
+            marker("questArea", -50, 45, label: "Wolf Cull\nWolves slain", state: "active", radius: 28),
+            marker("vendor", 10, 40, label: "Blacksmith"), marker("flightMaster", -55, -10, label: "Gryphon Master"),
+            marker("gathering", 60, 10, label: "Copper Vein"),
+        ])
+    }
+
+    static var worldMap: JSONValue {
+        o(["title": s("Elmsbrook Vale"), "zone": s("Elmsbrook Vale"), "continent": s("Eastlands"), "player": o(["x": n(0), "z": n(0), "heading": n(0.6)]),
+           "zones": .array([o(["name": s("Elmsbrook Vale"), "bounds": .array([n(-256), n(-256), n(256), n(256)]), "tileSize": i(256), "zooms": i(3)])]),
+           "markers": minimapMarkers,
+           "current": i(0)])
     }
 
     static func item(_ name: String, quality: String, count: Int = 1, location: String) -> JSONValue {
