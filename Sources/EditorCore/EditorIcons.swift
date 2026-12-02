@@ -83,6 +83,9 @@ public enum EditorIcons {
         Pet.componentName: "bot",
         Target.componentName: "circle-dot",
         Threat.componentName: "triangle-alert",
+        MobBehavior.componentName: "bot",
+        Spawner.componentName: "rotate-cw",
+        EncounterArea.componentName: "circle-dot",
         VisibleStats.componentName: "list",
         "Pulse": "gauge",
     ]
