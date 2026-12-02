@@ -60,8 +60,8 @@ extension World {
         if settings.mode == .stay {
             let at = abilityPosition(pet)
             var best: (Entity, Float)?
-            query(Health.self) { e, health in
-                guard !health.dead, isHostile(pet, e) else { return }
+            for e in unitsNear(at, radius: settings.attackRange) {
+                guard let health = get(Health.self, for: e), !health.dead, isHostile(pet, e) else { continue }
                 let d = length(abilityPosition(e) - at)
                 if d <= settings.attackRange, d < (best?.1 ?? .infinity) { best = (e, d) }
             }

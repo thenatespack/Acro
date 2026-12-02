@@ -20,7 +20,7 @@ import Foundation
 public enum EditorNetCommands {
     public static let all: [any EditorCommand.Type] = [
         NetStartCommand.self, NetStopCommand.self, NetViewCommand.self, NetSetConditionsCommand.self, NetStatsCommand.self,
-        NetOverlayCommand.self, NetRelevanceCommand.self,
+        NetOverlayCommand.self, NetRelevanceCommand.self, ServerProfileCommand.self,
     ]
 }
 
@@ -389,5 +389,31 @@ public enum NetRelevanceCommand: EditorCommand {
                                   viewpoint: viewpoint.map { [Double($0.x), Double($0.y), Double($0.z)] },
                                   stats: server.relevanceStats(for: id) ?? NetRelevanceStats(), entities: Array(entities),
                                   truncated: all.count > limit)
+    }
+}
+
+public enum ServerProfileCommand: EditorCommand {
+    public struct Arguments: Codable, Equatable, Sendable {
+        /// Forget what was recorded so far (start a fresh window after a change).
+        public var reset: Bool?
+        public init(reset: Bool? = nil) { self.reset = reset }
+    }
+
+    public static let id: CommandID = "server.profile"
+    public static let title = "Server Profile"
+    public static let doc = """
+        The server profiler during network play (the same report a dedicated server serves at /profile): over the last \
+        200 frames, the server tick's mean / p95 / max milliseconds, its phases ("simulation": the world's systems; the \
+        network's "receive", "capture", "relevance", "encode" (deltas, bandwidth budget, encoding on the job system) and \
+        "send") and every system's time per tick, slowest first; the job system's threads, clients and entities. \
+        `reset` starts a fresh window. Start network play with net.start.
+        """
+    public static func isAvailable(in session: EditorSession) -> Bool { session.netPlay != nil }
+    public static func unavailableReason(in session: EditorSession) -> String? { notNetPlaying }
+    public static func run(_ arguments: Arguments, in session: EditorSession) throws -> ServerProfileReport {
+        guard let net = session.netPlay else { throw CommandError.failed(notNetPlaying) }
+        if arguments.reset == true { net.profiler.reset() }
+        net.profiler.clients = net.server.clients.count
+        return net.profiler.report()
     }
 }

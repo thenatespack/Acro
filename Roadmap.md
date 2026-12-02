@@ -198,6 +198,12 @@ from the scheduler.
   in parallel. Fits Swift 6 strict concurrency.
 - **Multithreaded physics:** the broadphase and island solving run on the job system, giving the
   same results with any thread count (needed for rollback).
+- **Server replication (done, ACRO_NEEDS 6):** `NetServer.sendSnapshot` builds every client's
+  view, delta, budget and encoding on the job system (`NetServer.jobs`), sending in client order,
+  so the bytes are the same for any thread count. What is left for 7A proper: the staged
+  scheduler (systems declaring reads and writes so non-conflicting gameplay systems run in
+  parallel: on a zone server, behavior trees and the mobs system are now the largest serial
+  costs) and the state capture, which is still serial.
 
 ### 7B. NPC perception and utility AI
 

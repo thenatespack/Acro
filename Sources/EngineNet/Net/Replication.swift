@@ -322,11 +322,13 @@ public final class NetServer {
     /// Handles incoming packets, times out silent clients, sends a snapshot when one is due and
     /// keep-alives. Call every frame (or fixed step) with the server's simulation time.
     public func update(time: Double) {
+        let started = monotonicNanoseconds()
         receive(time: time)
         for client in clients {
             guard let state = clientStates[client], time - state.connection.lastReceiveTime > timeout else { continue }
             remove(client, reason: .timedOut)
         }
+        lastTimings = NetServerTimings(receiveMs: Double(monotonicNanoseconds() &- started) / 1e6)
         if time >= (nextSendTime ?? time) {
             sendSnapshot(time: time)
             // Keep the cadence; skip ahead after a stall instead of bursting.
@@ -344,6 +346,7 @@ public final class NetServer {
             let stats = state.connection.stats
             state.rates.record(time: time, bytesIn: stats.bytesReceived, bytesOut: stats.bytesSent)
         }
+        lastTimings.totalMs = Double(monotonicNanoseconds() &- started) / 1e6
     }
 
     /// `client`'s numbers as the server sees them (nil: not connected).
@@ -846,62 +849,82 @@ public final class NetServer {
         return captured
     }
 
-    /// The entities in `c`'s view now (see NetRelevance.swift), by id.
-    private func view(for c: ClientState, _ captured: Captured, _ settings: NetRelevanceSettings) -> [EntityID: RelevantEntry] {
+    /// One client's part of a snapshot: what the serial passes found for it (viewpoint, the
+    /// `relevantTo` entities as capture indices, the view) and, after the parallel pass, the
+    /// bytes to send.
+    private struct ClientPlan {
+        let c: ClientState
+        var viewpoint: Vec3?
+        var extra: [Int32] = []
         var view: [EntityID: RelevantEntry] = [:]
-        let own = c.own
-        let viewpoint = viewpoints[c.id] ?? players[c.id].flatMap { player -> Vec3? in
+        /// Without `relevance`: the state after phasing (nil: the whole capture).
+        var phasedState: NetWorldState?
+        var output: ClientOutput?
+    }
+
+    private struct ClientOutput {
+        var packet: [UInt8]
+        var rawBytes: Int
+        var wireBytes: Int
+        var deferred: Int
+        var change: NetRelevanceChange?
+    }
+
+    /// What every client's snapshot is built from (read only while they are built in parallel).
+    private struct SnapshotContext {
+        let captured: Captured
+        let settings: NetRelevanceSettings?
+        let tick: UInt32
+        let time: Double
+        let sendInterval: Double
+        let bandwidthLimit: Int?
+        let compression: NetSnapshotCompression
+        let historyLength: Int
+    }
+
+    /// Where `client` sees from: its `viewpoints` entry, else its player's captured position.
+    private func viewpoint(of client: NetClientID, _ captured: Captured) -> Vec3? {
+        viewpoints[client] ?? players[client].flatMap { player -> Vec3? in
             guard let id = world.id(of: player), let i = captured.indexByID[id] else {
                 return world.get(Transform.self, for: player)?.position
             }
             return captured.positions[Int(i)]
         }
+    }
+
+    /// The entities within reach of `viewpoint` (grid and radius, with hysteresis against
+    /// `previous`), the large-radius and always-relevant ones and `extra` (`relevantTo`).
+    /// Pure, so clients' views are found in parallel; the game's hooks (phasing, `isVisible`)
+    /// run after it on the main thread, own entities and parents in `buildSnapshot`.
+    nonisolated private static func radiusView(previous: [EntityID: RelevantEntry], viewpoint: Vec3?, extra: [Int32], captured: Captured,
+                                               settings: NetRelevanceSettings) -> [EntityID: RelevantEntry] {
+        var view: [EntityID: RelevantEntry] = [:]
+        view.reserveCapacity(previous.count + 16)
         let grow = 1 + max(0, settings.hysteresis)
-        func consider(_ i: Int32, from viewpoint: Vec3) {
-            guard let position = captured.positions[Int(i)] else { return }
-            let id = captured.ids[Int(i)]
-            let radius = captured.radii[Int(i)] ?? settings.radius
-            let distance = length(position - viewpoint)
-            if distance <= radius || (distance <= radius * grow && c.relevant[id] != nil) {
-                view[id] = RelevantEntry(distance: distance, reason: .radius)
-            }
-        }
-        if let viewpoint, let grid = captured.grid {
-            for cell in grid.cells(near: viewpoint, radius: settings.radius * grow) {
-                for i in cell { consider(i, from: viewpoint) }
-            }
-            for i in captured.large { consider(i, from: viewpoint) }
-        }
+        let positions = captured.positions, radii = captured.radii, ids = captured.ids
         func distance(_ i: Int32) -> Float? {
-            guard let viewpoint, let position = captured.positions[Int(i)] else { return nil }
+            guard let viewpoint, let position = positions[Int(i)] else { return nil }
             return length(position - viewpoint)
         }
-        for i in captured.always { view[captured.ids[Int(i)]] = RelevantEntry(distance: distance(i), reason: .always) }
-        if let extra = relevantTo[c.id] {
-            for entity in extra {
-                guard let id = world.id(of: entity), let i = captured.indexByID[id] else { continue }
-                view[id] = RelevantEntry(distance: distance(i), reason: .relevantTo)
+        if let viewpoint, let grid = captured.grid {
+            let defaultRadius = settings.radius
+            func consider(_ i: Int32) {
+                guard let position = positions[Int(i)] else { return }
+                let radius = radii[Int(i)] ?? defaultRadius
+                let distance = length(position - viewpoint)
+                guard distance <= radius * grow else { return }
+                let id = ids[Int(i)]
+                if distance <= radius || previous[id] != nil {
+                    view[id] = RelevantEntry(distance: distance, reason: .radius)
+                }
             }
-        }
-        if let player = players[c.id] { Self.removePhasedOut(&view, captured: captured, player: player, own: own, world: world) }
-        if let isVisible {
-            for id in Array(view.keys) where !own.contains(id) {
-                if let i = captured.indexByID[id], !isVisible(c.id, captured.entities[Int(i)]) { view[id] = nil }
+            for cell in grid.cells(near: viewpoint, radius: defaultRadius * grow) {
+                for i in cell { consider(i) }
             }
+            for i in captured.large { consider(i) }
         }
-        for id in own {
-            guard let i = captured.indexByID[id] else { continue }
-            view[id] = RelevantEntry(distance: distance(i), reason: .own)
-        }
-        // Replicated ancestors go with their children, so hierarchies arrive whole.
-        var pending = Array(view.keys)
-        while let id = pending.popLast() {
-            guard let i = captured.indexByID[id], let p = captured.parents[i] else { continue }
-            let parentID = captured.ids[Int(p)]
-            guard view[parentID] == nil else { continue }
-            view[parentID] = RelevantEntry(distance: distance(p), reason: .parent)
-            pending.append(parentID)
-        }
+        for i in captured.always { view[ids[Int(i)]] = RelevantEntry(distance: distance(i), reason: .always) }
+        for i in extra { view[ids[Int(i)]] = RelevantEntry(distance: distance(i), reason: .relevantTo) }
         return view
     }
 
@@ -915,170 +938,271 @@ public final class NetServer {
         }
     }
 
+    /// What the last snapshot spent, by phase (see `NetServerTimings`).
+    public private(set) var lastTimings = NetServerTimings()
+    /// The job system `sendSnapshot` builds clients' snapshots on (each client's view, delta,
+    /// budget and encoding are independent; packets go out in client order afterwards, so the
+    /// bytes don't depend on the thread count). `ENGINE_JOB_THREADS` sizes the shared pool.
+    public var jobs: JobSystem = .shared
+
     /// Captures the state and sends every client its delta.
     public func sendSnapshot(time: Double) {
         now = max(now, time)
         tick += 1
+        var mark = monotonicNanoseconds()
+        func lap() -> Double {
+            let t = monotonicNanoseconds()
+            defer { mark = t }
+            return Double(t &- mark) / 1e6
+        }
         let captured = capture()
         lastCapture = captured
+        var timings = NetServerTimings()
+        timings.receiveMs = lastTimings.receiveMs
+        timings.captureMs = lap()
         let settings = relevance
-        var changes: [NetRelevanceChange] = []
-        for client in clients {
-            guard let c = clientStates[client] else { continue }
-            let (base, baselineTick, covers, merged) = baseline(for: c)
-            let baseline = baselineTick == nil ? nil : base.state
-            // This client's state: its view, without owner-only components it doesn't own.
-            var state: NetWorldState
-            c.own = Set(captured.owned[client] ?? [])
-            if let settings {
-                let view = self.view(for: c, captured, settings)
-                for id in c.relevant.keys where view[id] == nil {
-                    c.lastSent[id] = nil
-                    c.heldSent.remove(id)
-                    c.unannounced.remove(id)
-                    c.relevanceStats.left += 1
-                }
-                for id in view.keys where c.relevant[id] == nil {
-                    c.relevanceStats.entered += 1
-                    if !c.announced.contains(id) { c.unannounced.insert(id) }
-                }
-                c.relevant = view
-                state = [:]
-                state.reserveCapacity(view.count)
-                for id in view.keys { state[id] = captured.state[id] }
-            } else {
-                state = captured.state
-                // Everything is relevant (the debugger reads the capture), but phasing still hides.
-                if !c.relevant.isEmpty { c.relevant = [:] }
-                if let player = players[client] { Self.removePhasedOut(&state, captured: captured, player: player, own: c.own, world: world) }
-            }
-            if !captured.ownerOnly.isEmpty {
-                // Walk whichever is smaller: this client's entities or the ones with owner-only parts.
-                let ids = state.count < captured.ownerOnly.count ? Array(state.keys) : Array(captured.ownerOnly.keys)
-                for id in ids {
-                    guard let names = captured.ownerOnly[id], captured.ownerOf[id] != client, var components = state[id] else { continue }
-                    for name in names { components[name] = nil }
-                    state[id] = components
-                }
-            }
-            // Distance bands: an entity whose band isn't due keeps what the client has (the
-            // value in flight, or else the acknowledged one); new entities always go.
-            var held: Set<EntityID> = []
-            if let settings, !settings.bands.isEmpty {
-                let slack = sendInterval * 0.5
-                for (id, entry) in c.relevant {
-                    guard let distance = entry.distance, let last = c.lastSent[id] else { continue }
-                    let interval = settings.interval(at: distance)
-                    guard interval > sendInterval, time - last < interval - slack else { continue }
-                    let known = base.versions[id] ?? 0
-                    let have: [String: [UInt8]]?
-                    if let latest = c.latest[id], latest.tick > known { have = latest.value } else { have = base.state[id] }
-                    guard let have, have != state[id] else { continue }
-                    state[id] = have
-                    held.insert(id)
-                    c.relevanceStats.heldByRate += 1
-                }
-            }
-            var snapshot = Self.delta(state, base: base, baselineTick: baselineTick, changeTick: captured.changeTick, heldSent: c.heldSent,
-                                      tick: tick, time: time)
-            snapshot.mergedTicks = merged
-            // Entities the client may show newer than the baseline (from a snapshot not
-            // acknowledged yet) with something other than the current value: an empty entry
-            // (or a removal by id) makes the current value the newest again.
-            var waiting: Set<EntityID> = []
-            for (id, latest) in c.latest {
-                let target = state[id]
-                let known = base.versions[id] ?? 0
-                if target == nil, base.state[id] == nil, latest.value == nil, latest.tick <= known || c.acked.contains(latest.tick) {
-                    c.latest[id] = nil // its removal arrived
-                    continue
-                }
-                guard latest.tick > known else { continue } // the baseline has it, or newer
-                if latest.value == target {
-                    // In flight with the current value: it waits for its ack, and goes again
-                    // once its snapshot is taken as lost (a change is in the delta then).
-                    if !c.lost(latest.tick, now: time, interval: sendInterval) {
-                        waiting.insert(id)
-                    } else if target == nil, base.state[id] == nil {
-                        snapshot.removed.append(id)
-                    }
-                    continue
-                }
-                if target != nil {
-                    if snapshot.changed[id] == nil { snapshot.changed[id] = [:] }
-                } else if base.state[id] == nil {
-                    snapshot.removed.append(id)
-                }
-            }
-            var deferred = 0
-            if let limit = bandwidthLimit {
-                let budget = Int(Double(limit) * sendInterval / max(0.2, c.compressionRatio))
-                let relevant = c.relevant
-                let priority: (EntityID) -> Float = { id in
-                    let base = captured.priorities[id] ?? 1
-                    guard let settings, let distance = relevant[id]?.distance else { return base }
-                    return base * settings.weight(at: distance, radius: settings.radius)
-                }
-                (snapshot, deferred) = prioritized(snapshot, baseline: baseline, priority: priority, waiting: waiting, client: c, budget: budget)
-            }
-            let next = base.advanced(by: snapshot)
-            if state.keys.contains(where: { next.state[$0] == nil }) {
-                snapshot.complete = false
-                snapshot.pendingGaps = pendingGaps(server: state, client: next.state)
-            }
-            for id in snapshot.changed.keys { c.latest[id] = (tick, state[id]) }
-            for id in snapshot.removed { c.latest[id] = (tick, nil) }
+        var plans: [ClientPlan] = clients.compactMap { clientStates[$0].map { ClientPlan(c: $0) } }
+
+        // Relevance: viewpoints and hooks on the main thread, the grid and radius in parallel.
+        for i in plans.indices {
+            let c = plans[i].c
+            c.own = Set(captured.owned[c.id] ?? [])
             if settings != nil {
-                for id in snapshot.changed.keys {
-                    if held.contains(id) {
-                        c.heldSent.insert(id)
-                    } else {
-                        c.lastSent[id] = time
-                        c.heldSent.remove(id)
+                plans[i].viewpoint = viewpoint(of: c.id, captured)
+                if let extra = relevantTo[c.id] {
+                    plans[i].extra = extra.compactMap { world.id(of: $0).flatMap { captured.indexByID[$0] } }.sorted()
+                }
+            } else if let player = players[c.id], captured.phased != nil {
+                var state = captured.state
+                Self.removePhasedOut(&state, captured: captured, player: player, own: c.own, world: world)
+                plans[i].phasedState = state
+            }
+        }
+        if let settings {
+            plans.withUnsafeMutableBufferPointer { buffer in
+                jobs.parallelFor(0..<buffer.count, batchSize: 4, name: "net relevance") { range in
+                    for i in range {
+                        buffer[i].view = Self.radiusView(previous: buffer[i].c.relevant, viewpoint: buffer[i].viewpoint, extra: buffer[i].extra,
+                                                         captured: captured, settings: settings)
                     }
                 }
             }
-            c.sent[tick] = ClientState.Sent(state: next, covers: covers, time: time)
-            if tick > UInt32(historyLength) {
-                let old = tick - UInt32(historyLength)
-                c.sent[old] = nil
-                c.acked.remove(old)
-            }
-            recordComponentBytes(snapshot, baseline: baseline, client: c, time: time)
-            c.relevanceStats.lastDroppedByBudget = deferred
-            c.relevanceStats.droppedByBudget += deferred
-            if let settings, let change = relevanceChange(c, base: base, time: time, delay: settings.enterNotificationDelay) {
-                changes.append(change)
-            }
-            let raw = snapshot.encoded(baseline: baseline)
-            // Bit 0: zlib.
-            var flags: UInt8 = 0
-            var body = raw
-            let compress = compression == .all || (compression == .fullSnapshots && snapshot.baselineTick == nil)
-            if compress, raw.count > 64 {
-                let packed = NetCompression.deflate(raw)
-                if packed.count < raw.count {
-                    flags |= 1
-                    body = packed
+            if captured.phased != nil || isVisible != nil {
+                for i in plans.indices {
+                    let c = plans[i].c
+                    if let player = players[c.id] { Self.removePhasedOut(&plans[i].view, captured: captured, player: player, own: c.own, world: world) }
+                    if let isVisible {
+                        for id in Array(plans[i].view.keys) where !c.own.contains(id) {
+                            if let index = captured.indexByID[id], !isVisible(c.id, captured.entities[Int(index)]) { plans[i].view[id] = nil }
+                        }
+                    }
                 }
             }
-            c.compressionRatio += (Double(body.count) / Double(max(raw.count, 1)) - c.compressionRatio) * 0.2
-            var w = ByteWriter()
-            w.u8(flags)
-            w.u32(c.lastProcessedInput)
-            w.bytes(body)
-            lastSnapshotBytes[client] = raw.count
-            lastSnapshotWireBytes[client] = body.count
-            lastSnapshotDeferred[client] = deferred
+        }
+        timings.relevanceMs = lap()
+
+        // Each client's delta, budget and encoding, in parallel.
+        let context = SnapshotContext(captured: captured, settings: settings, tick: tick, time: time, sendInterval: sendInterval,
+                                      bandwidthLimit: bandwidthLimit, compression: compression, historyLength: historyLength)
+        plans.withUnsafeMutableBufferPointer { buffer in
+            jobs.parallelFor(0..<buffer.count, batchSize: 1, name: "net snapshots") { range in
+                for i in range { buffer[i].output = Self.buildSnapshot(&buffer[i], context) }
+            }
+        }
+        timings.encodeMs = lap()
+
+        // Out in client order.
+        var changes: [NetRelevanceChange] = []
+        for plan in plans {
+            guard let output = plan.output else { continue }
+            let c = plan.c
+            lastSnapshotBytes[c.id] = output.rawBytes
+            lastSnapshotWireBytes[c.id] = output.wireBytes
+            lastSnapshotDeferred[c.id] = output.deferred
             c.snapshotsSent += 1
-            c.snapshotBytesSent += w.data.count
-            sendFragments(w.data, tick: tick, to: c)
+            c.snapshotBytesSent += output.packet.count
+            sendFragments(output.packet, tick: tick, to: c)
+            if let change = output.change { changes.append(change) }
         }
         if !relevanceObservers.isEmpty {
             for change in changes {
                 for observer in relevanceObservers { observer(change) }
             }
         }
+        timings.sendMs = lap()
+        timings.clients = plans.count
+        timings.snapshot = true
+        lastTimings = timings
+    }
+
+    /// One client's snapshot (runs on a job thread: touches only `plan.c` and reads `context`).
+    nonisolated private static func buildSnapshot(_ plan: inout ClientPlan, _ context: SnapshotContext) -> ClientOutput {
+        let c = plan.c
+        let captured = context.captured
+        let settings = context.settings
+        let tick = context.tick, time = context.time, sendInterval = context.sendInterval
+        let (base, baselineTick, covers, merged) = baseline(for: c, tick: tick, historyLength: context.historyLength)
+        let baseline = baselineTick == nil ? nil : base.state
+        // This client's state: its view, without owner-only components it doesn't own.
+        var state: NetWorldState
+        if let settings {
+            var view = plan.view
+            plan.view = [:]
+            let viewpoint = plan.viewpoint
+            func distance(_ i: Int32) -> Float? {
+                guard let viewpoint, let position = captured.positions[Int(i)] else { return nil }
+                return length(position - viewpoint)
+            }
+            for id in c.own {
+                guard let i = captured.indexByID[id] else { continue }
+                view[id] = RelevantEntry(distance: distance(i), reason: .own)
+            }
+            // Replicated ancestors go with their children, so hierarchies arrive whole.
+            if !captured.parents.isEmpty {
+                var pending = Array(view.keys)
+                while let id = pending.popLast() {
+                    guard let i = captured.indexByID[id], let p = captured.parents[i] else { continue }
+                    let parentID = captured.ids[Int(p)]
+                    guard view[parentID] == nil else { continue }
+                    view[parentID] = RelevantEntry(distance: distance(p), reason: .parent)
+                    pending.append(parentID)
+                }
+            }
+            for id in c.relevant.keys where view[id] == nil {
+                c.lastSent[id] = nil
+                c.heldSent.remove(id)
+                c.unannounced.remove(id)
+                c.relevanceStats.left += 1
+            }
+            for id in view.keys where c.relevant[id] == nil {
+                c.relevanceStats.entered += 1
+                if !c.announced.contains(id) { c.unannounced.insert(id) }
+            }
+            c.relevant = view
+            state = [:]
+            state.reserveCapacity(view.count)
+            for id in view.keys { state[id] = captured.state[id] }
+        } else {
+            state = plan.phasedState ?? captured.state
+            plan.phasedState = nil
+            // Everything is relevant (the debugger reads the capture), but phasing still hides.
+            if !c.relevant.isEmpty { c.relevant = [:] }
+        }
+        if !captured.ownerOnly.isEmpty {
+            // Walk whichever is smaller: this client's entities or the ones with owner-only parts.
+            let ids = state.count < captured.ownerOnly.count ? Array(state.keys) : Array(captured.ownerOnly.keys)
+            for id in ids {
+                guard let names = captured.ownerOnly[id], captured.ownerOf[id] != c.id, var components = state[id] else { continue }
+                for name in names { components[name] = nil }
+                state[id] = components
+            }
+        }
+        // Distance bands: an entity whose band isn't due keeps what the client has (the
+        // value in flight, or else the acknowledged one); new entities always go.
+        var held: Set<EntityID> = []
+        if let settings, !settings.bands.isEmpty {
+            let slack = sendInterval * 0.5
+            for (id, entry) in c.relevant {
+                guard let distance = entry.distance, let last = c.lastSent[id] else { continue }
+                let interval = settings.interval(at: distance)
+                guard interval > sendInterval, time - last < interval - slack else { continue }
+                let known = base.versions[id] ?? 0
+                let have: [String: [UInt8]]?
+                if let latest = c.latest[id], latest.tick > known { have = latest.value } else { have = base.state[id] }
+                guard let have, have != state[id] else { continue }
+                state[id] = have
+                held.insert(id)
+                c.relevanceStats.heldByRate += 1
+            }
+        }
+        var snapshot = delta(state, base: base, baselineTick: baselineTick, changeTick: captured.changeTick, heldSent: c.heldSent,
+                             tick: tick, time: time)
+        snapshot.mergedTicks = merged
+        // Entities the client may show newer than the baseline (from a snapshot not
+        // acknowledged yet) with something other than the current value: an empty entry
+        // (or a removal by id) makes the current value the newest again.
+        var waiting: Set<EntityID> = []
+        for (id, latest) in c.latest {
+            let target = state[id]
+            let known = base.versions[id] ?? 0
+            if target == nil, base.state[id] == nil, latest.value == nil, latest.tick <= known || c.acked.contains(latest.tick) {
+                c.latest[id] = nil // its removal arrived
+                continue
+            }
+            guard latest.tick > known else { continue } // the baseline has it, or newer
+            if latest.value == target {
+                // In flight with the current value: it waits for its ack, and goes again
+                // once its snapshot is taken as lost (a change is in the delta then).
+                if !c.lost(latest.tick, now: time, interval: sendInterval) {
+                    waiting.insert(id)
+                } else if target == nil, base.state[id] == nil {
+                    snapshot.removed.append(id)
+                }
+                continue
+            }
+            if target != nil {
+                if snapshot.changed[id] == nil { snapshot.changed[id] = [:] }
+            } else if base.state[id] == nil {
+                snapshot.removed.append(id)
+            }
+        }
+        var deferred = 0
+        if let limit = context.bandwidthLimit {
+            let budget = Int(Double(limit) * sendInterval / max(0.2, c.compressionRatio))
+            let relevant = c.relevant
+            let priority: (EntityID) -> Float = { id in
+                let base = captured.priorities[id] ?? 1
+                guard let settings, let distance = relevant[id]?.distance else { return base }
+                return base * settings.weight(at: distance, radius: settings.radius)
+            }
+            (snapshot, deferred) = prioritized(snapshot, baseline: baseline, priority: priority, waiting: waiting, client: c, budget: budget)
+        }
+        let next = base.advanced(by: snapshot)
+        if state.keys.contains(where: { next.state[$0] == nil }) {
+            snapshot.complete = false
+            snapshot.pendingGaps = pendingGaps(server: state, client: next.state)
+        }
+        for id in snapshot.changed.keys { c.latest[id] = (tick, state[id]) }
+        for id in snapshot.removed { c.latest[id] = (tick, nil) }
+        if settings != nil {
+            for id in snapshot.changed.keys {
+                if held.contains(id) {
+                    c.heldSent.insert(id)
+                } else {
+                    c.lastSent[id] = time
+                    c.heldSent.remove(id)
+                }
+            }
+        }
+        c.sent[tick] = ClientState.Sent(state: next, covers: covers, time: time)
+        if tick > UInt32(context.historyLength) {
+            let old = tick - UInt32(context.historyLength)
+            c.sent[old] = nil
+            c.acked.remove(old)
+        }
+        recordComponentBytes(snapshot, baseline: baseline, client: c, time: time, sendInterval: sendInterval)
+        c.relevanceStats.lastDroppedByBudget = deferred
+        c.relevanceStats.droppedByBudget += deferred
+        var change: NetRelevanceChange?
+        if let settings { change = relevanceChange(c, base: base, time: time, delay: settings.enterNotificationDelay) }
+        let raw = snapshot.encoded(baseline: baseline)
+        // Bit 0: zlib.
+        var flags: UInt8 = 0
+        var body = raw
+        let compress = context.compression == .all || (context.compression == .fullSnapshots && snapshot.baselineTick == nil)
+        if compress, raw.count > 64 {
+            let packed = NetCompression.deflate(raw)
+            if packed.count < raw.count {
+                flags |= 1
+                body = packed
+            }
+        }
+        c.compressionRatio += (Double(body.count) / Double(max(raw.count, 1)) - c.compressionRatio) * 0.2
+        var w = ByteWriter()
+        w.u8(flags)
+        w.u32(c.lastProcessedInput)
+        w.bytes(body)
+        return ClientOutput(packet: w.data, rawBytes: raw.count, wireBytes: body.count, deferred: deferred, change: change)
     }
 
     /// The delta from `base` to `state` (as `NetSnapshot.init(state:baseline:)` makes it),
@@ -1113,7 +1237,7 @@ public final class NetServer {
 
     /// Entities that entered `c`'s view and that it has acknowledged for `delay` seconds, and
     /// ones that left it since the last call; nil when none.
-    private func relevanceChange(_ c: ClientState, base: NetVersionedState, time: Double, delay: Double) -> NetRelevanceChange? {
+    nonisolated private static func relevanceChange(_ c: ClientState, base: NetVersionedState, time: Double, delay: Double) -> NetRelevanceChange? {
         var entered: [EntityID] = [], left: [EntityID] = []
         for id in c.announced where c.relevant[id] == nil { left.append(id) }
         for id in left { c.announced.remove(id) }
@@ -1137,7 +1261,8 @@ public final class NetServer {
     }
 
     /// Adds what each component of `snapshot` costs (about) to `c`'s per-component rates.
-    private func recordComponentBytes(_ snapshot: NetSnapshot, baseline: NetWorldState?, client c: ClientState, time: Double) {
+    nonisolated private static func recordComponentBytes(_ snapshot: NetSnapshot, baseline: NetWorldState?, client c: ClientState, time: Double,
+                                                         sendInterval: Double) {
         var bytes: [String: Int] = [:]
         var headers = 0
         for (id, diff) in snapshot.changed {
@@ -1147,8 +1272,8 @@ public final class NetServer {
                 var size = 1
                 if let value {
                     if name == Transform.componentName, let previous = old?[name],
-                       let delta = NetComponentCoder.transformDelta(from: previous, to: value) {
-                        size += 1 + min(delta.count, value.count)
+                       let delta = NetComponentCoder.transformDeltaSize(from: previous, to: value) {
+                        size += 1 + min(delta, value.count)
                     } else {
                         size += value.count + (value.count < 128 ? 1 : 2)
                     }
@@ -1166,7 +1291,8 @@ public final class NetServer {
     /// The baseline of the next snapshot to `c`: the newest state it acknowledged with the
     /// entities of its other acknowledged snapshots merged where newer; the acknowledged ticks
     /// that state then covers, and the ones merged that changed something (sent in the snapshot).
-    private func baseline(for c: ClientState) -> (state: NetVersionedState, tick: UInt32?, covers: Set<UInt32>, merged: [UInt32]) {
+    nonisolated private static func baseline(for c: ClientState, tick: UInt32, historyLength: Int)
+        -> (state: NetVersionedState, tick: UInt32?, covers: Set<UInt32>, merged: [UInt32]) {
         guard let acked = c.ackedTick, let sent = c.sent[acked] else { return (NetVersionedState(), nil, [], []) }
         var state = sent.state
         var covers = sent.covers
@@ -1185,7 +1311,7 @@ public final class NetServer {
     }
 
     /// Where the server's entities missing from `client` sort among its ids (see `NetSnapshot.pendingGaps`).
-    private func pendingGaps(server: NetWorldState, client: NetWorldState) -> [Int]? {
+    nonisolated private static func pendingGaps(server: NetWorldState, client: NetWorldState) -> [Int]? {
         var missing: [EntityID] = []
         for id in server.keys where client[id] == nil { missing.append(id) }
         let ids = client.keys.sorted()
@@ -1206,8 +1332,8 @@ public final class NetServer {
     /// accumulated priority (ties by id), skipping ones that don't fit; at least one. Entities
     /// `waiting` for the ack of a snapshot that carried their current value come last and don't
     /// gain priority meanwhile, so a backlog moves on while they are in flight.
-    private func prioritized(_ snapshot: NetSnapshot, baseline: NetWorldState?, priority: (EntityID) -> Float, waiting: Set<EntityID>,
-                             client: ClientState, budget: Int) -> (NetSnapshot, deferred: Int) {
+    nonisolated private static func prioritized(_ snapshot: NetSnapshot, baseline: NetWorldState?, priority: (EntityID) -> Float, waiting: Set<EntityID>,
+                                                client: ClientState, budget: Int) -> (NetSnapshot, deferred: Int) {
         for id in client.priority.keys where snapshot.changed[id] == nil { client.priority[id] = nil }
         // Sorted by one key: waiting ones last, then by priority (ties by id).
         var candidates: [(id: EntityID, key: Double, waiting: Bool)] = []

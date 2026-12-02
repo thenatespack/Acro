@@ -77,6 +77,10 @@ enum NetRun {
 
     static func runServer(module: GameModule, sceneURL: URL?, options: NetRunOptions) throws -> Int32 {
         let world = try makeWorld(module: module, sceneURL: sceneURL)
+        // Headless: no hit stop (it froze the whole zone), poses only for gameplay, sleeping far trees.
+        world.allowsHitStop = false
+        world.animationPoses = .gameplay
+        world.behaviorLOD = BehaviorLODSettings()
         if world.needsPhysics { world.addPhysics(PhysicsWorld()) }
         if world.count(of: Collider2D.self) > 0 { world.addPhysics2D(PhysicsWorld2D()) }
         let log = ServerLog(format: options.server.logFormat)

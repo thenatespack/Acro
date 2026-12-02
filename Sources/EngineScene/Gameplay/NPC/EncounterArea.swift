@@ -121,8 +121,9 @@ extension World {
 
     private func playersInside(_ area: Entity) -> [Entity] {
         var out: [Entity] = []
-        query(Health.self) { entity, health in
-            guard !health.dead, isInside(abilityPosition(entity), encounter: area) else { return }
+        guard let radius = get(EncounterArea.self, for: area)?.radius else { return [] }
+        for entity in unitsNear(abilityPosition(area), radius: radius) {
+            guard let health = get(Health.self, for: entity), !health.dead, isInside(abilityPosition(entity), encounter: area) else { continue }
             out.append(entity)
         }
         return out.filter { isPlayerUnit($0) }.sorted { $0.index < $1.index }
