@@ -2003,8 +2003,9 @@ Verified: macOS (unit tests, `NetZone check`, the browser check with Playwright 
   server needs OpenSSL's DLLs (libssl-3-x64.dll) on PATH; untested.
 - The ACRO_NEEDS "done when" with a Windows client is not shown: `NetZone client udp://<server>:7777`
   on a Windows PC against a NetZone server with a browser connected would show it.
-- WebSocket is TCP: head-of-line blocking under loss. WebTransport (unreliable datagrams for
-  browsers) is a follow-up that needs an HTTP/3 server (MsQuic / quiche, with the encrypted-transport card).
+- ~~WebSocket is TCP: head-of-line blocking under loss; no WebTransport~~ Done: WebTransport
+  (`WebTransportServerTransport`, `WebTransportClientTransport`, `--wt-port`; see the WebTransport
+  section below and docs/Networking.md "WebTransport"). WebSocket stays the default and the fallback.
 - ~~Games don't get it for free yet~~ Fixed: dedicated servers (`GameRunner --server`, exported
   servers, the Docker image) take WebSocket clients on `--ws-port` (7778 by default; `--cert` / `--key`
   for wss://) next to UDP in one world, `/healthz` counts clients per transport; exported players and
@@ -2073,8 +2074,51 @@ WebSocket, two 30-minute release fuzz runs), Linux arm64 in Docker (`swift:6.4-n
 - Fuzzing covers the packet decoders through live endpoints and the token decoder; it is
   mutation-based (no coverage guidance like libFuzzer), and the snapshot decoder is reached only
   through insecure pairs (packets behind the encryption can't be reached by mutation).
-- The encrypted-transport alternatives in the research notes (QUIC / MsQuic, DTLS) and WebTransport
-  are still not built; browsers use WebSocket over TLS.
+- The encrypted-transport alternatives in the research notes (QUIC / MsQuic, DTLS) aren't built for
+  native clients (they use the token protocol over UDP); browsers use WebSocket over TLS or, with
+  `--wt-port`, WebTransport (see below).
+
+### WebTransport for browsers (unreliable datagrams over HTTP/3)
+
+Not a content builder (engine code: no asset, importer, MCP tool or editor tab), so the builder rule
+doesn't apply. `WebTransportServerTransport` (sessions on a UDP port, each a peer, NetConnection packets
+as QUIC DATAGRAM frames, `isChannelSecure` true so token rules match wss://, `closePeer` as a
+WT_CLOSE_SESSION capsule), `WebTransportClientTransport` (the browser's WebTransport through
+JavaScriptKit with a WebSocket fallback; natively over ngtcp2), `NetServerAddress` `https://` URLs
+(`#sha256=` certificate hashes, `,wss://` fallbacks), `DedicatedServer` `--wt-port`. QUIC is ngtcp2 1.x
+with its OpenSSL 3.5+ or GnuTLS helper, `dlopen`ed by `Sources/CQuic`; HTTP/3, QPACK and the
+WebTransport session layer are ours (`WebTransportProtocol.swift`). Why ngtcp2: docs/Networking.md
+"WebTransport". Verified: macOS (`WebTransportTests`, `DedicatedServerTests`, `game-check.mjs` with
+`TRANSPORT=webtransport` in Playwright's Chromium: browser over WebTransport by certificate hash and a
+native UDP bot in one SampleGame scene, a second tab through a 20%-loss UDP relay, a Safari-like tab
+falling back to wss://, the 1001 close), Linux in Docker (EngineNet builds; the C layer's handshake,
+stream, datagrams and close run against Debian 13's packaged ngtcp2 1.11 + GnuTLS). Gaps:
+- **Linux packaging**: Debian 13 (`libngtcp2-crypto-gnutls8`) works; Ubuntu 24.04 ships ngtcp2 0.12
+  (pre-1.0 ABI, refused) and OpenSSL 3.0 (no QUIC API), so the Docker server image (Ubuntu noble) needs
+  ngtcp2 1.x built from source with GnuTLS; the export's Dockerfile, run.sh and README don't install it
+  or expose a UDP port for WebTransport yet. A Linux server wasn't run against Chromium (only the C
+  harness, natively on Linux).
+- **Windows**: CQuic compiles for it (`LoadLibrary`, `ngtcp2_crypto_ossl.dll`), but nothing was run
+  there; DedicatedServer is POSIX-only anyway.
+- **Browsers**: only Chromium was run. Firefox (has WebTransport since 114) wasn't; Safari falls back to
+  WebSocket (checked by deleting `WebTransport` in Chromium, not in Safari). Chromium speaks
+  draft-02 (`ENABLE_WEBTRANSPORT`, `sec-webtransport-http3-draft: draft02`); newer drafts' settings
+  (`WT_MAX_SESSIONS`, flow-control capsules) aren't announced, so a browser that drops draft-02 would
+  fail the session and fall back to WebSocket.
+- **Packet sizes**: QUIC packets are 1452 bytes from the start (no MTU ramp-up) so 1200-byte game
+  packets fit a datagram; paths with an MTU under ~1500 drop the larger packets. Chromium lets a page
+  send datagrams of only ~1024 bytes at first (`maxDatagramSize`): a client reliable message near the
+  1000-byte cap would be dropped until its MTU discovery raises that.
+- **Sessions**: one per QUIC connection, datagrams only (no WebTransport streams), connections routed by
+  address (no connection migration: `disable_active_migration`, a NAT rebinding drops the session), no
+  Retry / address-validation tokens (QUIC's 3x anti-amplification limit only), `Origin` not checked
+  (the connect token is the access control), the server's QUIC timers run only when the transport is
+  polled (once per tick, 20 Hz).
+- The native client doesn't check `#sha256=` hashes (only `verifyCertificate` on / off) and doesn't fall
+  back at run time (only when ngtcp2 is missing); the browser falls back when the session fails to open.
+- The browser client's idle check is on data (45 s), like the WebSocket one; QUIC's own idle timeout is 30 s.
+- The web page's `?server=` needs the `#` URL-encoded (`%23`); `game-check.mjs` didn't run with connect
+  tokens in the browser (`DedicatedServerTests` covers tokens over WebTransport natively).
 
 ### Stats, attributes and modifiers (`Attributes`, ACRO_NEEDS item 7)
 
@@ -2136,10 +2180,13 @@ for 300 clients and 2,000 NPCs, over a 20 Hz tick; item 6's job system is where 
 filtering is per component, not per field; distance bands are global (no per-entity rate);
 clients with a copy of the scene lose scene entities the server doesn't send them and get them
 back with only their replicated components, so streamed worlds need prefabs (item 19); nothing
-feeds `relevantTo` (groups, item 18) or uses `isVisible` (phasing, item 12) yet; events about an
+feeds `relevantTo` (groups, item 18) yet; per-player phasing (`world.isVisible`) is applied, but
+asked per client for every phased entity each snapshot (no caching by quest-record revision), and
+without `relevance` typed events about a phased entity still go to everyone; events about an
 entity a client doesn't have yet are skipped until the catch-up (`enterNotificationDelay` after
-its ack), so a combat log line in that window is lost to it; mob and loot events (items 11, 13)
-have no network messages yet; the editor's network play has no players, so its clients see from
+its ack), so a combat log line in that window is lost to it; loot, vendor and quest servers (items 11, 12)
+send only to the clients concerned already (windows to the requester, roll events to the group,
+quest offers to their target), so nothing there needed scoping; the editor's network play has no players, so its clients see from
 the scene camera (or `net.relevance {viewpoint}`); no playtest covers it.
 
 ### Dedicated server (`DedicatedServer`, `game.buildServer`, ACRO_NEEDS item 1)
@@ -2341,9 +2388,8 @@ and duplication, including ~300 replays and ~200 garbage requests: items conserv
 instance ids unique, mirror == server == store), `InventoryToolsTests`.
 
 Not done:
-- Crafting (5B), loot tables, group loot and vendors (item 11: they call `grantItems` /
-  `addLoot`; `sellPrice` is only data), trading and mail between players (item 18: a
-  multi-inventory `commit` is there, no API uses it yet), money / currencies, a bank.
+- Crafting (5B), trading and mail between players (item 18: a multi-inventory `commit` is
+  there, no API uses it yet), several currencies (item 11 added one `Inventory.money`), a bank.
 - The database store is item 14 (`InventoryStore` is the seam). `SaveGameInventoryStore` rewrites
   the whole slot on each commit, fine for one player or a small server, not for many. Items on the
   ground (`Loot`) are only in the world: they aren't stored, so a server restart loses drops.
@@ -2444,6 +2490,122 @@ Not done:
   `anyEntity`; there are no nodes to set spawner settings or start an encounter from a script.
 - `.spawner` cooking ships the file as written and follows its paths, but a prefab named only
   inside a scene's `Spawner` component relies on the scene's own references being cooked.
+
+### Loot tables, group loot and vendors (`.loot`, `.vendor`, ACRO_NEEDS item 11)
+
+`.loot` tables (`LootImporter`; every key optional): entries that are an item, money, another
+table (followed up to 8 deep) or a nested group, with a chance, a weight for one-of-N pick groups
+(weighted "nothing" entries), count ranges (`3`, `"1-3"`, `{min, max}`), conditions on the looter
+(level range, classes, a stat formula, a flag, a quest) and per-player entries; table money with a
+chance. Warnings for impossible numbers, two-thing entries, chances in pick groups, unparsable
+formulas, self-references, missing tables and items. `LootTable.roll` / `simulate` with a seedable
+`LootRandom`; `world.rollLootTable`. `LootDropper` rolls a mob's table on death: through
+`mobs.onDeath` and its tapper (ACRO_NEEDS 13 mobs), else on `Health` death with the first player hit
+as tagger. Shared items and money for the tagger's group, per-player items (quest drops) only their
+players see or take. `Loot` gained `looters`, `personal`, `locked`, `money`; `Inventory` gained
+`money`. A minimal `LootGroup` (members, mode, threshold, master looter) with free for all, round
+robin, master looter (`assignLoot`) and need before greed; need / greed / pass rolls with a timeout
+(missing choices pass, ties reroll, full bags leave the item as personal loot, all-pass unlocks it),
+`LootEvent`s, money split evenly (`lootMoney`). Vendors: `.vendor` files (`VendorImporter`) and the
+`Vendor` component: offers for money and/or items, stacks per purchase, limited stock with restock
+timers, selling at `sellPrice` × `sellRate`, per-player buyback of the last N sold items, repair by
+missing durability; every trade one atomic stored edit. Networking: `NetLootServer` / `NetLootClient`
+(per-player `LootWindow`s, roll messages to the group), `NetVendorServer` / `NetVendorClient`,
+request numbers refusing replays, money in `InventoryUpdate`. Tools `loot.new`, `.get`, `.set`,
+`.edit`, `.preview`, `.examples`, `.group`, `.state`, `vendor.new`, `.get`, `.set`, `.edit`,
+`.examples`, `.trade`; an Inspector section with a 1000-roll preview. See docs/Gameplay.md. Tests:
+`LootTests` (format, preview rates, conditions and passes, corpse tagging and quest drops, the mob
+death hook, each group mode, need / greed / timeouts, vendor trades, a 5,000-trade conservation
+fuzz), `LootNetTests` (five clients roll need / greed / pass at 150 ms with a refused need, passes
+and a timeout: exactly one player gets the item; per-player windows; money split; 3,000 fuzzed
+vendor requests over a lossy, duplicating link conserve items and money), `LootToolsTests`.
+
+Not done:
+- No editing form or tab: the Inspector shows a summary, entries, warnings and a preview; edits go
+  through `loot.edit` / `vendor.edit` or the JSON. No loot window, roll popup or vendor `.ui` for
+  players (the HUD kit is item 27), no Visual Script nodes.
+- Groups are the minimal `LootGroup` set by code or `loot.group`; invites, leaders, raids and
+  cross-process groups are item 18. Group members far away (another zone, dead, out of range) still
+  get rolls and money shares: there is no "in range of the corpse" rule. Round robin and master
+  looter are per group, not per raid subgroup; there is no "disenchant" choice or loot council.
+- Tagging: mobs use the mobs system's tapper (reset on evade); other units are tagged by the first
+  hit and keep the tag until they die (no reset). An NPC that tags a mob leaves it lootable by anyone.
+  Loot rights don't expire (no "anyone may loot after N minutes"), and corpses aren't despawned by
+  loot code (`Health.removeAfter` / spawners do that).
+- Need is refused only by the item's `classes` (not level or armor type). Roll values come from the
+  server's `world.loot.random`, not shown as verifiable rolls.
+- Quest drops use the `world.loot.hasQuest` hook, which quests (item 12) fill when the game hasn't.
+- One currency (`Inventory.money`, the smallest coin; display as gold / silver / copper is the
+  game's). Vendor stock and buyback lists live in memory (`world.vendors`): a server restart
+  restocks everything and forgets buyback; item 14 will persist them. Money split among a group is
+  one stored edit per member, not one multi-inventory commit, so a store failure midway leaves the
+  rest of the money on the corpse.
+- Corpse `Loot` should not be replicated (it carries every player's personal items); clients see it
+  through `LootWindow`s. Per-client snapshot filtering (item 2) would allow a public part.
+- Vendors from a data table (rather than a `.vendor` file) aren't supported; vendor reputation
+  discounts, faction requirements and "sold out for you" per-player stock aren't modelled.
+- No game-module or `GameRunner --server` hook creates `NetLootServer` / `NetVendorServer` (as with
+  inventories and abilities); games construct them next to `NetInventoryServer`.
+
+### Quests, objectives and per-player phasing (`.quest`, `Phase`, ACRO_NEEDS item 12)
+
+`.quest` files (`QuestImporter`; every key optional): id (else the file name), texts, giver and
+turn-in NPCs by name or tag, a dialogue link, objectives (kill, collect, gather, interact, deliver,
+escort, reach, use item, custom event; optional ones, group credit), prerequisites (quests, level,
+classes, factions, flags, a stat formula), chains (`next`, `autoAcceptNext`), repeatable and daily,
+rewards (xp to a pool or base stat, money, items, a choice of items, reputation as
+`reputation.<faction>` base stats, a `.loot` roll, flags). Warnings at import and in tools for
+impossible counts, objectives missing what they need, unparsable formulas, unknown items, files and
+quests, duplicate ids, a dialogue without quest event nodes. Per-player `PlayerQuests` records by
+`Inventory.owner` through a `QuestStore` (`MemoryQuestStore`, `SaveGameQuestStore`), one commit per
+change; log limit 25. World API `acceptQuest`, `abandonQuest`, `shareQuest`, `turnInQuest`
+(dry-run inventory edit, record commit, then the edit; rolled back if it fails), `questStatus`,
+`questEvent`, `setQuestFlag`, `creditKill`, `creditInteraction`, `deliverQuestItems`; the "quests"
+system credits kills (`mobs.onDeath` tapper, else the killing `Health` hit, shared with `LootGroup`
+members within 100 m), item uses, collected items, places and escorts, and fills loot's `hasQuest`
+/ `hasFlag`. `Phase` components (quest state, flag, stat formula) and `world.isVisible(entity,
+toPlayer:)`, used by interaction, targeting, tab-targeting, unit casts, mob aggro, looting and
+quest NPCs. `QuestDialogueBridge` (dialogue events `quest.accept` / `turnIn` / `abandon` / `share` /
+`event`, variables `quest.<id>`). Networking: `NetQuestServer` / `NetQuestClient` (`QuestRequest`,
+`QuestReply`, owner-only `QuestLogUpdate`, `QuestOffer`). Tools `quest.new`, `.get`, `.set`,
+`.edit`, `.open`, `.preview`, `.examples`, `.state`; an Inspector section with a preview. See
+docs/Gameplay.md. Tests: `QuestTests` (format and warnings, requirements, log limit, kill credit
+through both paths and to the group, collect / choice / reputation turn-in, full bags, stores and
+outages, quest drops, every other objective type, dailies, phasing across interaction, targeting,
+casting and aggro, dialogue actions), `QuestToolsTests` (the chain made over MCP and checked by the
+tools; play-mode `quest.state`; the networked chain with phasing over a lossy link).
+
+Not done:
+- ~~**Relevance:** phased entities are still replicated to every client~~ done in item 2: `NetServer`
+  asks `world.isVisible(entity, toPlayer:)` for each client's player (`NetServer.players`) and
+  doesn't send phased entities (and their children) to out-of-phase clients, with or without
+  distance relevance. A client without a player entity isn't phase-filtered.
+- No quest tab or form: `quest.open` shows the Inspector section (summary, outline, warnings,
+  preview); edits go through `quest.edit` or JSON. No quest log, tracker, quest markers ("!" / "?"
+  over NPCs) or reward-choice `.ui` for players (HUD kit, item 27); no Visual Script nodes (code
+  calls `world.questEvent`).
+- No agent playtest of the networked chain: playtest files can't call tools or drive editor network
+  play, which has no typed messages; the chain runs as `QuestToolsTests` instead, and agents can use
+  `quest.state` in a play session.
+- Interactions aren't networked on their own: clients credit interact / gather / deliver objectives
+  with `QuestRequest` op `interact` (range and phase checked), and doors or containers used over the
+  network don't credit anything.
+- Escort moves nothing: the game (a behavior tree, a `PathFollower`) walks the NPC; the quest only
+  watches it. No timed quests, no failure for other reasons, no "fail when you leave the area".
+- Group credit and sharing use the minimal `LootGroup` (item 18 owns groups). Kill credit goes to
+  group members near the corpse even if dead; a raid's credit rules aren't modelled.
+- XP is a number on a pool or base stat: no levels or level-up. Reputation is a placeholder base
+  stat per faction: no standings, discounts or gating beyond `requires`. Attribute changes aren't
+  in the quest store (item 14 persists characters).
+- Turn-in commits the quest store and the inventory store separately (dry run, record, edit,
+  rollback on failure): a crash between the two can leave a quest turned in without its rewards.
+  One database transaction (item 14) fixes it.
+- Matching NPCs by name or tag is a scan of `Name` / `Tag` components (no index; fine for a zone,
+  slow for a continent). Kill objectives match spawner prefabs only for mobs the "mobs" system runs.
+- Quest NPC validation (item 33) checks the open scene and project prefabs in `quest.preview`, not
+  every scene; quest hubs aren't validated as a set.
+- Area effects (AoE abilities, chained effects) still hit out-of-phase units; only unit-targeted
+  casts check phase. Vendors don't check phase.
 
 ## Follow-ups
 

@@ -322,6 +322,83 @@ struct DSPong: NetMessage, Equatable {
         // --no-ws: plain UDP.
         half.webSocketPort = nil
         #expect(try DedicatedServer.makeTransport(options: half) is UDPTransport)
+        // --wt-port needs a certificate.
+        var wt = DedicatedServerOptions()
+        #expect(wt.webTransportPort == nil)
+        #expect(try wt.apply(flag: "--wt-port") { "7779" })
+        #expect(wt.webTransportPort == 7779)
+        wt.port = 0
+        wt.webTransportPort = 0
+        wt.webSocketPort = nil
+        #expect(throws: ServerError.self) { _ = try DedicatedServer.makeTransport(options: wt) }
+    }
+
+    /// `--wt-port`: a WebTransport client (TLS 1.3, connect token, no second encryption) and a UDP
+    /// client in one world see each other's avatar walk; `/healthz` counts them and gives the
+    /// certificate hash; a shutdown closes the session with 1001. Skipped without ngtcp2 / openssl.
+    @Test func webTransportAndUDPClientsShareTheWorld() throws {
+        guard let (certificate, directory) = try WebTransportTests.certificate() else { return }
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var options = Session.defaultOptions
+        options.port = 0
+        options.webSocketPort = nil
+        options.webTransportPort = 0
+        options.certificatePath = certificate.certificateChainPath
+        options.keyPath = certificate.privateKeyPath
+        let key = NetKey.random()
+        options.insecureDevelopment = false
+        options.tokenKey = key
+        let box = LineBox()
+        let world = World()
+        world.spawn(Transform(position: Vec3(0, 0, 0)), Name("Prop"))
+        let server = DedicatedServer(world: world, transport: try DedicatedServer.makeTransport(options: options), options: options,
+                                     name: "Test", log: ServerLog(format: .json, write: { box.append($0) }))
+        let udpPort = try #require(server.udpTransport).port
+        let wt = try #require(server.webTransportTransport)
+        let issuer = try NetConnectTokenIssuer(key: key, protocolID: options.tokenProtocolID)
+        let udpSocket = try UDPTransport.dualStack()
+        let wtSocket = try WebTransportClientTransport(url: "https://localhost:\(wt.port)/", verifyCertificate: false)
+        let clients = [NetClient(world: World(), transport: udpSocket, server: try udpSocket.peer(host: "127.0.0.1", port: udpPort),
+                                 security: .connectToken(try issuer.issue(clientID: 1, serverAddresses: ["x"]))),
+                       NetClient(world: World(), transport: wtSocket, server: wtSocket.server,
+                                 security: .connectToken(try issuer.issue(clientID: 2, serverAddresses: ["x"])))]
+        let messages = clients.map { NetClientMessages(client: $0, protocolVersion: 1) }
+        var avatars: [EntityID?] = [nil, nil]
+        func run(seconds: Double, input: Bool) {
+            let deadline = Date().addingTimeInterval(seconds)
+            while Date() < deadline {
+                server.step()
+                for (i, client) in clients.enumerated() {
+                    if input, avatars[i] != nil { _ = client.sendInput(NetCharacterInput(move: Vec2(i == 0 ? 3 : -3, 0)).encoded()) }
+                    client.update(dt: 1 / server.options.tickRate)
+                    for case .message(let bytes) in messages[i].update() where bytes.count == 16 {
+                        func half(_ range: Range<Int>) -> UInt64 { bytes[range].reversed().reduce(0) { $0 << 8 | UInt64($1) } }
+                        avatars[i] = EntityID(high: half(0..<8), low: half(8..<16))
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+        }
+        func position(_ id: EntityID?, in client: NetClient) -> Vec3? {
+            id.flatMap { client.world.entity(for: $0) }.flatMap { client.world.get(Transform.self, for: $0) }?.position
+        }
+        run(seconds: 2, input: false)
+        let udpAvatar = try #require(avatars[0]), wtAvatar = try #require(avatars[1])
+        #expect(server.health().clientsByTransport == ["udp": 1, "webtransport": 1])
+        let hash = server.health().webTransportCertificateHash
+        #expect(hash?.count == 64 && hash == WebTransportURL.hex(wt.certificateHash))
+        #expect(box.lines.contains { $0.contains("client.connected") && $0.contains("\"transport\":\"webtransport\"") })
+        let before = (position(wtAvatar, in: clients[0]), position(udpAvatar, in: clients[1]))
+        run(seconds: 1.5, input: true)
+        let after = (position(wtAvatar, in: clients[0]), position(udpAvatar, in: clients[1]))
+        #expect((before.0?.x ?? 0) - (after.0?.x ?? 0) > 2, "the UDP client sees the WebTransport client's avatar walk -x")
+        #expect((after.1?.x ?? 0) - (before.1?.x ?? 0) > 2, "the WebTransport client sees the UDP client's avatar walk +x")
+
+        server.shutdown()
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline, wtSocket.closeCode == nil { _ = wtSocket.receive(); Thread.sleep(forTimeInterval: 0.005) }
+        #expect(wtSocket.closeCode == 1001 && wtSocket.closeReason == "server shutting down")
+        #expect(wt.connectionCount == 0)
     }
 
     @Test func optionsParseAndLogLinesAreJSON() throws {

@@ -36,6 +36,14 @@ public final class GameplaySystems {
     /// characters (EngineScene/Gameplay/Items).
     public static let itemsSystemName = "items"
 
+    /// The "loot" system: tags mobs, rolls corpse loot from `.loot` tables, ends group loot rolls
+    /// that timed out, and runs vendor restock timers (EngineScene/Gameplay/Loot).
+    public static let lootSystemName = "loot"
+
+    /// The "quests" system: kill credit for units the mobs system doesn't run, item uses,
+    /// collected items, places reached and escorts (EngineScene/Gameplay/Quests).
+    public static let questsSystemName = "quests"
+
     /// The "targeting" system: threat tables, NPC targets and combat state (EngineScene/Gameplay/Targeting).
     public static let targetingSystemName = "targeting"
 
@@ -48,7 +56,8 @@ public final class GameplaySystems {
     public static let topThreatLeaf = "topThreatTarget"
 
     /// The system names `addGameplay` adds.
-    public static let systemNames = [attributesSystemName, abilitiesSystemName, targetingSystemName, mobsSystemName, itemsSystemName, InteractionSystem.systemName,
+    public static let systemNames = [attributesSystemName, abilitiesSystemName, targetingSystemName, mobsSystemName, itemsSystemName, lootSystemName,
+                                     questsSystemName, InteractionSystem.systemName,
                                      InteractionSystem.devicesSystemName, CombatSystem.systemName, GameFeel.systemName]
 }
 
@@ -114,6 +123,8 @@ extension World {
         useMobs(from: assets)
         GameplaySystems.registerThreatLeaf()
         useItemTables(from: assets)
+        useLootTables(from: assets)
+        useQuests(from: assets)
         GameplaySystems.registerMobLeaves()
         abilities.petDrivenExternally = { pet, world in world.has(BehaviorTreeRunner.self, for: pet) }
         addSystem(GameplaySystems.attributesSystemName, stage: .update) { world in world.updateAttributes() }
@@ -127,6 +138,11 @@ extension World {
         }
         addSystem(GameplaySystems.mobsSystemName, stage: .update) { world in world.updateMobs() }
         addSystem(GameplaySystems.itemsSystemName, stage: .update) { world in world.updateItems() }
+        addSystem(GameplaySystems.lootSystemName, stage: .update) { world in
+            world.updateLoot()
+            world.updateVendors()
+        }
+        addSystem(GameplaySystems.questsSystemName, stage: .update) { world in world.updateQuests() }
         addSystem(InteractionSystem.systemName, stage: .update) { world in systems.interaction.update(world) }
         addSystem(InteractionSystem.devicesSystemName, stage: .update) { world in systems.interaction.updateDevices(world) }
         addSystem(CombatSystem.systemName, stage: .lateUpdate) { world in systems.combat.update(world) }

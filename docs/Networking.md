@@ -170,8 +170,7 @@ let client = NetClient(world: world, transport: transport, server: transport.ser
 - **WebSocket vs UDP**: WebSocket runs over TCP, so a lost segment stalls everything behind it
   (head-of-line blocking) instead of losing one snapshot; the replication layer's acks and resends
   still work, they just never find anything missing. Fine on good connections, worse than UDP under
-  loss. **WebTransport** (HTTP/3 datagrams, unreliable) would fix that for browsers; it needs a QUIC /
-  HTTP/3 server (MsQuic or quiche), so it waits for the encrypted-transport card (phase 5). No
+  loss. **WebTransport** (HTTP/3 datagrams, unreliable, below) fixes that for browsers that have it. No
   permessage-deflate (snapshots are already zlib-compressed where it pays).
 - **Closing** (`NetTransport.closePeer(_:reason:)`, a no-op for datagram transports): when NetServer drops
   a client (`remove`: timeout, kick, the client's goodbye) the WebSocket server sends a close frame with a
@@ -212,6 +211,110 @@ let client = NetClient(world: world, transport: transport, server: transport.ser
 Measured (macOS, loopback, debug builds; since item 3 every client uses a connect token): `NetZone check` converges in 0.6 s (each client sees the others
 walk 2 m); the browser and the native client see each other within about a second of connecting, over
 ws:// and wss://.
+
+### WebTransport (browsers without head-of-line blocking)
+
+WebTransport gives a browser QUIC DATAGRAM frames (RFC 9221) over an HTTP/3 session: encrypted and
+congestion-controlled like the rest of QUIC, but never resent and never ordered, so a lost snapshot is
+just lost (the replication layer's acks and baselines handle it, as on UDP) and nothing behind it waits.
+
+| Transport | Where | Notes |
+|---|---|---|
+| `WebTransportServerTransport` | server (macOS, Linux; Windows untested) | Accepts sessions on a UDP port (`--wt-port`, 7779 by convention); each session is a peer whose datagrams are NetConnection packets. Needs a certificate (`NetTLSCertificate`, TLS 1.3); `certificateHash` is its SHA-256. `path` (nil: any), `maxConnections` (1024), `handshakeTimeout` (10 s), `idleTimeout` (45 s; QUIC's own is 30 s), `stats`, `closeAll` + `drain`. |
+| `WebTransportClientTransport` | browsers (WebAssembly), and natively | In a WebAssembly build the browser's `WebTransport` through JavaScriptKit (`new WebTransport(url, {serverCertificateHashes})`, `datagrams.readable` / `.writable`), with a WebSocket fallback (below); natively the same protocol over ngtcp2 (tests, tools; `verifyCertificate` like the WebSocket client, no hash pinning). |
+
+```swift
+let wt = try WebTransportServerTransport(host: "::", port: 7779,
+    certificate: NetTLSCertificate(certificateChainPath: "fullchain.pem", privateKeyPath: "privkey.pem"))
+let server = NetServer(world: world, transport: MultiTransport([udp, web, wt]), security: .connectTokens(validator))
+// browser (WebAssembly), falling back to wss:// where WebTransport is missing or blocked:
+let (transport, peer) = try NetServerAddress("https://zone.example.com:7779/,wss://zone.example.com:7778/")!.clientTransport()
+```
+
+- **Library: ngtcp2 + a crypto helper, loaded at run time.** QUIC is ngtcp2 (C, MIT, the nghttp2
+  project's QUIC stack, 1.x) with its TLS 1.3 helper: `libngtcp2_crypto_ossl` (OpenSSL 3.5+'s QUIC API;
+  what Homebrew ships) or `libngtcp2_crypto_gnutls` (GnuTLS; what Debian / Ubuntu ship). `Sources/CQuic`
+  is a small C layer (one file) that `dlopen`s the helper (`LoadLibrary` on Windows) and finds ngtcp2 and
+  the TLS library through it, so nothing links them and the default build needs nothing: without the
+  library the transports throw `WebTransportError.unavailable` and `WebTransport.isAvailable` /
+  `.unavailableReason` say why (`.libraryDescription`: which one loaded). ngtcp2's headers are vendored
+  (MIT, `Sources/CQuic/vendor/ngtcp2`) for the structure layouts only; every structure is passed as its
+  first version (`NGTCP2_*_V1`), which every ngtcp2 1.x reads. Where it is looked for: `ACRO_NGTCP2_CRYPTO`
+  (a path to either helper), then the OpenSSL helper (Homebrew's `libngtcp2` on macOS: `brew install
+  libngtcp2`, which brings OpenSSL 4; MacPorts; `libngtcp2_crypto_ossl.so.0` on Linux;
+  `ngtcp2_crypto_ossl.dll` on Windows), then the GnuTLS one (`libngtcp2_crypto_gnutls.so.8`: Debian 13
+  `apt install libngtcp2-crypto-gnutls8`, ngtcp2 1.11). Ubuntu 24.04's package is ngtcp2 0.12 (before
+  the stable 1.x ABI) and isn't supported: build ngtcp2 1.x there (`./configure --with-gnutls`, GnuTLS
+  3.8 is in the distribution) or use Debian 13 / Ubuntu 25.04+. HTTP/3, QPACK and WebTransport are ours
+  (`WebTransportProtocol.swift`, ~400 lines of plain Swift): only what a datagram session needs. Why
+  this and not the others:
+  - **MsQuic** (MIT, Windows' own) has no HTTP/3; it would need the same HTTP/3 layer, plus its own
+    TLS backend builds (OpenSSL / quictls / Schannel) and a larger callback-driven API with its own
+    threads, against our polled single-threaded transports. No Homebrew or common distribution package.
+  - **quiche** (Cloudflare, Rust, BSD-2) has HTTP/3 and datagrams but no WebTransport settings in its C
+    API and no distribution packages: everyone would build a Rust crate with BoringSSL.
+  - **lsquic** (MIT) has HTTP/3 but only experimental WebTransport, built on BoringSSL; little packaging.
+  - **ngtcp2**: packaged (Homebrew, Debian, Fedora, vcpkg), a small C API that fits a polled
+    transport (feed packets in, take packets out, no threads), a versioned ABI, and two TLS backends
+    we can load (OpenSSL, GnuTLS) depending on what the system packages. nghttp3 (its HTTP/3
+    library) isn't used: it can't announce WebTransport's settings, and the session needs only a sliver
+    of HTTP/3.
+- **The session** (draft-ietf-webtrans-http3-02, what Chromium speaks): after the QUIC handshake (ALPN
+  `h3`) each side opens a control stream with SETTINGS (`ENABLE_CONNECT_PROTOCOL`, `H3_DATAGRAM`,
+  `ENABLE_WEBTRANSPORT`) and empty QPACK streams (no dynamic table, so header blocks are static-table
+  references and literals; incoming Huffman strings are decoded). The browser sends an extended CONNECT
+  (`:protocol webtransport`) on a bidirectional stream, the server answers `:status 200` with
+  `sec-webtransport-http3-draft: draft02` (or 404 for another `path`, 400 for anything else, 429 for a
+  second session on a connection). Datagrams carry the session's quarter stream id (RFC 9297), then the
+  NetConnection packet. One session per QUIC connection; WebTransport streams aren't used.
+- **Security**: `isChannelSecure` is true, so token rules match wss://: a secure NetServer requires the
+  connect token but skips its challenge and second encryption on WebTransport peers (TLS 1.3 encrypts
+  and authenticates; QUIC's handshake proves the address). Lost `accepted` packets are answered again
+  (the handshake already handles that for UDP). Origins aren't checked; the token is the access control.
+- **Closing**: `closePeer` sends WebTransport's WT_CLOSE_SESSION capsule with the `NetCloseReason` code and
+  reason and ends the CONNECT stream; the browser's `transport.closed` resolves with `{closeCode, reason}`
+  (4001 kicked, 1001 shutting down...), the client keeps them (`closeCode`, `closeReason`), and the QUIC
+  connection closes after the peer answers or 1 s. DedicatedServer's shutdown closes every session (1001)
+  and drains them like WebSocket connections.
+- **Certificates**: browsers need one they trust (Let's Encrypt for a real host; the same files as wss://).
+  For local tests a self-signed certificate works by hash, `serverCertificateHashes`, if it is **ECDSA
+  (P-256) and valid for at most 14 days**:
+  `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout key.pem -out cert.pem -days 10 -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1`.
+  Servers print the hash (`server.started` `wtCertHash`, `/healthz` `webTransportCertificateHash`).
+- **URL scheme** (`NetServerAddress`, `--connect`, the web player's `?server=`):
+  `https://host:port/path`, optionally `#sha256=<64 hex digits>` (the certificate hash a browser should
+  accept; a fragment, so it is never sent) and `,wss://host:port/path` (a WebSocket fallback). E.g.
+  `?server=https%3A%2F%2F127.0.0.1%3A7779%2F%23sha256%3D8e21...,wss%3A%2F%2Fhost%3A7778%2F` (URL-encoded).
+  The browser client falls back to the WebSocket when the browser has no `WebTransport` (Safari 18 and
+  older) or the session fails to open (UDP blocked on the way); natively it falls back only when ngtcp2
+  isn't installed. The fallback should be wss:// for a secure server (both count as TLS channels).
+- **Packet sizes**: QUIC packets are 1452 bytes from the start (path MTU discovery's ramp-up is off) so a
+  full 1200-byte NetConnection packet fits one DATAGRAM frame right after the handshake; a path whose MTU
+  is below about 1500 bytes (some tunnels, PPPoE) drops those packets. Chromium lets a page send
+  datagrams of up to about 1024 bytes at first (`datagrams.maxDatagramSize`); client packets
+  (inputs, acks, the 696-byte token request) are well under that, but a client reliable message near the
+  1000-byte limit would be dropped until Chromium's MTU discovery raises it.
+- **Checks**: `WebTransportTests` (varints, Huffman, QPACK including Chromium-style blocks, frames,
+  capsules, datagrams, URLs and server addresses; then live over `::1` and `127.0.0.1`: sessions,
+  datagrams both ways incl. a full 1200-byte packet, close codes both ways, a refused path, an untrusted
+  certificate, a NetServer with connect tokens taking a UDP and a WebTransport client, and 300 datagrams
+  through a relay dropping 30%: about 70% arrive, in order, the longest gap 45-130 ms). The C layer alone
+  (handshake, a stream, 1200-byte datagrams both ways, the close) was also run on Linux in Docker
+  (Debian 13, the distribution's ngtcp2 1.11 with GnuTLS) with a small C harness, the same as on macOS. `DedicatedServerTests`
+  `webTransportAndUDPClientsShareTheWorld`: `--wt-port` with tokens, both clients see each other's avatar
+  walk, `/healthz`, the shutdown close (1001). `Spikes/WebNetClient/game-check.mjs` with
+  `TRANSPORT=webtransport`: a game's Web export in Playwright's Chromium joins a `GameRunner --server
+  --wt-port` over WebTransport by certificate hash (no `--ignore-certificate-errors`), a native UDP bot
+  joins the same scene, each sees the other walk; then a second tab joins through a UDP relay dropping
+  20% of the packets both ways and must keep getting snapshots (no stall waiting for resends); a SIGTERM
+  closes the session with 1001; a tab whose `WebTransport` was deleted (Safari's case) joins over the
+  address's `,wss://` fallback. Tests skip the live parts without ngtcp2 or the openssl command.
+
+  Measured (macOS, loopback, debug GameRunner, SampleGame release Web export): the browser joined over
+  WebTransport by hash and walked 10-15 m in its first seconds (RTT ~35 ms, as over ws://: the 20 Hz
+  tick dominates), the UDP bot saw it walk 89 m in 30 s; through the 20% loss relay the second tab got
+  14.5-17 snapshots per second of the server's 20 (every 0.5 s report had new ones) and its avatar kept
+  walking; the stop showed "closed (1001 server shutting down)" on the page.
 
 ### Encrypted, authenticated connections (ACRO_NEEDS item 3)
 
@@ -275,8 +378,9 @@ or are 256 or more behind the newest (`stalePackets`); `NetServer.securityStats`
 secure server logs the first plaintext request it ignores, so a misconfigured client is visible).
 Header room is reserved in both modes, so fragments carry 1070 bytes of snapshot instead of 1094.
 
-**TLS channels (wss://).** `NetTransport.isChannelSecure(peer)` (true for wss:// on
-`WebSocketServerTransport` and `WebSocketClientTransport`, passed through by `MultiTransport`): TLS
+**TLS channels (wss://, WebTransport).** `NetTransport.isChannelSecure(peer)` (true for wss:// on
+`WebSocketServerTransport` and `WebSocketClientTransport` and for every WebTransport session, passed
+through by `MultiTransport`): TLS
 already encrypts, authenticates and orders the bytes and TCP proves the address, so there a secure
 server answers a valid token request with `accepted` directly (no challenge) and packets go without
 the second encryption; the token is still required and checked the same way. Peers of the same
@@ -480,9 +584,12 @@ own view:
   entity's replicated ancestors are always sent with it, so hierarchies arrive whole.
 - **Hooks.** `relevantTo[client]`: entities relevant wherever they are (group and raid members;
   item 18's social system feeds it, nothing does yet). `owners[entity]`: other entities a client
-  owns (pets), always relevant to it. `isVisible(client, entity)`: false hides an entity whatever
-  its distance (per-player phasing, item 12, plugs in here); never asked for a client's own
-  entities.
+  owns (pets), always relevant to it. **Per-player phasing** (item 12): when the world has `Phase`
+  components or quest visibility rules, each client's view (and, without `relevance`, its whole
+  state) drops what `world.isVisible(entity, toPlayer: players[client])` refuses, children with
+  their phased parent; turning a quest in phases the entity in (a spawn), losing the flag phases
+  it out (a despawn). `NetServer.isVisible(client, entity)` is a further game hook: false hides an
+  entity whatever its distance. Neither is asked for a client's own entities.
 - **Spawn and despawn.** Each client's snapshot is a delta of *its* filtered state against what it
   acknowledged (the per-client versioned baselines of card 672), so entering relevance is a spawn
   (the whole entity) and leaving it a removal, and both survive loss like any change: a lost
@@ -575,10 +682,12 @@ bands are global (no per-entity rate); clients with a copy of the scene despawn 
 entities the server doesn't send them and get them back as plain replicated entities (only the
 replicated components) when they come into view, so a game that streams a world should spawn
 relevant entities from prefabs (item 19) or replicate what they need to look right; nothing feeds
-`relevantTo` yet (groups are item 18) and no quest phases use `isVisible` yet (item 12); typed
+`relevantTo` yet (groups are item 18); phasing is asked per client and phased entity every
+snapshot, and without `relevance` typed events about a phased entity still go to everyone; typed
 events about an entity a client doesn't have yet are skipped until the catch-up, so a combat log
-line in that window (under ~0.3 s) is lost; mob behavior and loot events (items 11, 13) have no
-network messages of their own yet.
+line in that window (under ~0.3 s) is lost; loot, vendor and quest servers address their events
+to the clients concerned already (requester, group, offer target); mob behavior (item 13) has
+no network messages of its own yet.
 
 ## Security basics
 
@@ -857,6 +966,12 @@ drop, loot; request numbers must increase, so replays are refused) and sends `In
 to the owner only, `InventoryUpdate` (changed slots or the whole inventory); `NetInventoryClient`
 keeps the mirror and predicts nothing.
 
+Quests too (EngineNet/Net/QuestNet.swift, [Gameplay.md](Gameplay.md#networking-4)): `NetQuestServer`
+handles `QuestRequest` (accept, abandon, turnIn with a reward choice, share, interact) and sends
+`QuestReply`, `QuestOffer` to group members, and to the owner only `QuestLogUpdate`. Phased
+entities (`Phase`) are dropped from each client's snapshots with `world.isVisible(entity,
+toPlayer:)` for its player (see "Interest management").
+
 
 ## Phased plan (suggested cards)
 
@@ -877,8 +992,8 @@ keeps the mirror and predicts nothing.
 5. **Net: Windows sockets and an encrypted transport** - Winsock in `UDPTransport`, IPv6 and WebSocket
    for browsers **done (ACRO_NEEDS item 4)**; connect tokens, per-session ChaCha20-Poly1305 on every
    packet, replay protection, handshake rate limits **done (ACRO_NEEDS item 3)**; still to do:
-   WebTransport datagrams for browsers (MsQuic or quiche), and the login service that issues tokens
-   (item 15).
+   the login service that issues tokens (item 15). WebTransport datagrams for browsers **done**
+   (ngtcp2, "WebTransport" above).
 6. **Net: editor and tooling** - **done (card 671)**: play with N clients in the editor (`net.start`, Game View
    on the server or any client), a stats overlay in the editor and `Engine.debugOverlayLines` for games,
    `net.setConditions` / `net.stats` MCP tools, `GameRunner --server` headless over UDP and `--connect`

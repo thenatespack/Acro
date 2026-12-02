@@ -123,6 +123,12 @@ Table and Visual Script.
   `SaveGame` stores, `inventory.*` tools. Still to do: crafting recipes, weight, Visual Script
   nodes, the default inventory `.ui` layout, and `Pickup` / `Container` interactables granting
   real items.
+- **Status (2026-12-02):** loot tables and vendors done (ACRO_NEEDS 11, docs/Gameplay.md "Loot
+  tables, group loot and vendors"): `.loot` tables (nested, chances, weights, counts, conditions,
+  per-player quest drops, money) with previews, corpse loot by tagger and group with need / greed /
+  pass rolls, round robin and master looter, `.vendor` files with stock, buyback and repair,
+  `Inventory.money`, typed net messages, `loot.*` / `vendor.*` tools. Still to do: a loot window and
+  roll `.ui`, a vendor `.ui`, Visual Script nodes, several currencies, persisted buyback and stock.
 
 ### 5C. Game UI and accessibility kit
 
@@ -485,6 +491,14 @@ Lane: gameplay. Touches gameplay components, `SaveGames.swift` and Dialogue temp
 - Fetch, defeat, escort and delivery encounters made from items, NPCs and Dialogue templates,
   scaled by difficulty. Needs a basic quest state model (objectives and rewards, saved through
   `SaveGame`). Quest graphs were not picked, so keep it minimal.
+- **Status (2026-12-02):** the quest model is done, bigger than planned (ACRO_NEEDS 12,
+  docs/Gameplay.md "Quests, objectives and per-player phasing"): `.quest` files (kill, collect,
+  gather, interact, deliver, escort, reach, use item and custom event objectives; prerequisites,
+  chains, repeatable and daily; xp, money, item, choice, reputation and loot rewards), per-player
+  records in a `QuestStore` (memory or `SaveGame`), group kill credit, dialogue event nodes,
+  `Phase` per-player phasing, typed net messages and `quest.*` tools. Still to do: the encounter
+  templates scaled by difficulty, a quest log / tracker `.ui`, quest markers, Visual Script nodes,
+  phasing in replication relevance (ACRO_NEEDS 2).
 
 ## Wave 18
 

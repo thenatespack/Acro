@@ -193,6 +193,35 @@ struct RelevanceTestEvent: NetMessage, Equatable {
         #expect(!zone.has(0, groupmate), "left the group: out of relevance")
     }
 
+    /// Per-player phasing (item 12): `World.isVisible(_:toPlayer:)` filters each client's view,
+    /// with or without distance relevance; a child goes with its phased parent.
+    @Test func phasedEntitiesGoOnlyToClientsInPhase() throws {
+        for relevance in [NetRelevanceSettings(), nil] as [NetRelevanceSettings?] {
+            let zone = Zone(clients: 2, relevance: relevance)
+            var players: [Entity] = []
+            for (i, owner) in ["a", "b"].enumerated() {
+                players.append(zone.world.spawn(Transform(position: Vec3(Float(i), 0, 0)), Inventory(owner: owner, backpackSize: 4),
+                                                Replicated(components: Self.components)))
+            }
+            let ghost = zone.world.spawn(Transform(position: Vec3(0, 0, 5)), Name("Ghost"), Phase(flag: "blessed"),
+                                         Replicated(components: Self.components))
+            let lantern = zone.world.spawn(Transform(position: Vec3(0, 1, 0)), Replicated(components: Self.components))
+            zone.world.setParent(lantern, to: ghost)
+            zone.run(0.3)
+            for i in 0..<2 { zone.server.players[zone.id(i)] = players[i] }
+            zone.run(1.5)
+            #expect(!zone.has(0, ghost) && !zone.has(1, ghost) && !zone.has(0, lantern), "out of phase for both")
+            _ = zone.world.setQuestFlag("blessed", for: players[0])
+            zone.run(1.5)
+            #expect(zone.has(0, ghost) && zone.has(0, lantern), "a is in phase")
+            #expect(!zone.has(1, ghost) && !zone.has(1, lantern), "b isn't")
+            if relevance != nil { #expect(zone.server.clientsRelevant(to: zone.world.id(of: ghost)!) == [zone.id(0)]) }
+            _ = zone.world.setQuestFlag("blessed", false, for: players[0])
+            zone.run(1.5)
+            #expect(!zone.has(0, ghost), "phased out again: despawned")
+        }
+    }
+
     @Test func farEntitiesUpdateAtTheirBandRate() throws {
         let zone = Zone(clients: 1)
         let player = zone.world.spawn(Transform(), Replicated(components: Self.components))
