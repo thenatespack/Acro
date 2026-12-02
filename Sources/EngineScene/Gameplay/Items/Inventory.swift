@@ -162,6 +162,7 @@ public struct Inventory: ReplicationScoped, Equatable, Sendable {
          "backpackSize": FieldHints(range: 0...64, step: 1, tooltip: "Slots in the backpack (container 0)"),
          "bagSlotCount": FieldHints(range: 0...8, step: 1, tooltip: "Equipment slots for bags (bag1…); each equipped bag adds a container"),
          "characterClass": FieldHints(tooltip: "The class items' class lists are checked against"),
+         "money": FieldHints(range: 0...1_000_000_000, step: 1, tooltip: "Money in the smallest coin (copper): looted, paid and earned at vendors"),
          "revision": FieldHints(readOnly: true)]
     }
 
@@ -174,11 +175,15 @@ public struct Inventory: ReplicationScoped, Equatable, Sendable {
     public var containers: [ItemContainer]
     /// Equipment slot name → the item in it.
     public var equipment: [String: ItemInstance]
+    /// Money in the smallest coin (one currency; ACRO_NEEDS 11): corpses drop it, vendors take
+    /// and pay it. Never negative; it changes with the items in the same atomic edit.
+    public var money: Int
     /// Counts committed changes (the store refuses a commit from an older revision).
     public var revision: UInt64
 
     public init(owner: String = "", table: String = "", backpackSize: Int = 16, bagSlotCount: Int = 4, characterClass: String = "",
-                containers: [ItemContainer] = [], equipment: [String: ItemInstance] = [:], revision: UInt64 = 0) {
+                containers: [ItemContainer] = [], equipment: [String: ItemInstance] = [:], money: Int = 0, revision: UInt64 = 0) {
+        self.money = max(0, money)
         self.owner = owner
         self.table = table
         self.backpackSize = min(max(0, backpackSize), Self.maxContainerSize)
@@ -190,13 +195,14 @@ public struct Inventory: ReplicationScoped, Equatable, Sendable {
         normalizeLayout()
     }
 
-    private enum CodingKeys: String, CodingKey { case owner, table, backpackSize, bagSlotCount, characterClass, containers, equipment, revision }
+    private enum CodingKeys: String, CodingKey { case owner, table, backpackSize, bagSlotCount, characterClass, containers, equipment, money, revision }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self), d = Inventory()
         self.init(owner: try c.value(.owner, d.owner), table: try c.value(.table, d.table), backpackSize: try c.value(.backpackSize, d.backpackSize),
                   bagSlotCount: try c.value(.bagSlotCount, d.bagSlotCount), characterClass: try c.value(.characterClass, d.characterClass),
-                  containers: try c.value(.containers, []), equipment: try c.value(.equipment, [:]), revision: try c.value(.revision, 0))
+                  containers: try c.value(.containers, []), equipment: try c.value(.equipment, [:]), money: try c.value(.money, 0),
+                  revision: try c.value(.revision, 0))
     }
 
     /// The equipment slot names, in paper-doll order, then the bag slots.
@@ -305,30 +311,59 @@ public struct EquipmentVisuals: ReplicationScoped, Equatable, Sendable {
     public func item(in slot: String) -> EquippedVisual? { items.first { $0.slot == slot } }
 }
 
-/// Items lying in the world to be looted: a dropped item, a corpse's loot (item 11 fills it from
-/// loot tables via `World.addLoot`), a chest. An entity with `Health` can be looted only when dead.
+/// Items lying in the world to be looted: a dropped item, a corpse's loot (filled from a `.loot`
+/// table by `LootDropper` when it dies, or `World.addLoot`), a chest. An entity with `Health`
+/// can be looted only when dead. Who may take what (ACRO_NEEDS 11): `looter` / `looters` for the
+/// shared `items`, each owner its own `personal` items (quest drops only they see), and `locked`
+/// items wait for a group roll or the master looter.
 public struct Loot: Component, Equatable, Sendable {
     public static let componentName = "Loot"
     public static var fieldHints: [String: FieldHints] {
-        ["items": FieldHints(tooltip: "The items (an id of 0 is given a unique id when looted)"),
-         "looter": FieldHints(tooltip: "The only owner allowed to loot it (empty: anyone)"),
+        ["items": FieldHints(tooltip: "The shared items (an id of 0 is given a unique id when looted)"),
+         "looter": FieldHints(tooltip: "The only owner allowed to loot it (empty: anyone, or `looters`)"),
+         "looters": FieldHints(tooltip: "Owners allowed to loot the shared items (with `looter` empty; both empty: anyone)"),
+         "personal": FieldHints(tooltip: "Owner → items only that owner sees and may take (quest drops)"),
+         "locked": FieldHints(tooltip: "Instance ids being rolled for or waiting for the master looter"),
+         "money": FieldHints(range: 0...1_000_000_000, step: 1, tooltip: "Money to loot, split among the looters"),
          "despawnWhenEmpty": FieldHints(tooltip: "Remove the entity once everything is taken (dropped items)")]
     }
 
     public var items: [ItemInstance]
     public var looter: String
+    public var looters: [String]
+    public var personal: [String: [ItemInstance]]
+    public var locked: [UInt64]
+    public var money: Int
     public var despawnWhenEmpty: Bool
 
-    public init(items: [ItemInstance] = [], looter: String = "", despawnWhenEmpty: Bool = false) {
+    public init(items: [ItemInstance] = [], looter: String = "", looters: [String] = [], personal: [String: [ItemInstance]] = [:], locked: [UInt64] = [],
+                money: Int = 0, despawnWhenEmpty: Bool = false) {
         self.items = items
         self.looter = looter
+        self.looters = looters
+        self.personal = personal
+        self.locked = locked
+        self.money = money
         self.despawnWhenEmpty = despawnWhenEmpty
     }
 
-    private enum CodingKeys: String, CodingKey { case items, looter, despawnWhenEmpty }
+    private enum CodingKeys: String, CodingKey { case items, looter, looters, personal, locked, money, despawnWhenEmpty }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(items: try c.value(.items, []), looter: try c.value(.looter, ""), despawnWhenEmpty: try c.value(.despawnWhenEmpty, false))
+        self.init(items: try c.value(.items, []), looter: try c.value(.looter, ""), looters: try c.value(.looters, []), personal: try c.value(.personal, [:]),
+                  locked: try c.value(.locked, []), money: try c.value(.money, 0), despawnWhenEmpty: try c.value(.despawnWhenEmpty, false))
     }
+
+    /// Whether `owner` may take the shared items (locked ones aside).
+    public func mayTakeShared(_ owner: String) -> Bool {
+        if !looter.isEmpty { return looter == owner }
+        return looters.isEmpty || looters.contains(owner)
+    }
+
+    /// What `owner` sees: the shared items, then its own personal ones. Loot requests index this list.
+    public func view(for owner: String) -> [ItemInstance] { items + (personal[owner] ?? []) }
+
+    /// Nothing left to take.
+    public var isEmpty: Bool { items.isEmpty && money == 0 && personal.values.allSatisfy(\.isEmpty) }
 }
