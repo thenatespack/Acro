@@ -28,7 +28,8 @@ extension SceneRenderer {
             return nil
         }
         let fallback = RenderPrep.findLight(in: world).map { -$0.light.travelDirection(world: $0.world) } ?? normalize(Vec3(0.5, 0.75, 0.35))
-        let profile = SkyResolver.blendedProfile(world: world, environment: environment, eye: eye, assets: assets)
+        var profile = SkyResolver.blendedProfile(world: world, environment: environment, eye: eye, assets: assets)
+        applyWeather(to: &profile)
         let state = SkyResolver.evaluate(profile, clock: clock, eyeHeight: eye.y, fallbackToSun: fallback)
         if environment.sky == .atmosphere {
             environment.skyColor = state.ambientSky

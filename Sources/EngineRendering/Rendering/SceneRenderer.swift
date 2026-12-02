@@ -152,7 +152,7 @@ public final class SceneRenderer {
     private var paintShaders: [Bool: ShaderSource] = [:]
     /// Painted pipelines failed to load or create: painted meshes draw without their paint.
     private var paintUnavailable = false
-    private let shadowPipeline: RenderPipeline
+    let shadowPipeline: RenderPipeline
     /// The shadow pipeline for alpha-tested casters (mesh_shadow_mask), created on first use.
     private var shadowMaskPipeline: RenderPipeline?
     /// Shadow pipelines for skinned casters, plain and alpha-tested, created on first use.
@@ -321,13 +321,15 @@ public final class SceneRenderer {
     let subsurface = SubsurfaceState()
     /// Sun contact shadows of the main view (see `SceneRenderer+ContactShadows.swift`).
     let contactShadows = ContactShadowState()
+    /// The frame's weather (SceneRenderer+Weather.swift).
+    let weatherState = WeatherRenderState()
     /// The camera depth prepass's pipelines (`DepthVariant.prepass`), created on first use.
     private var prepassPipelines: [PrepassKey: RenderPipeline] = [:]
     /// Masked material graphs' depth-only pipelines (mesh_graph_depth), created on first use.
     private var graphDepthPipelines: [GraphDepthKey: RenderPipeline] = [:]
     /// Where material graphs drawn into the shadow atlas see the camera (`gView`): the frame's
     /// camera, or the `beginViews` shadow focus.
-    private var shadowEye: Vec3 = .zero
+    var shadowEye: Vec3 = .zero
 
     /// The light as `prepare` / `beginViews` set it up, with the frame's shadows.
     struct LightSetup {
@@ -377,6 +379,11 @@ public final class SceneRenderer {
         var reflectionExtra = Vec4.zero
         /// Light probes (probes.glsl): reflection probes, irradiance volumes, the irradiance-only view (1). Zeros without probes.
         var probes = Vec4.zero
+        /// Weather (weather_surface.glsl; read only by the weather variants): world → occlusion map,
+        /// wetness / puddles / snow / time, and the map's size, the rain and the depth bias.
+        var weatherMap = Mat4.identity
+        var weather = Vec4.zero
+        var weatherInfo = Vec4.zero
 
         /// Points the shader's cluster lookup at `clusters`, binned for `view` and a target of `size` pixels.
         mutating func setClusters(_ clusters: LightClusters, view: Mat4, size: (width: Int, height: Int)) {
@@ -455,6 +462,9 @@ public final class SceneRenderer {
         /// Skin and eye shading (mesh_skin(_probes).frag, mesh_skin_paint(_probes).frag with
         /// `painted`; `Material.usesSkinShading`). Never with `graph`, `fur` or `wind`.
         var skin: Bool = false
+        /// The weather variants (mesh*_weather.frag, which include the probes; mesh_terrain_weather.frag
+        /// for terrains) while the frame's weather wets or snows on surfaces. Never with `fur` or `skin`.
+        var weather: Bool = false
     }
 
     /// The pipeline variant a batch of `material` draws with, in the transparent pass when `blending`.
@@ -696,7 +706,9 @@ public final class SceneRenderer {
         shadowEye = eye
 
         var environment = RenderPrep.findEnvironment(in: world)
+        resolveWeather(world: world, eye: eye, environment: &environment)
         let sky = resolveSky(world: world, environment: &environment, eye: eye)
+        applyWeatherLight(to: &environment)
         let viewFrustum = Frustum(viewProjection: jittered)
         let light = lightSetup(world: world, focus: ShadowSetup.Focus(
             view: view, projection: camera.projection(aspect: engine.aspectRatio), frustum: viewFrustum), sky: sky)
@@ -714,6 +726,8 @@ public final class SceneRenderer {
                           previousViewProj: previous, size: engine.renderSize, elapsed: world.time.elapsed)
         prepareEnvironment(environment, light: light)
         uniforms!.environment = environmentLighting.lighting
+        prepareWeatherOcclusion(eye: eye)
+        applyWeather(to: &uniforms!)
         probes.frameLight = light
         probes.frameEnvironment = environment
         uniforms!.probes = probes.uniform
@@ -741,6 +755,8 @@ public final class SceneRenderer {
         prepareWorldText(world: world)
         prepareVolumetricFog(environment: environment, engine: engine, size: size)
         prepareAerialPerspective(engine: engine, viewProjection: jittered, eye: eye, reversedZ: camera.reversedZ, size: size)
+        prepareWeatherScreen(engine: engine, viewProjection: jittered, eye: eye, reversedZ: camera.reversedZ, size: size,
+                             environment: environment)
         prepareDepthOfField(engine: engine, projection: camera.projection(aspect: engine.aspectRatio), viewProjection: jittered,
                             eye: eye, reversedZ: camera.reversedZ, size: size)
         prepareReflection(view: view, projection: camera.projection(aspect: engine.aspectRatio), reversedZ: camera.reversedZ, eye: eye,
@@ -760,7 +776,7 @@ public final class SceneRenderer {
         defer { findProbes(in: world) }
         graphTime = Float(world.time.elapsed.truncatingRemainder(dividingBy: 3600))
         windState.advance(to: windClock.map { $0.truncatingRemainder(dividingBy: 3600) } ?? graphTime,
-                          wind: RenderPrep.findEnvironment(in: world).wind)
+                          wind: weatherWind(RenderPrep.findEnvironment(in: world).wind))
         syncAssets()
         syncLineMeshes(world)
         syncGroomMeshes(world)
@@ -802,6 +818,8 @@ public final class SceneRenderer {
                 setup.color = sky.lightColor
                 setup.intensity = sky.lightIntensity
             }
+            // Weather: an overcast or a storm lets less of the sun through.
+            setup.intensity *= weatherState.sunlight
         }
         setup.shadows = ShadowSetup.build(light: found?.light, toLight: setup.toLight, focus: focus, lights: &punctualLights,
                                           items: prep.items, quality: quality, showCascades: showsShadowCascades)
@@ -875,6 +893,8 @@ public final class SceneRenderer {
         renderVolumetricDepth(frame: frame)
         renderContactShadows(frame: frame)
         renderAtmosphereDepth(frame: frame)
+        renderWeatherOcclusion(frame: frame)
+        renderWeatherDepth(frame: frame)
         renderDepthOfFieldDepth(frame: frame)
         renderSubsurfaceDepth(frame: frame)
         particles?.simulate(frame: frame)
@@ -955,7 +975,9 @@ public final class SceneRenderer {
         }
         let viewsEye = shadowFocus?.eye ?? Vec3(focus.view.inverse.c3.x, focus.view.inverse.c3.y, focus.view.inverse.c3.z)
         var environment = RenderPrep.findEnvironment(in: world)
+        resolveWeather(world: world, eye: viewsEye, environment: &environment)
         let sky = resolveSky(world: world, environment: &environment, eye: viewsEye)
+        applyWeatherLight(to: &environment)
         let light = lightSetup(world: world, focus: focus, sky: sky)
         shadowEye = viewsEye
         views = ViewsFrame(light: light, environment: environment)
@@ -974,6 +996,8 @@ public final class SceneRenderer {
         probes.frameEnvironment = environment
         renderProbeBake(frame: frame)
         renderShadowAtlas(light.shadows, frame: frame)
+        prepareWeatherOcclusion(eye: viewsEye)
+        renderWeatherOcclusion(frame: frame)
         prepareParticles(world: world, cameraPosition: shadowFocus?.eye ?? Vec3(focus.view.inverse.c3.x, focus.view.inverse.c3.y,
                                                                                 focus.view.inverse.c3.z))
         prepareWorldText(world: world)
@@ -1002,6 +1026,7 @@ public final class SceneRenderer {
         if let shadows = views.light.shadows { uniforms.shadows = shadows.uniforms(for: viewClusters) }
         uniforms.environment = environmentLighting.lighting
         uniforms.probes = probes.uniform
+        applyWeather(to: &uniforms)
         let lights = viewClusters.isEmpty ? nil : lightData
         let particleDepth = renderViewParticleDepth(list: viewList, instances: instances, view: view,
                                                     size: (target.width, target.height), frame: frame)
@@ -1076,7 +1101,7 @@ public final class SceneRenderer {
     /// and masked material graphs, which run their graph (seeing the camera at `eye`) and cut out
     /// where its opacity is below the cutoff. Skinned casters use the skinning variants with
     /// their joint matrices. The pass starts, and is left, with `variant`'s plain pipeline set.
-    private func drawShadows(_ pass: RenderPass, _ batches: ArraySlice<RenderBatch>, instances: TransientBuffer,
+    func drawShadows(_ pass: RenderPass, _ batches: ArraySlice<RenderBatch>, instances: TransientBuffer,
                              variant: DepthVariant = .shadow, eye: Vec3) {
         guard let plain = depthPipeline(variant, alphaTested: false, skinned: false) else { return }
         var current = DepthChoice()
@@ -1304,6 +1329,8 @@ public final class SceneRenderer {
         environmentLighting.bindLighting(in: pass)
         bindProbes(in: pass)
         bindContactShadows(in: pass)
+        bindWeather(in: pass)
+        let weatherSurfaces = weatherState.surfacesActive && uniforms.weather != .zero
         var current: (pipeline: PipelineKey, material: Int, skin: Int)?
         for (batches, blending) in [(list.opaque, false), (list.transparent, true)] {
             if blending, drawProbeSpheres(in: pass, reversedZ: reversedZ, encoded: encodesSky) { current = nil }
@@ -1316,6 +1343,7 @@ public final class SceneRenderer {
                                             encoded: encodesSky)
                 bindProbes(in: pass)
                 bindContactShadows(in: pass)
+                bindWeather(in: pass)
                 current = nil  // the sky replaced the pipeline and the material's bindings
             }
             guard let uploaded else { continue }
@@ -1324,6 +1352,8 @@ public final class SceneRenderer {
                 key.skinned = batch.skin >= 0
                 key.painted = !key.skinned && key.graph == nil && !paintUnavailable && meshes[batch.mesh].paintBuffer != nil
                 key.probes = uniforms.probes != .zero && key.graph == nil && key.fur == nil
+                key.weather = weatherSurfaces && (key.graph == nil || key.graph == "terrain-splat") && key.fur == nil && !key.skin
+                if key.weather { key.probes = false }
                 if current?.pipeline != key {
                     var made = pipeline(key)
                     if made == nil && key.painted {
@@ -1355,6 +1385,7 @@ public final class SceneRenderer {
             pass.setTexture(shadowMap, index: 3, stage: .vertex)
         }
         drawParticles(in: pass, uniforms: uniforms, reversedZ: reversedZ, depth: particleDepth)
+        drawWeather(in: pass, uniforms: uniforms, reversedZ: reversedZ)
         drawWorldText(in: pass, uniforms: uniforms, view: sky?.view, reversedZ: reversedZ)
     }
 
@@ -1409,6 +1440,13 @@ public final class SceneRenderer {
         if key.skin {
             guard let skinShader = skinShader(skinned: key.skinned, probes: key.probes, painted: key.painted) else { return nil }
             shader = skinShader
+        } else if key.weather && key.graph == nil {
+            guard let weatherFragment = weatherFragmentShader(painted: key.painted, alphaTested: key.alphaTested) else { return nil }
+            shader.metalFragmentSource = weatherFragment.metalFragmentSource
+            shader.metalFragmentColor0Source = weatherFragment.metalFragmentColor0Source
+            shader.spirvFragment = weatherFragment.spirvFragment
+            shader.wgslFragment = weatherFragment.wgslFragment
+            shader.glesFragment = weatherFragment.glesFragment
         } else if key.probes {
             guard let probeFragment = probeFragmentShader(painted: key.painted, alphaTested: key.alphaTested) else { return nil }
             shader.metalFragmentSource = probeFragment.metalFragmentSource
@@ -1425,6 +1463,13 @@ public final class SceneRenderer {
             shader.spirvFragment = program.spirvFragment
             shader.wgslFragment = program.wgslFragment
             shader.glesFragment = program.glesFragment
+            if key.weather, let terrain = weatherFragmentShader(painted: false, alphaTested: false, terrain: true) {
+                shader.metalFragmentSource = terrain.metalFragmentSource
+                shader.metalFragmentColor0Source = terrain.metalFragmentColor0Source
+                shader.spirvFragment = terrain.spirvFragment
+                shader.wgslFragment = terrain.wgslFragment
+                shader.glesFragment = terrain.glesFragment
+            }
         }
         var descriptor = PipelineDescriptor(shader: shader, vertexLayout: key.skinned ? SkinnedMeshVertex.layout : MeshVertex.layout,
                                             instanceLayout: MeshInstance.layout)

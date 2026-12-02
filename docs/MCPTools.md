@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 420 tools.
+named by its id (see README › Use the editor › AI control). 431 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -92,6 +92,7 @@ optional arguments.
 | `vfx` | [`vfx.edit`](#vfxedit), [`vfx.get`](#vfxget), [`vfx.new`](#vfxnew), [`vfx.open`](#vfxopen), [`vfx.set`](#vfxset) |
 | `view` | [`view.animateInEditMode`](#viewanimateineditmode), [`view.appearance`](#viewappearance), [`view.frameSelection`](#viewframeselection), [`view.gameCamera`](#viewgamecamera), [`view.goTo`](#viewgoto), [`view.home`](#viewhome), [`view.pick`](#viewpick), [`view.scenePostFX`](#viewscenepostfx), [`view.screenshot`](#viewscreenshot) |
 | `vscript` | [`vscript.attach`](#vscriptattach), [`vscript.edit`](#vscriptedit), [`vscript.get`](#vscriptget), [`vscript.new`](#vscriptnew), [`vscript.nodes`](#vscriptnodes), [`vscript.open`](#vscriptopen), [`vscript.set`](#vscriptset), [`vscript.step`](#vscriptstep), [`vscript.validate`](#vscriptvalidate) |
+| `weather` | [`weather.assign`](#weatherassign), [`weather.edit`](#weatheredit), [`weather.examples`](#weatherexamples), [`weather.force`](#weatherforce), [`weather.get`](#weatherget), [`weather.new`](#weathernew), [`weather.open`](#weatheropen), [`weather.preview`](#weatherpreview), [`weather.schedule`](#weatherschedule), [`weather.set`](#weatherset), [`weather.state`](#weatherstate) |
 
 ## ability
 
@@ -9313,3 +9314,232 @@ Result:
 - `issues`: [{severity: string}]
 - `valid`: boolean
 - `warnings`: integer
+
+## weather
+
+### `weather.assign`
+
+**Assign Weather** · _undoable_
+
+Uses a .weather profile (or `preset`) in the scene: sets WeatherVolume.profile (and `zone`) on `entity`, or on the scene's global WeatherVolume (an entity named Weather is made when there is none). Undoable. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `entity?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `path?`: string
+- `preset?`: string
+- `zone?`: string
+
+Result:
+
+- `path`: string
+
+### `weather.edit`
+
+**Edit Weather** · _undoable_
+
+Changes a .weather profile in one undoable step: optionally restart from a `preset`, merge top-level `changes`, change keys of `types` by name (adding new ones, from their built-in type when the name is one), and `removeTypes`. Returns the full contents and warnings. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `changes?`: any — Any JSON value.
+- `path?`: string
+- `preset?`: string
+- `removeTypes?`: [string]
+- `types?`: object
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `path`: string
+- `profile`: {dryingTime?: number, meltingTime?: number, seed?: integer, snowingTime?: number, transitionTime?: number, types?: [object], wettingTime?: number, windDirection?: number[2]}
+- `warnings`: [string]
+
+### `weather.examples`
+
+**Weather Examples** · _read-only_, _idempotent_
+
+Lists the weather presets (zone climates: temperate, greyhollow, frostquill, paleReaches, saltpanFlats, blackglassWaste; single types: clear, rain, storm, snow, sandstorm, ashfall, fog); with `preset`, returns that preset's whole profile to copy into weather.new/weather.set.
+
+Arguments:
+
+- `preset?`: string
+
+### `weather.force`
+
+**Force Weather**
+
+Forces a weather `type` on a zone for `duration` seconds (a GM override, blended in over `transition`); no `type` returns the zone to its schedule. With `play`, acts on the running game (a server replicates it to every client). Returns the zone's state.
+
+Arguments:
+
+- `duration?`: number
+- `play?`: boolean
+- `transition?`: number
+- `type?`: string
+- `zone?`: string
+
+Result:
+
+- `ash`: number
+- `cloudCoverage`: number
+- `dust`: number
+- `fogDensity`: number
+- `lightning`: number
+- `modifiers`: object
+- `outdoors`: number
+- `presence`: number
+- `rain`: number
+- `sand`: number
+- `snow`: number
+- `snowCover`: number
+- `type`: string
+- `wetness`: number
+- `windStrength`: number
+- `zones`: [{blend: number, elapsed: number, forced: boolean, previous: string, profile: string, remaining: number, type: string, zone: string}]
+
+### `weather.get`
+
+**Get Weather** · _read-only_, _idempotent_
+
+Reads a .weather profile: every key (defaults included) and warnings (out-of-range values, `next` naming unknown types, types that never happen).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `path`: string
+- `profile`: {dryingTime?: number, meltingTime?: number, seed?: integer, snowingTime?: number, transitionTime?: number, types?: [object], wettingTime?: number, windDirection?: number[2]}
+- `warnings`: [string]
+
+### `weather.new`
+
+**New Weather**
+
+Writes a .weather profile in `folder` (default: the Assets root) from a `preset` (default temperate) with optional `settings` overrides, and imports it. Returns the asset, its contents and warnings. Use it with weather.assign, tweak it with weather.edit. A .weather profile (every key optional): types [{name, base (a built-in type to start from: clear, cloudy, overcast, lightRain, heavyRain, storm, snow, blizzard, sandstorm, ashfall, fog), precipitation none|rain|snow|sand|ash, intensity 0..1, cloudCoverage 0..1, cloudType 0 stratus..1 cumulus, cloudDensity (x), cloudDarkness 0..1 (storm bases), rainShafts 0..1, sunlight (x direct light), ambient (x), fogDensity per m (0.002 haze, 0.02 fog), fogColor [r,g,b], windStrength (0 calm, 1 windy, 2+ storm), gustiness 0..1, wetness 0..1, puddles 0..1, snowCover 0..1, lightning (flashes/min), lightningBrightness, dust 0..1 (screen-space blowing dust/sand/ash), dustColor, sound ("builtin:rain|heavyRain|wind|sand|ash" or an audio asset), soundVolume, duration [min, max] seconds, next {"type": weight} (the Markov schedule), weight (start / fallback likelihood), modifiers {"visibility": 0.5, "aggroRadius": 0.7}}], transitionTime s (60), windDirection [x, z], seed, wettingTime / dryingTime / snowingTime / meltingTime s. Presets: temperate (fair, cloudy, showers, an occasional storm or fog); greyhollow (Greyhollow: rain most of the time, drizzle to storms with lightning); frostquill (Frostquill: snow and blizzards with clear frosty spells); paleReaches (the Pale Reaches: pale fog and light snow); saltpanFlats (Saltpan Flats: hot and clear with sandstorms); blackglassWaste (the Blackglass Waste: ash falling from a dark sky); clear (always clear); rain (always heavy rain); storm (always a thunderstorm); snow (always snowing); sandstorm (always a sandstorm); ashfall (always ash fall); fog (always fog). A scene uses it with a WeatherVolume (profile: path, "asset:<id>" or "preset:<name>"; zone: the name that seeds the schedule, so every server agrees; indoor: true masks weather inside; shape box|sphere, size, radius, blendDistance (borders blend), priority, weight, isGlobal).
+
+Arguments:
+
+- `folder?`: string
+- `name?`: string
+- `preset?`: string
+- `settings?`: any — Any JSON value.
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `path`: string
+- `profile`: {dryingTime?: number, meltingTime?: number, seed?: integer, snowingTime?: number, transitionTime?: number, types?: [object], wettingTime?: number, windDirection?: number[2]}
+- `warnings`: [string]
+
+### `weather.open`
+
+**Open in Weather Builder** · _idempotent_
+
+Opens a .weather file in the editor's Weather tab (a sample yard with a roofed shelter under the profile's weather, a button per type to show it, presets and the profile's keys as a form) and brings the tab to the front; `type` picks the type shown. view.screenshot {source: "panel", panel: "weatherBuilder"} shows it.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+- `type?`: string
+
+Result:
+
+- `path`: string
+
+### `weather.preview`
+
+**Preview Weather** · _read-only_, _idempotent_, _deferred_
+
+Returns one PNG of a .weather profile (or `preset`) over a sample yard with a roofed shelter, one tile per type (`types`, default all, up to 6; `size` tile width, default 384): precipitation, wet / puddled / snowy surfaces, clouds and fog. Screen-space dust, sky fog and rain shafts are the game camera's and don't show. Needs the editor window.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+- `preset?`: string
+- `size?`: integer
+- `types?`: [string]
+
+Result:
+
+- `image`: {data?: string, height: integer, mimeType: string, width: integer}
+- `summary`: string
+- `warnings`: [string]
+
+### `weather.schedule`
+
+**Weather Schedule** · _read-only_, _idempotent_
+
+Lists the weather a profile (or `preset`) gives a `zone` over the next `hours` (default 24) from `from` (weather clock seconds since 1970; default now): each type with its start and length, and each type's share of the time. Every server computes the same list for the same zone.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `from?`: number
+- `hours?`: number
+- `path?`: string
+- `preset?`: string
+- `zone?`: string
+
+Result:
+
+- `segments`: [{minutes: number, start: number, type: string}]
+- `shares`: object
+
+### `weather.set`
+
+**Set Weather** · _undoable_, _idempotent_
+
+Replaces a .weather profile's whole contents (`profile`, or a `preset`) and reimports it; volumes using it update. Undoable. A .weather profile (every key optional): types [{name, base (a built-in type to start from: clear, cloudy, overcast, lightRain, heavyRain, storm, snow, blizzard, sandstorm, ashfall, fog), precipitation none|rain|snow|sand|ash, intensity 0..1, cloudCoverage 0..1, cloudType 0 stratus..1 cumulus, cloudDensity (x), cloudDarkness 0..1 (storm bases), rainShafts 0..1, sunlight (x direct light), ambient (x), fogDensity per m (0.002 haze, 0.02 fog), fogColor [r,g,b], windStrength (0 calm, 1 windy, 2+ storm), gustiness 0..1, wetness 0..1, puddles 0..1, snowCover 0..1, lightning (flashes/min), lightningBrightness, dust 0..1 (screen-space blowing dust/sand/ash), dustColor, sound ("builtin:rain|heavyRain|wind|sand|ash" or an audio asset), soundVolume, duration [min, max] seconds, next {"type": weight} (the Markov schedule), weight (start / fallback likelihood), modifiers {"visibility": 0.5, "aggroRadius": 0.7}}], transitionTime s (60), windDirection [x, z], seed, wettingTime / dryingTime / snowingTime / meltingTime s. Presets: temperate (fair, cloudy, showers, an occasional storm or fog); greyhollow (Greyhollow: rain most of the time, drizzle to storms with lightning); frostquill (Frostquill: snow and blizzards with clear frosty spells); paleReaches (the Pale Reaches: pale fog and light snow); saltpanFlats (Saltpan Flats: hot and clear with sandstorms); blackglassWaste (the Blackglass Waste: ash falling from a dark sky); clear (always clear); rain (always heavy rain); storm (always a thunderstorm); snow (always snowing); sandstorm (always a sandstorm); ashfall (always ash fall); fog (always fog). A scene uses it with a WeatherVolume (profile: path, "asset:<id>" or "preset:<name>"; zone: the name that seeds the schedule, so every server agrees; indoor: true masks weather inside; shape box|sphere, size, radius, blendDistance (borders blend), priority, weight, isGlobal). Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+- `preset?`: string
+- `profile?`: {dryingTime?: number, meltingTime?: number, seed?: integer, snowingTime?: number, transitionTime?: number, types?: [object], wettingTime?: number, windDirection?: number[2]}
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `path`: string
+- `profile`: {dryingTime?: number, meltingTime?: number, seed?: integer, snowingTime?: number, transitionTime?: number, types?: [object], wettingTime?: number, windDirection?: number[2]}
+- `warnings`: [string]
+
+### `weather.state`
+
+**Weather State** · _read-only_
+
+Reads the scene's weather: each zone (WeatherVolume) with its type now, the type it is blending from, how long it has run and has left, and the blended conditions at `position` (precipitation by kind, clouds, fog, wind, surfaces, lightning, dust, gameplay modifiers).
+
+Arguments:
+
+- `play?`: boolean
+- `position?`: number[3] — [x, y, z]
+
+Result:
+
+- `ash`: number
+- `cloudCoverage`: number
+- `dust`: number
+- `fogDensity`: number
+- `lightning`: number
+- `modifiers`: object
+- `outdoors`: number
+- `presence`: number
+- `rain`: number
+- `sand`: number
+- `snow`: number
+- `snowCover`: number
+- `type`: string
+- `wetness`: number
+- `windStrength`: number
+- `zones`: [{blend: number, elapsed: number, forced: boolean, previous: string, profile: string, remaining: number, type: string, zone: string}]

@@ -24,6 +24,7 @@ public enum EditorIcons {
         PostProcessSettings.componentName: "aperture",
         PostFXVolume.componentName: "aperture",
         SkyVolume.componentName: "cloud-sun",
+        WeatherVolume.componentName: "cloud-rain",
         TimeOfDay.componentName: "sun-moon",
         PlanarReflection.componentName: "reflection",
         ReflectionProbe.componentName: "reflection-probe",
@@ -327,6 +328,7 @@ public enum EditorIcons {
         if world.has(PostProcessSettings.self, for: entity) { return (.postProcess, PostProcessSettings.componentName) }
         if world.has(PostFXVolume.self, for: entity) { return (.postProcess, PostFXVolume.componentName) }
         if world.has(SkyVolume.self, for: entity) { return (.environment, SkyVolume.componentName) }
+        if world.has(WeatherVolume.self, for: entity) { return (.environment, WeatherVolume.componentName) }
         if world.has(TimeOfDay.self, for: entity) { return (.environment, TimeOfDay.componentName) }
         if world.has(PlanarReflection.self, for: entity) { return (.postProcess, PlanarReflection.componentName) }
         if world.has(ReflectionProbe.self, for: entity) { return (.postProcess, ReflectionProbe.componentName) }
@@ -415,6 +417,7 @@ public enum EditorIcons {
         case "groom": return .material
         case "postfx": return .material
         case "sky": return .material
+        case "weather": return .material
         case "prefab": return .prefab
         case "scene": return .scene
         case "wav", "ogg", "mp3", "flac", "sfx", "music": return .audio
@@ -477,6 +480,7 @@ public enum EditorIcons {
         EditorLayout.soundBuilder: "volume-2",
         EditorLayout.postFXBuilder: "aperture",
         EditorLayout.skyBuilder: "cloud-sun",
+        EditorLayout.weatherBuilder: "cloud-rain",
         EditorLayout.dataTable: "layout-grid",
         EditorLayout.terrainBuilder: "layers",
         EditorLayout.spriteBuilder: "palette",

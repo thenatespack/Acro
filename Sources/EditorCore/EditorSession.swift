@@ -142,6 +142,9 @@ public final class EditorSession {
     /// The sky profile open in the Sky tab (`sky.open`), and how the app shows it (with an hour to show, or nil).
     public var openSky: AssetID?
     public var onOpenSky: ((AssetID, Float?) -> Void)?
+    /// The weather profile open in the Weather tab (`weather.open`), and how the app shows it (with a type to show, or nil).
+    public var openWeather: AssetID?
+    public var onOpenWeather: ((AssetID, String?) -> Void)?
     /// The data table open in the Data Table tab (`table.open`), and how the app shows it.
     public var openTable: AssetID?
     public var onOpenTable: ((AssetID) -> Void)?
@@ -806,6 +809,12 @@ public final class EditorSession {
         tweens = TweenSystem()
         if let audio = audioProvider?() {
             spatialAudio = world.addSpatialAudio(audio, assets: { [weak self] in self?.assets })
+            // Weather loops and thunder (ACRO_NEEDS 25), when the scene has weather.
+            if world.existingStore(WeatherVolume.self) != nil { world.addWeatherAudio(audio) }
+        }
+        if world.existingStore(WeatherVolume.self) != nil {
+            world.useWeatherAssets { [weak self] in self?.assets }
+            world.addCameraWeatherSystem()
         }
         world.addBehaviorTrees(name: Self.behaviorSystem, assets: { [weak self] in self?.assets }, physics: { [weak self] in self?.physics })
         world.addDialogueSystem(assets: { [weak self] in self?.assets }).presenter = dialoguePresenter
