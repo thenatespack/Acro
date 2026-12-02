@@ -44,7 +44,10 @@ private func call(_ session: EditorSession, _ command: CommandID, _ arguments: [
             let bounds = try #require(created["bounds"] as? [String: Any])
             #expect(bounds["base"] as? Double == 0, "\(example.name) stands on y=0")
             let triangles = try #require(created["triangles"] as? Int)
-            #expect(triangles > 2000 && triangles < 60_000, "\(example.name): \(triangles)")
+            // The Realistic Human is a full figure whose face and hands need levels 2 on dense cages
+            // (levels 1 showed faceted fingers and cheek lumps), so it gets a larger allowance.
+            let limit = example.name == "Realistic Human" ? 150_000 : 60_000
+            #expect(triangles > 2000 && triangles < limit, "\(example.name): \(triangles)")
             print("MeshBuildCageToolsTests \(example.name): \(bounds["size"] ?? ""), \(triangles) triangles")
         }
         // The welded body makes no mirror copies; the wheels mirror on their own.
