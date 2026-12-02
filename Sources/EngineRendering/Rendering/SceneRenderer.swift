@@ -311,6 +311,8 @@ public final class SceneRenderer {
     let depthOfField = DepthOfFieldState()
     /// Screen-space subsurface scattering of skin materials (see `SceneRenderer+Subsurface.swift`).
     let subsurface = SubsurfaceState()
+    /// Sun contact shadows of the main view (see `SceneRenderer+ContactShadows.swift`).
+    let contactShadows = ContactShadowState()
     /// The camera depth prepass's pipelines (`DepthVariant.prepass`), created on first use.
     private var prepassPipelines: [PrepassKey: RenderPipeline] = [:]
     /// Masked material graphs' depth-only pipelines (mesh_graph_depth), created on first use.
@@ -326,6 +328,8 @@ public final class SceneRenderer {
         var intensity: Float
         var bias: Float
         var shadows: ShadowSetup?
+        /// The directional light's `contactShadowLength` (0 when it casts no shadows).
+        var contactLength: Float = 0
         /// The directional light casts shadows.
         var sunShadows: Bool { (shadows?.stats.cascades ?? 0) > 0 }
     }
@@ -709,6 +713,11 @@ public final class SceneRenderer {
         uniforms!.setClusters(clusters, view: view, size: size)
         if let shadows = light.shadows { uniforms!.shadows = shadows.uniforms(for: clusters) }
         shadowSetup = light.shadows
+        // Turns the shadow filter's and contact shadows' noise per frame for a temporal filter (shadows.glsl).
+        let noiseFrame = Float((engine.temporalNoiseFrame ?? 0) % 64)
+        uniforms!.shadowParams.w = noiseFrame
+        prepareContactShadows(light: light, view: view, projection: jitteredProjection, eye: eye, reversedZ: camera.reversedZ,
+                              size: size, noiseFrame: noiseFrame)
         debugView = DebugView(viewProjection: jittered, cameraPosition: eye, viewportSize: size, reversedZ: camera.reversedZ,
                               projectionScale: camera.projection(aspect: engine.aspectRatio).c1.y)
         particleView = (jittered, jitteredProjection, eye, size, camera.reversedZ)
@@ -769,6 +778,7 @@ public final class SceneRenderer {
             setup.color = light.color
             setup.intensity = light.intensity
             setup.bias = light.shadowBias
+            setup.contactLength = light.castsShadows ? max(light.contactShadowLength, 0) : 0
         }
         setup.shadows = ShadowSetup.build(light: found?.light, toLight: setup.toLight, focus: focus, lights: &punctualLights,
                                           items: prep.items, quality: quality, showCascades: showsShadowCascades)
@@ -839,6 +849,7 @@ public final class SceneRenderer {
         renderReflection(frame: frame)
         renderParticleDepth(frame: frame)
         renderVolumetricDepth(frame: frame)
+        renderContactShadows(frame: frame)
         renderDepthOfFieldDepth(frame: frame)
         renderSubsurfaceDepth(frame: frame)
         particles?.simulate(frame: frame)
@@ -1257,6 +1268,7 @@ public final class SceneRenderer {
         bindLights(lights, in: pass)
         environmentLighting.bindLighting(in: pass)
         bindProbes(in: pass)
+        bindContactShadows(in: pass)
         var current: (pipeline: PipelineKey, material: Int, skin: Int)?
         for (batches, blending) in [(list.opaque, false), (list.transparent, true)] {
             if blending, drawProbeSpheres(in: pass, reversedZ: reversedZ, encoded: encodesSky) { current = nil }
@@ -1268,6 +1280,7 @@ public final class SceneRenderer {
                 environmentLighting.drawSky(in: pass, view: sky.view, projection: sky.projection, reversedZ: reversedZ,
                                             encoded: encodesSky)
                 bindProbes(in: pass)
+                bindContactShadows(in: pass)
                 current = nil  // the sky replaced the pipeline and the material's bindings
             }
             guard let uploaded else { continue }

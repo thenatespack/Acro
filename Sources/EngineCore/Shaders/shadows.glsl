@@ -56,15 +56,19 @@ float shadowPCF(vec2 uv, float ref, vec4 bounds) {
 // Interleaved gradient noise (Jimenez, "Next Generation Post Processing in Call of Duty:
 // Advanced Warfare", 2014): a per-pixel value in [0, 1) whose 3x3 neighborhoods cover the range
 // evenly, so a kernel rotated by it dithers instead of banding.
+// frame.shadowParams.w shifts it per frame while a temporal filter (TAAU, FSR 3) runs (the frame
+// number mod 64, `SceneRenderer`), by Jimenez's 5.588238 pixels per frame, so the filter averages
+// the dither into a smooth penumbra; it is 0 otherwise, which keeps still frames stable.
 float shadowNoise() {
-    return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec2 p = gl_FragCoord.xy + 5.588238 * frame.shadowParams.w;
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
 // Disk PCF: `taps` hardware comparison taps (each a bilinear 2x2 PCF) on a Vogel spiral of radius
 // `radius` texels, turned per pixel by `shadowNoise` (as Godot's soft directional shadows and
 // "Contact-hardening Soft Shadows Made Fast", gamedev.net 2018). Rotating the spiral turns the
 // shadow map's stair steps, which a fixed kernel only blurs (a magnified texel grid still shows
-// through any fixed kernel's iso-lines), into a fine, screen-fixed dither. Weights fall off
+// through any fixed kernel's iso-lines), into a fine dither (see shadowNoise). Weights fall off
 // toward the rim (1 - r²/2) for a smoother penumbra.
 float shadowDisk(vec2 uv, float ref, vec4 bounds, float radius, int taps) {
     vec2 scale = frame.shadowAtlas.xy * radius;

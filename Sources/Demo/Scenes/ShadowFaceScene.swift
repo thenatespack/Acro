@@ -10,8 +10,9 @@ import Foundation
 /// Realistic Human example saved to a file); without it, a stand-in head of spheres and a capsule.
 /// `SHADOWFACE_EYE=x,y,z` and `SHADOWFACE_TARGET=x,y,z` move the camera, `SHADOWFACE_SUN=x,y,z`
 /// is the direction toward the sun, `SHADOWFACE_FOV` the vertical field of view in degrees,
-/// `SHADOWFACE_LAMBDA` the cascade split lambda, and `SHADOWFACE_TRANSMISSION=t` gives the figure's
-/// skin-colored parts the skin preset with that transmission.
+/// `SHADOWFACE_LAMBDA` the cascade split lambda, `SHADOWFACE_CONTACT` the sun's contact shadow
+/// length in meters (0: off), and `SHADOWFACE_TRANSMISSION=t` gives the figure's skin-colored
+/// parts the skin preset with that transmission.
 final class ShadowFaceScene: DemoScene {
     static let name = "shadowface"
     static let summary = "sun shadows on a face close-up (chin on neck, nose, ears); SHADOWFACE_BUILD=<.meshbuild>"
@@ -101,10 +102,12 @@ final class ShadowFaceScene: DemoScene {
         world.propagateTransforms()
     }
 
-    /// The sun: the component's defaults unless `SHADOWFACE_LAMBDA` sets the cascade split.
+    /// The sun: the component's defaults unless `SHADOWFACE_LAMBDA` / `SHADOWFACE_CONTACT` set the
+    /// cascade split / contact shadow length.
     private static func sunLight(_ env: [String: String]) -> DirectionalLight {
         var light = DirectionalLight(color: Vec3(1, 0.95, 0.88), intensity: 2.6)
         if let lambda = env["SHADOWFACE_LAMBDA"].flatMap(Float.init) { light.cascadeSplitLambda = lambda }
+        if let length = env["SHADOWFACE_CONTACT"].flatMap(Float.init) { light.contactShadowLength = length }
         return light
     }
 
