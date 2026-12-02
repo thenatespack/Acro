@@ -428,7 +428,7 @@ public final class SceneRenderer {
         /// A material graph's shader variant (`MaterialGraphProgram.key`).
         var graph: String? = nil
         /// The vertex paint shaders (mesh_paint.vert) with the mesh's `VertexPaint` stream (vertex
-        /// buffer 2). Never with `skinned` or `graph`. Blended painted batches test depth with
+        /// buffer 2). Never with `skinned` or `graph`; with `skin`, mesh_skin_paint(_probes).frag. Blended painted batches test depth with
         /// less-or-equal, so a painted layer can lie on the very surface it blends over.
         var painted: Bool = false
         /// The swaying vertex shader (mesh_wind.vert, or mesh_paint_wind.vert with `painted`; `Material.sways`).
@@ -440,8 +440,8 @@ public final class SceneRenderer {
         /// The light probe fragment variants (mesh*_probes.frag), while the frame has probes. Never
         /// with `graph` or `fur`.
         var probes: Bool = false
-        /// Skin and eye shading (mesh_skin(_probes).frag; `Material.usesSkinShading`). Never with
-        /// `graph`, `fur`, `painted` or `wind`.
+        /// Skin and eye shading (mesh_skin(_probes).frag, mesh_skin_paint(_probes).frag with
+        /// `painted`; `Material.usesSkinShading`). Never with `graph`, `fur` or `wind`.
         var skin: Bool = false
     }
 
@@ -1274,7 +1274,7 @@ public final class SceneRenderer {
             for batch in batches {
                 var key = Self.pipelineKey(for: materials[batch.material].material, blending: blending, reversedZ: reversedZ)
                 key.skinned = batch.skin >= 0
-                key.painted = !key.skinned && key.graph == nil && !key.skin && !paintUnavailable && meshes[batch.mesh].paintBuffer != nil
+                key.painted = !key.skinned && key.graph == nil && !paintUnavailable && meshes[batch.mesh].paintBuffer != nil
                 key.probes = uniforms.probes != .zero && key.graph == nil && key.fur == nil
                 if current?.pipeline != key {
                     var made = pipeline(key)
@@ -1359,7 +1359,7 @@ public final class SceneRenderer {
             shader = furShader
         }
         if key.skin {
-            guard let skinShader = skinShader(skinned: key.skinned, probes: key.probes) else { return nil }
+            guard let skinShader = skinShader(skinned: key.skinned, probes: key.probes, painted: key.painted) else { return nil }
             shader = skinShader
         } else if key.probes {
             guard let probeFragment = probeFragmentShader(painted: key.painted, alphaTested: key.alphaTested) else { return nil }

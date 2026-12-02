@@ -492,3 +492,84 @@ public struct MeshBuildEye: Codable, Equatable, Sendable {
                   irisDepth: (try? c.decodeIfPresent(Float.self, forKey: .irisDepth)) ?? nil)
     }
 }
+
+// MARK: - Paint (EngineMeshBuild/MeshBuildPaint.swift)
+
+/// One stroke of a part's `paint`: a colour laid over the part's surface where the stroke
+/// reaches, blended by `strength`. A stroke reaches either a soft spot (`center` and `radius`,
+/// in the part's space) or, on a `cage`, the cage points it lists (`points`), smoothed with the
+/// surface like the points themselves. Every key optional; a stroke without a colour does nothing.
+public struct MeshBuildPaint: Codable, Equatable, Sendable {
+    /// [r, g, b] 0-1 sRGB: the colour painted (`mix`) or multiplied in (`multiply`).
+    public var color: Vec3?
+    /// 0...1 (default 1): how much of the colour reaches the surface at the stroke's middle.
+    public var strength: Float?
+    /// `"mix"` (default: the surface turns toward `color`) or `"multiply"` (the surface's colour
+    /// times `color`, so [1, 0.85, 0.85] reddens any tone alike).
+    public var mode: String?
+    /// A spot's middle, [x, y, z] meters in the part's space (before deformers and mirroring).
+    public var center: Vec3?
+    /// A spot's reach, meters: one radius or [x, y, z] for an ellipsoid (default 0.05).
+    public var radius: MeshBuildPaintRadius?
+    /// 0...1 (default 1): the outer part of the radius that fades out (1: fades all the way from
+    /// the middle, 0: a hard edge).
+    public var falloff: Float?
+    /// Cage point indices the stroke paints (cage parts); the colour fades over their neighbouring faces.
+    public var points: [Int]?
+    /// A factor on the surface's roughness where the stroke reaches (0.8: glossier, 1.2: duller).
+    public var roughness: Float?
+
+    public init(color: Vec3? = nil, strength: Float? = nil, mode: String? = nil, center: Vec3? = nil, radius: MeshBuildPaintRadius? = nil,
+                falloff: Float? = nil, points: [Int]? = nil, roughness: Float? = nil) {
+        self.color = color
+        self.strength = strength
+        self.mode = mode
+        self.center = center
+        self.radius = radius
+        self.falloff = falloff
+        self.points = points
+        self.roughness = roughness
+    }
+
+    private enum CodingKeys: String, CodingKey { case color, strength, mode, center, radius, falloff, points, roughness }
+
+    /// Lenient: a value of the wrong type reads as unset.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(color: (try? c.decodeIfPresent(Vec3.self, forKey: .color)) ?? nil,
+                  strength: (try? c.decodeIfPresent(Float.self, forKey: .strength)) ?? nil,
+                  mode: (try? c.decodeIfPresent(String.self, forKey: .mode)) ?? nil,
+                  center: (try? c.decodeIfPresent(Vec3.self, forKey: .center)) ?? nil,
+                  radius: (try? c.decodeIfPresent(MeshBuildPaintRadius.self, forKey: .radius)) ?? nil,
+                  falloff: (try? c.decodeIfPresent(Float.self, forKey: .falloff)) ?? nil,
+                  points: (try? c.decodeIfPresent([Int].self, forKey: .points)) ?? nil,
+                  roughness: (try? c.decodeIfPresent(Float.self, forKey: .roughness)) ?? nil)
+    }
+}
+
+/// A paint spot's radius: one number (a sphere) or [x, y, z] (an ellipsoid along the part's axes).
+public struct MeshBuildPaintRadius: Codable, Equatable, Sendable {
+    public var value: Vec3
+    /// Whether the file gave one number (written back as one).
+    public var uniform: Bool
+
+    public init(_ radius: Float) {
+        value = Vec3(repeating: radius)
+        uniform = true
+    }
+
+    public init(_ radii: Vec3) {
+        value = radii
+        uniform = false
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let r = try? c.decode(Float.self) { self.init(r) } else { self.init(try c.decode(Vec3.self)) }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.singleValueContainer()
+        if uniform { try c.encode(value.x) } else { try c.encode(value) }
+    }
+}
