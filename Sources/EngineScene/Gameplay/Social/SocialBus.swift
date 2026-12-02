@@ -43,9 +43,19 @@ public enum SocialOp: String, Codable, CaseIterable, Sendable {
     case channelJoin, channelLeave, channelPassword, channelModerator, channelUnmoderator, channelKick, channelBan, channelUnban, channelOwner
     // Notifications from a node after it committed something itself (nodes only)
     case mailSent, guildBankChanged
+    // Instances and queues (ACRO_NEEDS 17), answered by the `InstanceDirector` beside the hub.
+    // `instanceEnter` (text: the map) is sent by a zone server when the character walks into an
+    // `InstancePortal`. `queueJoin`: text "dungeon", "dungeon:<map>", "battleground:<map>",
+    // "arena:2"; value the roles (InstanceRole bits); target "Name=roles,…" for group members.
+    // `lockoutExtend`: text the map, flag extend (false: undo). `queueLeave`: text the queue (empty: all).
+    case instanceEnter, instanceLeave, instanceReset, instanceInfo, lockoutList, lockoutExtend, queueJoin, queueLeave, queueStatus
 
     /// Ops a node sends on its own, never on a client's behalf.
-    public static let nodeOnly: Set<SocialOp> = [.login, .logout, .presence, .memberStatus, .mailSent, .guildBankChanged]
+    public static let nodeOnly: Set<SocialOp> = [.login, .logout, .presence, .memberStatus, .mailSent, .guildBankChanged, .instanceEnter]
+
+    /// The instance and queue ops (the hub hands them to its `instanceHandler`).
+    public static let instanceOps: Set<SocialOp> = [.instanceEnter, .instanceLeave, .instanceReset, .instanceInfo, .lockoutList, .lockoutExtend,
+                                                    .queueJoin, .queueLeave, .queueStatus]
 }
 
 /// A request from a node to the hub, about one character (`owner`).
@@ -107,6 +117,8 @@ public enum SocialEvent: Codable, Equatable, Sendable {
     case guildBankChanged(guild: String)
     /// Muted until (wall clock; 0: unmuted).
     case muted(until: Double, reason: String)
+    /// Instances and queues (ACRO_NEEDS 17).
+    case instance(InstanceEvent)
 }
 
 /// Events for characters, as the hub sends them to a node.
@@ -127,13 +139,17 @@ public struct SocialEnvelope: Codable, Equatable, Sendable {
     public var sent: Double
     public var commands: [SocialCommand]
     public var deliveries: [SocialDelivery]
+    /// Between the instance director and the instance hosts (ACRO_NEEDS 17).
+    public var instance: [InstanceBusMessage]?
 
-    public init(from: String, to: String, sent: Double = 0, commands: [SocialCommand] = [], deliveries: [SocialDelivery] = []) {
+    public init(from: String, to: String, sent: Double = 0, commands: [SocialCommand] = [], deliveries: [SocialDelivery] = [],
+                instance: [InstanceBusMessage]? = nil) {
         self.from = from
         self.to = to
         self.sent = sent
         self.commands = commands
         self.deliveries = deliveries
+        self.instance = instance
     }
 }
 

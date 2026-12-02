@@ -29,7 +29,14 @@ import EngineScene
 //                                     a fresh one for the zone that owns its character now
 //     GET /v1/dev/token?owner=&name=&account=   a token for any character (only with --dev-tokens:
 //                                     bots and local tests without a login service)
-// - sends realm heartbeats to the login service (`loginURL`): population and capacity, signed.
+// - sends realm heartbeats to the login service (`loginURL`): population and capacity, signed;
+// - with an `instances` section (ACRO_NEEDS 17, docs/Server.md "Instances"): runs the
+//   `InstanceDirector` beside the hub, starts the shared instance hosts (`--instance-host <id>`)
+//   like zones, starts a dedicated host process per raid or battleground on demand, releases the
+//   characters of a host that died, and answers
+//     GET /v1/instances               hosts, instances (players, state), queues, stats
+//     GET /v1/lockouts?owner=         a character's raid saves
+//     GET /v1/rating?owner=&bracket=  its arena rating
 
 @MainActor
 public final class WorldService {
@@ -71,6 +78,22 @@ public final class WorldService {
         var startedAt: Double = 0
     }
     private var zones: [String: Zone] = [:]
+    /// The instance director (with an `instances` section and a hub).
+    public private(set) var director: InstanceDirector?
+    /// Instance host processes: shared (from the world file) and dedicated (one per raid or battleground).
+    private struct HostProcess {
+        var id: String
+        var dedicated: Bool
+        var port: UInt16?
+        var process: Process?
+        var status = "stopped"
+        var restarts = 0
+        var crashes = 0
+        var restartAt: Double?
+        var lastExit: String?
+    }
+    private var hostProcesses: [String: HostProcess] = [:]
+    private var nextDedicated = 1
     private var store: (any ZonePresenceStore & GameplayTransactionStore & CharacterStore)?
     private var stores: GameplayStores?
     public private(set) var hub: SocialHub?
@@ -108,6 +131,12 @@ public final class WorldService {
             let bus = try opener(url, socialHubAddress, log)
             self.bus = bus
             hub = SocialHub(bus: bus, store: social)
+            if let instances = config.instances, let hub {
+                let director = InstanceDirector(hub: hub, bus: bus, config: instances, store: opened.records)
+                director.log = { [log] event, fields in log.log(.info, event, fields.sorted { $0.key < $1.key }.map { ($0.key, ServerLogValue.string($0.value)) }) }
+                director.startDedicatedHost = { [unowned self] spec in startDedicatedHost(for: spec) }
+                self.director = director
+            }
         } else {
             log.warning("world.noHub", ["message": .string("no social bus: zone servers keep their own hubs")])
         }
@@ -127,7 +156,13 @@ public final class WorldService {
         self.endpoint = endpoint
         log.info("world.started", ["realm": .string(config.realm), "zones": .int(config.zones.count), "port": .int(Int(endpoint.port)),
                                    "hub": .bool(hub != nil), "devTokens": .bool(devTokens)])
-        if startsServers { for id in config.zones.map(\.id) { start(id) } }
+        if startsServers {
+            for id in config.zones.map(\.id) { start(id) }
+            for host in config.instances?.hosts ?? [] {
+                hostProcesses[host.id] = HostProcess(id: host.id, dedicated: false)
+                startHost(host.id)
+            }
+        }
         let dt = 1 / tickRate
         while stopReason == nil {
             if let signal = ServerSignals.take() { stopReason = signal; break }
@@ -149,6 +184,8 @@ public final class WorldService {
         }
         bus?.poll()
         hub?.update()
+        watchHosts(now: now)
+        director?.update()
         endpoint?.poll(now: now) { method, path in response(method: method, path: path) }
         if let login = config.worldService.loginURL, now >= nextHeartbeat {
             nextHeartbeat = now + 10
@@ -232,6 +269,103 @@ public final class WorldService {
         if dropped > 0 { log.info("world.hubDropped", ["zone": .string(id), "characters": .int(dropped)]) }
     }
 
+    // MARK: Instance hosts
+
+    private func hostArguments(_ id: String) -> [String]? {
+        guard let host = hostProcesses[id] else { return nil }
+        var args = ["--world", configPath, "--instance-host", id]
+        if host.dedicated, let port = host.port {
+            args += ["--instance-dedicated", "--instance-port", "\(port)"] + (config.instances?.dedicated?.arguments ?? [])
+        } else {
+            args += config.instances?.host(id)?.arguments ?? []
+        }
+        return args
+    }
+
+    private func startHost(_ id: String) {
+        guard var host = hostProcesses[id], let args = hostArguments(id), !config.worldService.serverCommand.isEmpty else { return }
+        let command = config.worldService.serverCommand
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: command[0])
+        process.arguments = Array(command.dropFirst()) + args
+        process.environment = ProcessInfo.processInfo.environment
+        if let directory = logDirectory {
+            let path = "\(directory)/\(id).log"
+            if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
+            if let handle = FileHandle(forWritingAtPath: path) {
+                handle.seekToEndOfFile()
+                process.standardOutput = handle
+                process.standardError = handle
+            }
+        }
+        do { try process.run() } catch {
+            log.error("world.hostStartFailed", ["host": .string(id), "error": .string("\(error)")])
+            host.restartAt = host.dedicated ? nil : Self.now() + 5
+            hostProcesses[id] = host
+            return
+        }
+        host.process = process
+        host.status = "starting"
+        host.restartAt = nil
+        hostProcesses[id] = host
+        log.info("world.hostStarted", ["host": .string(id), "pid": .int(Int(process.processIdentifier)), "dedicated": .bool(host.dedicated)])
+    }
+
+    /// A process of its own for `spec` (a raid or battleground): a port from `instances.dedicated`.
+    private func startDedicatedHost(for spec: InstanceSpec) -> String? {
+        guard startsServers, let dedicated = config.instances?.dedicated else { return nil }
+        let used = Set(hostProcesses.values.compactMap { $0.process != nil ? $0.port : nil })
+        guard let port = dedicated.portRange.first(where: { !used.contains($0) }) else {
+            log.warning("world.noDedicatedPort", ["instance": .string(spec.id)])
+            return nil
+        }
+        let id = "dyn-\(nextDedicated)"
+        nextDedicated += 1
+        hostProcesses[id] = HostProcess(id: id, dedicated: true, port: port)
+        startHost(id)
+        return hostProcesses[id]?.process == nil ? nil : id
+    }
+
+    private func watchHosts(now: Double) {
+        for id in hostProcesses.keys.sorted() {
+            guard var host = hostProcesses[id] else { continue }
+            if let process = host.process, !process.isRunning {
+                let status = process.terminationStatus
+                let reason = process.terminationReason == .uncaughtSignal ? "signal \(status)" : "exit \(status)"
+                host.process = nil
+                host.lastExit = reason
+                let crashed = stopReason == nil && !(host.dedicated && status == 0)
+                host.status = crashed ? "down" : "stopped"
+                if crashed { host.crashes += 1 }
+                if crashed, !host.dedicated { host.restartAt = config.worldService.restartDelay.map { now + $0 } }
+                hostProcesses[id] = host
+                log.warning("world.hostExited", ["host": .string(id), "reason": .string(reason)])
+                hostLost(id)
+                if host.dedicated { hostProcesses[id] = nil }
+                continue
+            }
+            if host.process != nil, host.status == "starting" { hostProcesses[id]?.status = "up" }
+            if host.process == nil, let at = host.restartAt, now >= at, stopReason == nil {
+                hostProcesses[id]?.restarts += 1
+                startHost(id)
+            }
+        }
+    }
+
+    /// An instance host went away: its instances' characters are released (they log back in
+    /// outside: their records go back to where they entered) and logged out at the hub.
+    private func hostLost(_ id: String) {
+        guard let director else { return }
+        for instance in director.instances(onHost: id) {
+            if let store {
+                let released = (try? store.releasePresences(zone: InstanceNames.zone(instance), reason: "instance host \(id) lost")) ?? []
+                if !released.isEmpty { log.info("world.released", ["instance": .string(instance), "characters": .int(released.count)]) }
+            }
+            _ = hub?.dropNode(InstanceNames.node(instance))
+        }
+        director.hostLost(id)
+    }
+
     private func applyChecks(now: Double) {
         for (id, result) in checks.take() {
             guard var zone = zones[id] else { continue }
@@ -257,9 +391,12 @@ public final class WorldService {
     private func shutdown() {
         log.info("world.stopping", ["reason": .string(stopReason ?? "")])
         for zone in zones.values { zone.process?.terminate() }
+        for host in hostProcesses.values { host.process?.terminate() }
         let deadline = Self.now() + 10
-        while zones.values.contains(where: { $0.process?.isRunning == true }), Self.now() < deadline { usleep(50_000) }
+        while zones.values.contains(where: { $0.process?.isRunning == true }) || hostProcesses.values.contains(where: { $0.process?.isRunning == true }),
+              Self.now() < deadline { usleep(50_000) }
         for zone in zones.values where zone.process?.isRunning == true { kill(zone.process!.processIdentifier, SIGKILL) }
+        for host in hostProcesses.values where host.process?.isRunning == true { kill(host.process!.processIdentifier, SIGKILL) }
         endpoint?.close()
         stores?.close()
         log.info("world.stopped", [:])
@@ -282,6 +419,10 @@ public final class WorldService {
         var players: Int
         var hubOnline: [String: Int]?
         var presence: [String: Int]?
+        /// Instance hosts and instances (ACRO_NEEDS 17).
+        var instanceHosts: [String: String]?
+        var instances: [InstanceView]?
+        var queues: [String: Int]?
     }
 
     func response(method: String, path: String) -> ServerHealthEndpoint.Response {
@@ -292,12 +433,21 @@ public final class WorldService {
             return json(200, health(presence: false))
         case "/v1/status":
             return json(200, health(presence: true))
+        case "/v1/instances":
+            guard let director else { return .init(status: 404, body: #"{"error":"no instances"}"#) }
+            return json(200, director.status())
+        case "/v1/lockouts":
+            guard let director, let owner = query["owner"] else { return .init(status: 400, body: #"{"error":"owner"}"#) }
+            return json(200, director.lockouts(of: owner))
+        case "/v1/rating":
+            guard let director, let owner = query["owner"] else { return .init(status: 400, body: #"{"error":"owner"}"#) }
+            return json(200, director.rating(of: owner, bracket: query["bracket"].flatMap(Int.init) ?? 2))
         case "/v1/locate":
             guard let owner = query["owner"], let time = query["time"], let sig = query["sig"], let t = Double(time),
                   abs(t - Self.now()) < 60, NetServiceSignature.verify(key: tokenKey, context: "acro-world-locate", message: "\(owner)|\(time)", signature: sig)
             else { return .init(status: 401, body: #"{"error":"bad signature"}"#) }
-            guard let zone = locate(owner) else { return .init(status: 503, body: #"{"error":"no zone is up for it"}"#) }
-            return json(200, ["zone": zone.id, "addresses": zone.addresses.joined(separator: ",")])
+            guard let target = locateTarget(owner) else { return .init(status: 503, body: #"{"error":"no zone is up for it"}"#) }
+            return json(200, ["zone": target.zone, "addresses": target.addresses.joined(separator: ",")])
         case "/v1/reconnect":
             guard let hex = query["token"], let token = try? NetConnectToken(hex: hex) else { return .init(status: 400, body: #"{"error":"token"}"#) }
             let now = NetClock.unixTime()
@@ -318,12 +468,24 @@ public final class WorldService {
     }
 
     private func issue(owner: String, clientID: UInt64, userData: [UInt8]) -> ServerHealthEndpoint.Response {
-        guard let zone = locate(owner) else { return .init(status: 503, body: #"{"error":"its zone isn't up; try again"}"#) }
+        guard let target = locateTarget(owner) else { return .init(status: 503, body: #"{"error":"its zone isn't up; try again"}"#) }
         guard let token = try? NetConnectTokenIssuer(key: tokenKey, protocolID: protocolID)
-            .issue(clientID: clientID, serverAddresses: zone.addresses, userData: userData, validFor: 120) else {
+            .issue(clientID: clientID, serverAddresses: target.addresses, userData: userData, validFor: 120) else {
             return .init(status: 500, body: #"{"error":"issue"}"#)
         }
-        return json(200, ["zone": zone.id, "addresses": zone.addresses.joined(separator: ","), "token": token.hex])
+        return json(200, ["zone": target.zone, "addresses": target.addresses.joined(separator: ","), "token": token.hex])
+    }
+
+    /// Where `owner` connects now: the instance its presence is in (or going to), else its zone (`locate`).
+    public func locateTarget(_ owner: String) -> (zone: String, addresses: [String])? {
+        if let row = try? store?.loadPresence(owner: owner) {
+            let at = row.state == .active ? row.zone : row.state == .transferring ? row.target : ""
+            if let id = InstanceNames.instance(ofZone: at) {
+                if let addresses = director?.addresses(of: id) { return (at, addresses) }
+                // Its instance is gone: the zone server it reaches puts it back outside.
+            }
+        }
+        return locate(owner).map { ($0.id, $0.addresses) }
     }
 
     /// The zone that should take `owner` now: where its presence is (or is going), else where it
@@ -336,6 +498,10 @@ public final class WorldService {
             case .transferring: id = row.target
             case .offline: id = nil
             }
+        }
+        if let current = id, InstanceNames.instance(ofZone: current) != nil {
+            // In an instance that isn't running: where it entered from.
+            id = nil
         }
         if id == nil, let record = try? store?.loadCharacter(owner: owner), record.position.count == 3 {
             id = config.zone(at: record.position[0], record.position[2]).id
@@ -353,8 +519,16 @@ public final class WorldService {
             counts = c
         }
         let states = self.states
-        return Health(status: stopReason == nil ? "ok" : "stopping", realm: config.realm, uptimeSeconds: (Self.now() - started).rounded(),
-                      zones: states, players: states.reduce(0) { $0 + $1.players }, hubOnline: hub?.onlineByNode, presence: counts)
+        var health = Health(status: stopReason == nil ? "ok" : "stopping", realm: config.realm, uptimeSeconds: (Self.now() - started).rounded(),
+                            zones: states, players: states.reduce(0) { $0 + $1.players }, hubOnline: hub?.onlineByNode, presence: counts)
+        if let director {
+            let status = director.status()
+            health.instanceHosts = Dictionary(uniqueKeysWithValues: hostProcesses.values.map { ($0.id, $0.status) })
+            health.instances = status.instances
+            health.queues = status.queues
+            health.players += status.instances.reduce(0) { $0 + $1.players.count }
+        }
+        return health
     }
 
     private func json<T: Encodable>(_ status: Int, _ value: T) -> ServerHealthEndpoint.Response {

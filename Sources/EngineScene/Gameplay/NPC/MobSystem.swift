@@ -28,6 +28,7 @@ extension World {
         for gone in state.units.keys where !isAlive(gone) || !has(MobBehavior.self, for: gone) { state.units[gone] = nil }
         if state.drivenAt.keys.contains(where: { !isAlive($0) }) { state.drivenAt = state.drivenAt.filter { isAlive($0.key) } }
         updateEncounters(dt)
+        updatePvP(dt)
     }
 
     private func updateMob(_ mob: Entity, _ behavior: MobBehavior, players: [(Entity, Bool)]?, dt: Float) {

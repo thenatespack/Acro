@@ -1593,6 +1593,17 @@ public final class NetClient {
         previous.entityReferences = [:]
     }
 
+    /// Despawns every entity this connection applied to the world and stops applying (a move
+    /// into another scene: an instance, ACRO_NEEDS 17).
+    public func forgetAppliedEntities() {
+        for id in applied.keys.sorted() {
+            if let entity = world.entity(for: id), world.isAlive(entity) { world.despawn(entity) }
+        }
+        applied = [:]
+        entityReferences = [:]
+        appliesToWorld = false
+    }
+
     /// Events since the last call: connected, disconnected, messages.
     public func pollEvents() -> [NetClientEvent] {
         defer { events = [] }
