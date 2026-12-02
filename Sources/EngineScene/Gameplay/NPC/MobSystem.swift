@@ -12,6 +12,10 @@ extension World {
     /// The "mobs" system (after "targeting"): spawners, then every `MobBehavior` (aggro, social
     /// aggro, leash, evade and reset, fleeing, deaths), then encounter areas.
     public func updateMobs(dt: Float? = nil) {
+        asStageRun { updateMobsNow(dt: dt) }
+    }
+
+    private func updateMobsNow(dt: Float?) {
         let dt = Swift.max(dt ?? time.delta, 0)
         let state = mobs
         state.time += Double(dt)
@@ -20,24 +24,13 @@ extension World {
         var list: [(Entity, MobBehavior)] = []
         query(MobBehavior.self) { entity, behavior in list.append((entity, behavior)) }
         list.sort { $0.0.index < $1.0.index }
-        let players = playerUnitsForAggro()
-        for (mob, behavior) in list { updateMob(mob, behavior, players: players, dt: dt) }
+        for (mob, behavior) in list { updateMob(mob, behavior, players: nil, dt: dt) }
         for gone in state.units.keys where !isAlive(gone) || !has(MobBehavior.self, for: gone) { state.units[gone] = nil }
         if state.drivenAt.keys.contains(where: { !isAlive($0) }) { state.drivenAt = state.drivenAt.filter { isAlive($0.key) } }
         updateEncounters(dt)
     }
 
-    /// Living units mobs may pull: players and their pets (everyone with `aggroOnNPCs`).
-    private func playerUnitsForAggro() -> [(Entity, Bool)] {
-        var out: [(Entity, Bool)] = []
-        query(Health.self) { entity, health in
-            guard !health.dead else { return }
-            out.append((entity, false))
-        }
-        return out.map { ($0.0, isPlayerUnit($0.0)) }
-    }
-
-    private func updateMob(_ mob: Entity, _ behavior: MobBehavior, players: [(Entity, Bool)], dt: Float) {
+    private func updateMob(_ mob: Entity, _ behavior: MobBehavior, players: [(Entity, Bool)]?, dt: Float) {
         guard let health = get(Health.self, for: mob) else { return }
         let state = mobs
         if !has(Threat.self, for: mob) { add(Threat(), to: mob) }
@@ -149,10 +142,18 @@ extension World {
 
     private func flat(_ v: Vec3) -> Vec3 { Vec3(v.x, 0, v.z) }
 
-    /// The nearest unit `mob` would pull now, if any.
+    /// The nearest unit `mob` would pull now, if any. `players` (units and whether each is a
+    /// player) replaces the unit grid's candidates: the living units within the largest radius
+    /// its aggro can have (players only, unless `aggroOnNPCs`).
     public func aggroCandidate(for mob: Entity, _ behavior: MobBehavior, players: [(Entity, Bool)]? = nil) -> Entity? {
-        let list = players ?? playerUnitsForAggro()
         let here = abilityPosition(mob)
+        let list = players ?? {
+            let reach = Swift.max(behavior.aggroRadius, behavior.aggroMin, behavior.aggroMax)
+            return unitsNear(here, radius: reach, playersOnly: !behavior.aggroOnNPCs).compactMap { unit -> (Entity, Bool)? in
+                guard unit != mob, let health = get(Health.self, for: unit), !health.dead else { return nil }
+                return (unit, behavior.aggroOnNPCs ? isPlayerUnit(unit) : true)
+            }
+        }()
         var best: (Entity, Float)?
         for (unit, isPlayer) in list where unit != mob {
             guard isPlayer || behavior.aggroOnNPCs, reaction(mob, unit) == .hostile, !isEvading(unit), isVisible(mob, toPlayer: unit) else { continue }
@@ -191,7 +192,14 @@ extension World {
         guard !enemies.isEmpty else { return 0 }
         let here = abilityPosition(mob)
         var allies: [(Entity, MobBehavior)] = []
-        query(MobBehavior.self) { other, b in allies.append((other, b)) }
+        if group && !behavior.group.isEmpty {
+            // Its pack can be anywhere: every mob.
+            query(MobBehavior.self) { other, b in allies.append((other, b)) }
+        } else if radius > 0 {
+            for other in unitsNear(here, radius: radius) {
+                if let b = get(MobBehavior.self, for: other) { allies.append((other, b)) }
+            }
+        }
         var came = 0
         for (ally, allyBehavior) in allies.sorted(by: { $0.0.index < $1.0.index }) where ally != mob {
             guard isLivingUnit(ally), mobs.units[ally]?.mode ?? .idle == .idle else { continue }

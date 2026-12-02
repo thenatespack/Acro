@@ -261,18 +261,19 @@ extension World {
         let me = damageable(viewer) ?? viewer
         let at = abilityPosition(me)
         var found: [TabCandidate] = []
-        query(Health.self) { entity, health in
-            guard !health.dead, entity != me, isHostile(me, entity), isVisible(entity, toPlayer: me) else { return }
+        for entity in unitsNear(at, radius: range) {
+            guard let health = get(Health.self, for: entity), !health.dead, entity != me, isHostile(me, entity),
+                  isVisible(entity, toPlayer: me) else { continue }
             let p = abilityPosition(entity)
             let distance = length(p - at)
-            guard distance <= range else { return }
+            guard distance <= range else { continue }
             var toward = Vec3(p.x - eye.x, 0, p.z - eye.z)
             var off: Float = 0
             if length(toward) > 1e-4 {
                 toward = normalize(toward)
                 off = acosf(Swift.min(Swift.max(dot(toward, flat), -1), 1))
             }
-            guard off <= half else { return }
+            guard off <= half else { continue }
             found.append(TabCandidate(unit: entity, distance: distance, angle: off * 180 / .pi,
                                       score: distance * (1 + state.tabAngleWeight * off / half)))
         }

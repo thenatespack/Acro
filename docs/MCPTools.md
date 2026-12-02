@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 400 tools.
+named by its id (see README › Use the editor › AI control). 411 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -24,6 +24,7 @@ optional arguments.
 | `builder` | [`builder.select`](#builderselect) |
 | `cameraRig` | [`cameraRig.activate`](#camerarigactivate), [`cameraRig.setTarget`](#camerarigsettarget), [`cameraRig.state`](#camerarigstate) |
 | `character` | [`character.action`](#characteraction), [`character.bones`](#characterbones), [`character.combat`](#charactercombat), [`character.edit`](#characteredit), [`character.get`](#characterget), [`character.ik`](#characterik), [`character.new`](#characternew), [`character.open`](#characteropen), [`character.ragdoll`](#characterragdoll), [`character.set`](#characterset), [`character.state`](#characterstate) |
+| `chat` | [`chat.channel`](#chatchannel), [`chat.friends`](#chatfriends), [`chat.log`](#chatlog), [`chat.mute`](#chatmute), [`chat.send`](#chatsend) |
 | `combat` | [`combat.inspect`](#combatinspect), [`combat.overlay`](#combatoverlay), [`combat.simulateHit`](#combatsimulatehit), [`combat.state`](#combatstate) |
 | `component` | [`component.add`](#componentadd), [`component.remove`](#componentremove), [`component.setField`](#componentsetfield), [`component.types`](#componenttypes) |
 | `diagnostics` | [`diagnostics.get`](#diagnosticsget) |
@@ -37,6 +38,8 @@ optional arguments.
 | `game` | [`game.build`](#gamebuild), [`game.buildServer`](#gamebuildserver), [`game.info`](#gameinfo), [`game.load`](#gameload), [`game.reload`](#gamereload), [`game.unload`](#gameunload) |
 | `gridMap` | [`gridMap.edit`](#gridmapedit), [`gridMap.erase`](#gridmaperase), [`gridMap.fill`](#gridmapfill), [`gridMap.get`](#gridmapget), [`gridMap.new`](#gridmapnew), [`gridMap.open`](#gridmapopen), [`gridMap.paint`](#gridmappaint), [`gridMap.set`](#gridmapset) |
 | `groom` | [`groom.apply`](#groomapply), [`groom.edit`](#groomedit), [`groom.examples`](#groomexamples), [`groom.get`](#groomget), [`groom.new`](#groomnew), [`groom.open`](#groomopen), [`groom.presets`](#groompresets), [`groom.preview`](#groompreview), [`groom.set`](#groomset) |
+| `group` | [`group.state`](#groupstate) |
+| `guild` | [`guild.bank`](#guildbank), [`guild.state`](#guildstate) |
 | `input` | [`input.action`](#inputaction), [`input.actions`](#inputactions), [`input.bindings.get`](#inputbindingsget), [`input.bindings.reset`](#inputbindingsreset), [`input.bindings.set`](#inputbindingsset), [`input.clear`](#inputclear), [`input.gamepad`](#inputgamepad), [`input.inject`](#inputinject), [`input.state`](#inputstate) |
 | `interaction` | [`interaction.list`](#interactionlist), [`interaction.use`](#interactionuse) |
 | `inventory` | [`inventory.equip`](#inventoryequip), [`inventory.get`](#inventoryget), [`inventory.give`](#inventorygive), [`inventory.move`](#inventorymove), [`inventory.remove`](#inventoryremove) |
@@ -46,6 +49,7 @@ optional arguments.
 | `lighting` | [`lighting.bake`](#lightingbake), [`lighting.debug`](#lightingdebug) |
 | `log` | [`log.clear`](#logclear), [`log.read`](#logread) |
 | `loot` | [`loot.edit`](#lootedit), [`loot.examples`](#lootexamples), [`loot.get`](#lootget), [`loot.group`](#lootgroup), [`loot.new`](#lootnew), [`loot.preview`](#lootpreview), [`loot.set`](#lootset), [`loot.state`](#lootstate) |
+| `mail` | [`mail.send`](#mailsend), [`mail.state`](#mailstate) |
 | `map` | [`map.bake`](#mapbake), [`map.discovery`](#mapdiscovery), [`map.edit`](#mapedit), [`map.get`](#mapget), [`map.list`](#maplist), [`map.markers`](#mapmarkers) |
 | `material` | [`material.get`](#materialget), [`material.set`](#materialset) |
 | `materialGraph` | [`materialGraph.assign`](#materialgraphassign), [`materialGraph.edit`](#materialgraphedit), [`materialGraph.get`](#materialgraphget), [`materialGraph.new`](#materialgraphnew), [`materialGraph.nodes`](#materialgraphnodes), [`materialGraph.open`](#materialgraphopen), [`materialGraph.set`](#materialgraphset) |
@@ -67,6 +71,7 @@ optional arguments.
 | `scene` | [`scene.discardRecovery`](#scenediscardrecovery), [`scene.hierarchy`](#scenehierarchy), [`scene.listRecovery`](#scenelistrecovery), [`scene.new`](#scenenew), [`scene.open`](#sceneopen), [`scene.raycast`](#sceneraycast), [`scene.recover`](#scenerecover), [`scene.save`](#scenesave), [`scene.saveAs`](#scenesaveas) |
 | `script` | [`script.list`](#scriptlist), [`script.new`](#scriptnew), [`script.open`](#scriptopen), [`script.save`](#scriptsave) |
 | `selection` | [`selection.clear`](#selectionclear), [`selection.get`](#selectionget), [`selection.set`](#selectionset) |
+| `server` | [`server.profile`](#serverprofile) |
 | `settings` | [`settings.get`](#settingsget), [`settings.setEditor`](#settingsseteditor), [`settings.setProject`](#settingssetproject) |
 | `sfx` | [`sfx.edit`](#sfxedit), [`sfx.exportWav`](#sfxexportwav), [`sfx.get`](#sfxget), [`sfx.new`](#sfxnew), [`sfx.open`](#sfxopen), [`sfx.play`](#sfxplay), [`sfx.set`](#sfxset) |
 | `spawner` | [`spawner.get`](#spawnerget), [`spawner.new`](#spawnernew), [`spawner.preview`](#spawnerpreview), [`spawner.set`](#spawnerset) |
@@ -1722,6 +1727,177 @@ Result:
 - `verticalVelocity`: number
 - `wallNormal?`: number[3] — [x, y, z]
 
+## chat
+
+### `chat.channel`
+
+**Chat Channel**
+
+While playing: custom chat channels as a player. op join (channel, password: a new channel is created with it, its joiner the owner), leave, password (owner or moderator; "" removes it), moderator / unmoderator / owner (the owner; name), kick / ban / unban (owner or moderator; name). Without op it reports the player's channels (members online, moderators). Joined channels are stored and rejoined at login. With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
+
+Arguments:
+
+- `channel?`: string
+- `client?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `name?`: string
+- `op?`: string
+- `password?`: string
+
+Result:
+
+- `bank?`: {guild: string, log: [object], money: integer, revision: integer, tabs: [object], withdrawals: object}
+- `channels?`: [{hasPassword: boolean, members: integer, moderators: [string], name: string, online: [string], owner: string}]
+- `chat?`: [string]
+- `failure?`: string
+- `friends?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `group?`: {id: string, leader: string, lootMode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", masterLooter: string, members: [object], raid: boolean, readyCheck?: {answers: object, by: string, expires: number, finished: boolean, id: integer, started: number}, threshold: string (7 cases)}
+- `groupInvite?`: string
+- `guild?`: {id: string, info: string, leader: string, members: [object], motd: string, name: string, permissions: integer, rank: integer, ranks: [object]}
+- `guildInvite?`: string
+- `ignores?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `mailbox?`: [{body: string, cod: integer, expires: number, from: string, fromName: string, id: string, items: [object], kind: string, money: integer, read: boolean, returned: boolean, revision: integer, sent: number, subject: string, to: string, toName: string}]
+- `members?`: [{dead: boolean, entity?: entity id, health: number, healthMax: number, level: integer, name: string, node: string, online: boolean, owner: string, position: [number], power: number, powerMax: number, powerType: string, zone: string}]
+- `message`: string
+- `messages?`: [{channel: string (12 cases), channelName: string, echo: boolean, gameMaster: boolean, id: integer, links: [object], scrambled: boolean, sender: string, senderFaction: string, senderOwner: string, target: string, text: string, time: number}]
+- `mutedUntil?`: number
+- `ok`: boolean
+- `owner`: string
+
+### `chat.friends`
+
+**Friends and Ignores**
+
+While playing: a player's friend list (name, note, online, level, class, zone) and ignore list. op add (name, note), remove, note, ignore, unignore by character name (online or stored). Friends hear when the other comes online or goes offline; an ignored character's chat, whispers and invitations never reach the player (the server drops them). With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
+
+Arguments:
+
+- `client?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `name?`: string
+- `note?`: string
+- `op?`: string
+
+Result:
+
+- `bank?`: {guild: string, log: [object], money: integer, revision: integer, tabs: [object], withdrawals: object}
+- `channels?`: [{hasPassword: boolean, members: integer, moderators: [string], name: string, online: [string], owner: string}]
+- `chat?`: [string]
+- `failure?`: string
+- `friends?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `group?`: {id: string, leader: string, lootMode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", masterLooter: string, members: [object], raid: boolean, readyCheck?: {answers: object, by: string, expires: number, finished: boolean, id: integer, started: number}, threshold: string (7 cases)}
+- `groupInvite?`: string
+- `guild?`: {id: string, info: string, leader: string, members: [object], motd: string, name: string, permissions: integer, rank: integer, ranks: [object]}
+- `guildInvite?`: string
+- `ignores?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `mailbox?`: [{body: string, cod: integer, expires: number, from: string, fromName: string, id: string, items: [object], kind: string, money: integer, read: boolean, returned: boolean, revision: integer, sent: number, subject: string, to: string, toName: string}]
+- `members?`: [{dead: boolean, entity?: entity id, health: number, healthMax: number, level: integer, name: string, node: string, online: boolean, owner: string, position: [number], power: number, powerMax: number, powerType: string, zone: string}]
+- `message`: string
+- `messages?`: [{channel: string (12 cases), channelName: string, echo: boolean, gameMaster: boolean, id: integer, links: [object], scrambled: boolean, sender: string, senderFaction: string, senderOwner: string, target: string, text: string, time: number}]
+- `mutedUntil?`: number
+- `ok`: boolean
+- `owner`: string
+
+### `chat.log`
+
+**Chat Log** · _read-only_
+
+While playing: the chat lines a player got (newest last; channel, sender, text, scrambled, echo, links, time) and its friends, channels, group and guild. With `client`, what that network play client received.
+
+Arguments:
+
+- `client?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `limit?`: integer
+
+Result:
+
+- `bank?`: {guild: string, log: [object], money: integer, revision: integer, tabs: [object], withdrawals: object}
+- `channels?`: [{hasPassword: boolean, members: integer, moderators: [string], name: string, online: [string], owner: string}]
+- `chat?`: [string]
+- `failure?`: string
+- `friends?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `group?`: {id: string, leader: string, lootMode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", masterLooter: string, members: [object], raid: boolean, readyCheck?: {answers: object, by: string, expires: number, finished: boolean, id: integer, started: number}, threshold: string (7 cases)}
+- `groupInvite?`: string
+- `guild?`: {id: string, info: string, leader: string, members: [object], motd: string, name: string, permissions: integer, rank: integer, ranks: [object]}
+- `guildInvite?`: string
+- `ignores?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `mailbox?`: [{body: string, cod: integer, expires: number, from: string, fromName: string, id: string, items: [object], kind: string, money: integer, read: boolean, returned: boolean, revision: integer, sent: number, subject: string, to: string, toName: string}]
+- `members?`: [{dead: boolean, entity?: entity id, health: number, healthMax: number, level: integer, name: string, node: string, online: boolean, owner: string, position: [number], power: number, powerMax: number, powerType: string, zone: string}]
+- `message`: string
+- `messages?`: [{channel: string (12 cases), channelName: string, echo: boolean, gameMaster: boolean, id: integer, links: [object], scrambled: boolean, sender: string, senderFaction: string, senderOwner: string, target: string, text: string, time: number}]
+- `mutedUntil?`: number
+- `ok`: boolean
+- `owner`: string
+
+### `chat.mute`
+
+**Mute Character**
+
+While playing: mutes (or with unmute: true, unmutes) a character by name for `seconds` (300), as the server itself (a game master). A muted character's chat is refused (muted) until then; the mute is stored with its social record.
+
+Arguments:
+
+- `name`: string
+- `reason?`: string
+- `seconds?`: integer
+- `unmute?`: boolean
+
+Result:
+
+- `bank?`: {guild: string, log: [object], money: integer, revision: integer, tabs: [object], withdrawals: object}
+- `channels?`: [{hasPassword: boolean, members: integer, moderators: [string], name: string, online: [string], owner: string}]
+- `chat?`: [string]
+- `failure?`: string
+- `friends?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `group?`: {id: string, leader: string, lootMode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", masterLooter: string, members: [object], raid: boolean, readyCheck?: {answers: object, by: string, expires: number, finished: boolean, id: integer, started: number}, threshold: string (7 cases)}
+- `groupInvite?`: string
+- `guild?`: {id: string, info: string, leader: string, members: [object], motd: string, name: string, permissions: integer, rank: integer, ranks: [object]}
+- `guildInvite?`: string
+- `ignores?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `mailbox?`: [{body: string, cod: integer, expires: number, from: string, fromName: string, id: string, items: [object], kind: string, money: integer, read: boolean, returned: boolean, revision: integer, sent: number, subject: string, to: string, toName: string}]
+- `members?`: [{dead: boolean, entity?: entity id, health: number, healthMax: number, level: integer, name: string, node: string, online: boolean, owner: string, position: [number], power: number, powerMax: number, powerType: string, zone: string}]
+- `message`: string
+- `messages?`: [{channel: string (12 cases), channelName: string, echo: boolean, gameMaster: boolean, id: integer, links: [object], scrambled: boolean, sender: string, senderFaction: string, senderOwner: string, target: string, text: string, time: number}]
+- `mutedUntil?`: number
+- `ok`: boolean
+- `owner`: string
+
+### `chat.send`
+
+**Send Chat**
+
+While playing: says `text` on `channel` as a player: say (30 m), yell (150 m), emote, whisper (target: a character name, on any zone server), party, raid, guild, officer, zone, trade or custom (target: a channel joined with chat.channel). The server checks mutes, the rate limit (2 lines a second, bursts of 8), repeats, the length (255), ignores; the other faction hears say and yell as gibberish. Returns the result and the speaker's last chat lines. With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
+
+Arguments:
+
+- `channel`: "say" \| "yell" \| "emote" \| "whisper" \| "party" \| "raid" \| "guild" \| "officer" \| "zone" \| "trade" \| "custom" \| "system"
+- `client?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `links?`: [{data: string, id: string, kind: string, text: string}]
+- `target?`: string
+- `text`: string
+
+Result:
+
+- `bank?`: {guild: string, log: [object], money: integer, revision: integer, tabs: [object], withdrawals: object}
+- `channels?`: [{hasPassword: boolean, members: integer, moderators: [string], name: string, online: [string], owner: string}]
+- `chat?`: [string]
+- `failure?`: string
+- `friends?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `group?`: {id: string, leader: string, lootMode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", masterLooter: string, members: [object], raid: boolean, readyCheck?: {answers: object, by: string, expires: number, finished: boolean, id: integer, started: number}, threshold: string (7 cases)}
+- `groupInvite?`: string
+- `guild?`: {id: string, info: string, leader: string, members: [object], motd: string, name: string, permissions: integer, rank: integer, ranks: [object]}
+- `guildInvite?`: string
+- `ignores?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `mailbox?`: [{body: string, cod: integer, expires: number, from: string, fromName: string, id: string, items: [object], kind: string, money: integer, read: boolean, returned: boolean, revision: integer, sent: number, subject: string, to: string, toName: string}]
+- `members?`: [{dead: boolean, entity?: entity id, health: number, healthMax: number, level: integer, name: string, node: string, online: boolean, owner: string, position: [number], power: number, powerMax: number, powerType: string, zone: string}]
+- `message`: string
+- `messages?`: [{channel: string (12 cases), channelName: string, echo: boolean, gameMaster: boolean, id: integer, links: [object], scrambled: boolean, sender: string, senderFaction: string, senderOwner: string, target: string, text: string, time: number}]
+- `mutedUntil?`: number
+- `ok`: boolean
+- `owner`: string
+
 ## combat
 
 ### `combat.inspect`
@@ -2891,6 +3067,123 @@ Result:
 - `style`: "shell" \| "cards" \| "strands"
 - `warnings`: [string]
 
+## group
+
+### `group.state`
+
+**Group State**
+
+While playing: a player's group or raid (leader, members with subgroup, assistant and online state, loot mode and threshold, ready check), the members' frames (health, power, position, zone, zone server) and a pending invitation. op invite (name), accept, decline, leave, kick (name), promote (name: the new leader), assistant (name, flag; raids), convertToRaid, move (name, subgroup: 1-8; a full subgroup swaps), lootMode (mode, threshold, name: master looter; the world's LootGroup follows, so loot rolls use it), readyCheck, ready (flag). A party holds 5, a raid 8 × 5. With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
+
+Arguments:
+
+- `client?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `flag?`: boolean
+- `mode?`: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed"
+- `name?`: string
+- `op?`: string
+- `subgroup?`: integer
+- `threshold?`: "poor" \| "common" \| "uncommon" \| "rare" \| "epic" \| "legendary" \| "artifact"
+
+Result:
+
+- `bank?`: {guild: string, log: [object], money: integer, revision: integer, tabs: [object], withdrawals: object}
+- `channels?`: [{hasPassword: boolean, members: integer, moderators: [string], name: string, online: [string], owner: string}]
+- `chat?`: [string]
+- `failure?`: string
+- `friends?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `group?`: {id: string, leader: string, lootMode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", masterLooter: string, members: [object], raid: boolean, readyCheck?: {answers: object, by: string, expires: number, finished: boolean, id: integer, started: number}, threshold: string (7 cases)}
+- `groupInvite?`: string
+- `guild?`: {id: string, info: string, leader: string, members: [object], motd: string, name: string, permissions: integer, rank: integer, ranks: [object]}
+- `guildInvite?`: string
+- `ignores?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `mailbox?`: [{body: string, cod: integer, expires: number, from: string, fromName: string, id: string, items: [object], kind: string, money: integer, read: boolean, returned: boolean, revision: integer, sent: number, subject: string, to: string, toName: string}]
+- `members?`: [{dead: boolean, entity?: entity id, health: number, healthMax: number, level: integer, name: string, node: string, online: boolean, owner: string, position: [number], power: number, powerMax: number, powerType: string, zone: string}]
+- `message`: string
+- `messages?`: [{channel: string (12 cases), channelName: string, echo: boolean, gameMaster: boolean, id: integer, links: [object], scrambled: boolean, sender: string, senderFaction: string, senderOwner: string, target: string, text: string, time: number}]
+- `mutedUntil?`: number
+- `ok`: boolean
+- `owner`: string
+
+## guild
+
+### `guild.bank`
+
+**Guild Bank**
+
+While playing: a player's guild bank (tabs of slots, money, today's withdrawals per member, the log). op deposit (location: a bag slot "0:3", tab, slot), withdraw (tab, slot, count: within the rank's stacks a day for that tab), money (positive deposits, negative withdraws within the rank's money a day). Each moves the item or money between the inventory and the bank in one store transaction (refused with no permission, a full tab, a bound item, a stale slot). With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
+
+Arguments:
+
+- `client?`: integer
+- `count?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `location?`: string
+- `money?`: integer
+- `op?`: string
+- `slot?`: integer
+- `tab?`: integer
+
+Result:
+
+- `bank?`: {guild: string, log: [object], money: integer, revision: integer, tabs: [object], withdrawals: object}
+- `channels?`: [{hasPassword: boolean, members: integer, moderators: [string], name: string, online: [string], owner: string}]
+- `chat?`: [string]
+- `failure?`: string
+- `friends?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `group?`: {id: string, leader: string, lootMode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", masterLooter: string, members: [object], raid: boolean, readyCheck?: {answers: object, by: string, expires: number, finished: boolean, id: integer, started: number}, threshold: string (7 cases)}
+- `groupInvite?`: string
+- `guild?`: {id: string, info: string, leader: string, members: [object], motd: string, name: string, permissions: integer, rank: integer, ranks: [object]}
+- `guildInvite?`: string
+- `ignores?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `mailbox?`: [{body: string, cod: integer, expires: number, from: string, fromName: string, id: string, items: [object], kind: string, money: integer, read: boolean, returned: boolean, revision: integer, sent: number, subject: string, to: string, toName: string}]
+- `members?`: [{dead: boolean, entity?: entity id, health: number, healthMax: number, level: integer, name: string, node: string, online: boolean, owner: string, position: [number], power: number, powerMax: number, powerType: string, zone: string}]
+- `message`: string
+- `messages?`: [{channel: string (12 cases), channelName: string, echo: boolean, gameMaster: boolean, id: integer, links: [object], scrambled: boolean, sender: string, senderFaction: string, senderOwner: string, target: string, text: string, time: number}]
+- `mutedUntil?`: number
+- `ok`: boolean
+- `owner`: string
+
+### `guild.state`
+
+**Guild State**
+
+While playing: a player's guild as it sees it (name, message of the day, info, ranks with permissions and bank limits, the roster with rank, online state, level, class, zone, notes; officer notes only with viewOfficerNote; its own rank and permissions) and a pending invitation. op create (text: a unique name, 3-24 letters), invite (name), accept, decline, leave, kick (name), promote / demote (name: one rank, only below the actor's), setLeader (name), motd / info (text), note / officerNote (name, text), setRank (rank, rankName, permissions, tabWithdrawalsPerDay, moneyPerDay), addRank (text), removeRank (the lowest, empty), disband (the guild master; the bank must be empty). The bank is guild.bank. With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
+
+Arguments:
+
+- `client?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `moneyPerDay?`: integer
+- `name?`: string
+- `op?`: string
+- `permissions?`: [string]
+- `rank?`: integer
+- `rankName?`: string
+- `tabWithdrawalsPerDay?`: [integer]
+- `text?`: string
+
+Result:
+
+- `bank?`: {guild: string, log: [object], money: integer, revision: integer, tabs: [object], withdrawals: object}
+- `channels?`: [{hasPassword: boolean, members: integer, moderators: [string], name: string, online: [string], owner: string}]
+- `chat?`: [string]
+- `failure?`: string
+- `friends?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `group?`: {id: string, leader: string, lootMode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", masterLooter: string, members: [object], raid: boolean, readyCheck?: {answers: object, by: string, expires: number, finished: boolean, id: integer, started: number}, threshold: string (7 cases)}
+- `groupInvite?`: string
+- `guild?`: {id: string, info: string, leader: string, members: [object], motd: string, name: string, permissions: integer, rank: integer, ranks: [object]}
+- `guildInvite?`: string
+- `ignores?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `mailbox?`: [{body: string, cod: integer, expires: number, from: string, fromName: string, id: string, items: [object], kind: string, money: integer, read: boolean, returned: boolean, revision: integer, sent: number, subject: string, to: string, toName: string}]
+- `members?`: [{dead: boolean, entity?: entity id, health: number, healthMax: number, level: integer, name: string, node: string, online: boolean, owner: string, position: [number], power: number, powerMax: number, powerType: string, zone: string}]
+- `message`: string
+- `messages?`: [{channel: string (12 cases), channelName: string, echo: boolean, gameMaster: boolean, id: integer, links: [object], scrambled: boolean, sender: string, senderFaction: string, senderOwner: string, target: string, text: string, time: number}]
+- `mutedUntil?`: number
+- `ok`: boolean
+- `owner`: string
+
 ## input
 
 ### `input.action`
@@ -3444,7 +3737,7 @@ Result:
 
 **Set Loot Group**
 
-While playing: makes a loot group (members are Inventory owners; a member leaves any other group), its mode (freeForAll, roundRobin, masterLooter, needBeforeGreed) and quality threshold, or removes it with empty `members`. Groups proper are ACRO_NEEDS 18; this is the minimal LootGroup they will own. Returns loot.state.
+While playing: makes a loot group (members are Inventory owners; a member leaves any other group), its mode (freeForAll, roundRobin, masterLooter, needBeforeGreed) and quality threshold, or removes it with empty `members`. Social groups (group.state, ACRO_NEEDS 18) set their members' LootGroup themselves; this sets one by hand (tests, games without the social services). Returns loot.state.
 
 Arguments:
 
@@ -3550,6 +3843,79 @@ Result:
 - `events`: [string]
 - `groups`: [{id: string, masterLooter: string, members: [string], mode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", nextRoundRobin: integer, threshold: string (7 cases)}]
 - `rolls`: [{choices: object, eligible: [string], id: integer, item: string, quality: string, secondsLeft: number}]
+
+## mail
+
+### `mail.send`
+
+**Send Mail**
+
+While playing: sends a letter from a player to a character by name (online or not, on any zone server): subject, body, items (bag slots "0:3"; whole unbound stacks, up to 12), money and an optional cod (cash on delivery, with items). Postage is 30 plus 30 per item. The items and money leave the inventory in the same store transaction that stores the letter; letters go back to their sender after 30 days. Returns the sender's mailbox. With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
+
+Arguments:
+
+- `body?`: string
+- `client?`: integer
+- `cod?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `items?`: [string]
+- `money?`: integer
+- `subject?`: string
+- `to`: string
+
+Result:
+
+- `bank?`: {guild: string, log: [object], money: integer, revision: integer, tabs: [object], withdrawals: object}
+- `channels?`: [{hasPassword: boolean, members: integer, moderators: [string], name: string, online: [string], owner: string}]
+- `chat?`: [string]
+- `failure?`: string
+- `friends?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `group?`: {id: string, leader: string, lootMode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", masterLooter: string, members: [object], raid: boolean, readyCheck?: {answers: object, by: string, expires: number, finished: boolean, id: integer, started: number}, threshold: string (7 cases)}
+- `groupInvite?`: string
+- `guild?`: {id: string, info: string, leader: string, members: [object], motd: string, name: string, permissions: integer, rank: integer, ranks: [object]}
+- `guildInvite?`: string
+- `ignores?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `mailbox?`: [{body: string, cod: integer, expires: number, from: string, fromName: string, id: string, items: [object], kind: string, money: integer, read: boolean, returned: boolean, revision: integer, sent: number, subject: string, to: string, toName: string}]
+- `members?`: [{dead: boolean, entity?: entity id, health: number, healthMax: number, level: integer, name: string, node: string, online: boolean, owner: string, position: [number], power: number, powerMax: number, powerType: string, zone: string}]
+- `message`: string
+- `messages?`: [{channel: string (12 cases), channelName: string, echo: boolean, gameMaster: boolean, id: integer, links: [object], scrambled: boolean, sender: string, senderFaction: string, senderOwner: string, target: string, text: string, time: number}]
+- `mutedUntil?`: number
+- `ok`: boolean
+- `owner`: string
+
+### `mail.state`
+
+**Mailbox**
+
+While playing: a player's mailbox (letters newest first: sender, subject, body, items, money, cod, sent, expires, read, returned). op read, takeItem (mail, index: into the bags; an unpaid cod is paid first and sent to the sender as a letter), takeMoney, delete (an empty letter), return (back to its sender). With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
+
+Arguments:
+
+- `client?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `index?`: integer
+- `mail?`: string
+- `op?`: string
+
+Result:
+
+- `bank?`: {guild: string, log: [object], money: integer, revision: integer, tabs: [object], withdrawals: object}
+- `channels?`: [{hasPassword: boolean, members: integer, moderators: [string], name: string, online: [string], owner: string}]
+- `chat?`: [string]
+- `failure?`: string
+- `friends?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `group?`: {id: string, leader: string, lootMode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", masterLooter: string, members: [object], raid: boolean, readyCheck?: {answers: object, by: string, expires: number, finished: boolean, id: integer, started: number}, threshold: string (7 cases)}
+- `groupInvite?`: string
+- `guild?`: {id: string, info: string, leader: string, members: [object], motd: string, name: string, permissions: integer, rank: integer, ranks: [object]}
+- `guildInvite?`: string
+- `ignores?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `mailbox?`: [{body: string, cod: integer, expires: number, from: string, fromName: string, id: string, items: [object], kind: string, money: integer, read: boolean, returned: boolean, revision: integer, sent: number, subject: string, to: string, toName: string}]
+- `members?`: [{dead: boolean, entity?: entity id, health: number, healthMax: number, level: integer, name: string, node: string, online: boolean, owner: string, position: [number], power: number, powerMax: number, powerType: string, zone: string}]
+- `message`: string
+- `messages?`: [{channel: string (12 cases), channelName: string, echo: boolean, gameMaster: boolean, id: integer, links: [object], scrambled: boolean, sender: string, senderFaction: string, senderOwner: string, target: string, text: string, time: number}]
+- `mutedUntil?`: number
+- `ok`: boolean
+- `owner`: string
 
 ## map
 
@@ -3690,7 +4056,7 @@ Result:
 
 **Map Markers** · _read-only_
 
-While playing: the markers a player's minimap and world map show: party members, quest givers with quests it can take (state available), turn-in NPCs (ready / active), quest areas of unfinished objectives, vendors, flight masters (Tag flightMaster / taxi), innkeepers, trainers, gathering nodes (Tag gather / herb / ore / node), mobs (kinds all+mobs) and MapIcon entities, filtered by the player's phase.
+While playing: the markers a player's minimap and world map show: party members (its social group's, those beyond relevance or on other zone servers at their group frames' positions; else its loot group), quest givers with quests it can take (state available), turn-in NPCs (ready / active), quest areas of unfinished objectives, vendors, flight masters (Tag flightMaster / taxi), innkeepers, trainers, gathering nodes (Tag gather / herb / ore / node), mobs (kinds all+mobs) and MapIcon entities, filtered by the player's phase.
 
 Arguments:
 
@@ -6188,6 +6554,28 @@ Arguments:
 - `entities`: [entity id]
 - `primary?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
 
+## server
+
+### `server.profile`
+
+**Server Profile**
+
+The server profiler during network play (the same report a dedicated server serves at /profile): over the last 200 frames, the server tick's mean / p95 / max milliseconds, its phases ("simulation": the world's systems; the network's "receive", "capture", "relevance", "encode" (deltas, bandwidth budget, encoding on the job system) and "send") and every system's time per tick, slowest first; the job system's threads, clients and entities. `reset` starts a fresh window. Start network play with net.start.
+
+Arguments:
+
+- `reset?`: boolean
+
+Result:
+
+- `clients`: integer
+- `entities`: integer
+- `phases`: [{maxMs: number, meanMs: number, name: string, p95Ms: number}]
+- `systems`: [{maxMs: number, meanMs: number, name: string, p95Ms: number}]
+- `threads`: integer
+- `tick`: {maxMs: number, meanMs: number, name: string, p95Ms: number}
+- `ticks`: integer
+
 ## settings
 
 ### `settings.get`
@@ -8012,7 +8400,7 @@ Changes part of a .ui file in one undoable step, in this order: removeWidgets, a
 
 Arguments:
 
-- `addWidgets?`: [{align?: "auto" \| "start" \| "center" \| "end" \| "stretch", anchor?: string (10 cases), background?: string, bind?: string, borderColor?: string, cellSize?: number, color?: string, columns?: integer, cornerRadius?: number, event?: string, filter?: string, fit?: "fit" \| "fill" \| "stretch", follow?: boolean, fontSize?: number, grow?: number, height?: number, hidden?: boolean, hide?: object, id?: string, image?: string, justify?: "start" \| "center" \| "end" \| "spaceBetween", keybinds?: string, kind?: "progress" \| "health", mapRadius?: number, max?: number, maxBind?: string, maxLength?: integer, min?: number, navDown?: string, navLeft?: string, navRight?: string, navUp?: string, offset?: number[2], on?: boolean, opacity?: number, padding?: number, parent?: string, placeholder?: string, primary?: boolean, segments?: integer, shadow?: boolean, show?: object, slots?: integer, spacing?: number, step?: number, tableColumns?: [object], text?: string, textAlign?: "left" \| "center" \| "right", toggleStyle?: "checkbox" \| "switch", trail?: boolean, tween?: number, type?: string (25 cases), value?: number, variant?: string, visibleWhen?: string, width?: number, wrap?: boolean}]
+- `addWidgets?`: [{align?: "auto" \| "start" \| "center" \| "end" \| "stretch", anchor?: string (10 cases), background?: string, bind?: string, borderColor?: string, cellSize?: number, color?: string, columns?: integer, cornerRadius?: number, event?: string, filter?: string, fit?: "fit" \| "fill" \| "stretch", follow?: boolean, fontSize?: number, grow?: number, height?: number, hidden?: boolean, hide?: object, id?: string, image?: string, justify?: "start" \| "center" \| "end" \| "spaceBetween", keybinds?: string, kind?: "progress" \| "health", mapRadius?: number, max?: number, maxBind?: string, maxLength?: integer, min?: number, navDown?: string, navLeft?: string, navRight?: string, navUp?: string, offset?: number[2], on?: boolean, opacity?: number, padding?: number, parent?: string, placeholder?: string, primary?: boolean, segments?: integer, shadow?: boolean, show?: object, slots?: integer, spacing?: number, step?: number, tableColumns?: [object], text?: string, textAlign?: "left" \| "center" \| "right", toggleStyle?: "checkbox" \| "switch", trail?: boolean, tween?: number, type?: string (26 cases), value?: number, variant?: string, visibleWhen?: string, width?: number, wrap?: boolean}]
 - `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
 - `bindings?`: object
 - `colors?`: object
@@ -8064,7 +8452,7 @@ Result:
 
 **New UI Layout**
 
-Writes a .ui file (a game menu or HUD) in `folder` (default: the Assets root) from a `preset` (hud, menu, dialogue, empty; the MMO HUD: mmoHud, mmoBags, mmoCharacter, mmoQuestLog, mmoVendor, mmoLoot, mmoCombatLog, mmoSpellbook; the settings screens: settings, keybinds) plus optional `widgets`, and imports it. Returns the widget ids, value keys, events and warnings. Change it with uiLayout.edit (add/update/move/remove widgets, bindings, sample values) or uiLayout.set. A .ui file is a game menu or HUD: `theme` (game|dark|light|highContrast), `colors` (theme color name → "#RRGGBB[AA]"; names: text, secondaryText, accent, accentText, panel, panelBorder, control, controlHover, barBackground, health, warning, danger, hudText, hudShadow), `fontSize`, `safeArea` (points kept clear of the screen edges), `size` (design screen size [w, h]), `scaleMode` (none|fit|fill|width|height: how the whole layout scales with the screen from `size`; default none), `values` (sample values by key for the preview) and `widgets`, a flat list. Each widget: `id` (unique), `type` (panel|vstack|hstack|label|image|button|bar|spacer|slider|toggle|textField, or an MMO HUD widget: actionBar|castBar|unitFrame|unitGrid|auraRow|itemGrid|list|combatText|nameplates|dialog|rollFrame, or the keybind screen's keybindList), `parent` (a container id; "" is the screen). The screen and panels place children by `anchor` (topLeft|top|topRight|left|center|right|bottomLeft|bottom|bottomRight|fill) and `offset` [x, y] points in from the anchored edges; stacks line them up (`spacing`, `align` auto|start|center|end|stretch, `justify` start|center|end|spaceBetween, children's `grow`). Also: width/height (omit to fit content), padding, background/borderColor/color ("#hex" or a theme color name), cornerRadius, opacity, hidden; label/button `text` with `{key}` placeholders, fontSize, textAlign, wrap, shadow; image `image` (path under Assets/), fit fit|fill|stretch; bar value, max, kind progress|health, segments, trail; button primary, event (default: the id); slider value, min, max, step; toggle text, on, toggleStyle checkbox|switch; textField text, placeholder, maxLength. Animation: the layout's and any widget's `show` / `hide` transitions ({kind: none|fade|slide|scale, duration, delay, easing, from: left|right|top|bottom, distance, scale}; a widget's play when visibleWhen / hidden change, the layout's when the game shows or hides it) and a bar's, label's or button's `tween` (seconds its numbers take to move to a new value). Gamepad / arrow-key focus: the layout's `navigation` (widget ids that Down / Right step through, Up / Left back, wrapping) and `focus` (focused first); a button's or input's navUp / navDown / navLeft / navRight override it. Sliders and toggles send their event when the player changes them, text fields on Enter, with the new value. `bind` ties a widget to a value key (bar fill = value / max; label/button text; image path; slider / toggle / text field value, written back as the player changes it) and `visibleWhen` shows it only while a key is truthy ("!key": falsy). In a game, a UILayoutPlayer component (uiLayout.place) shows a layout with no code; game code uses world.gameUI: set("health", 64), on("pause") { event, entity in ... }. MMO HUD widgets show structured gameplay values their `bind` names (dotted paths reach inside: target.cast, loot.items), which the gameplay HUD fills every frame from the world (offline or as a network client): units player, target, targetTarget, focus, pet; party, raid (lists of units); actionBar1…actionBar5; spellbook, bags, equipment, stats, quests, questTracker, combatLog, combatText, nameplates, rolls (lists); loot, vendor, dialog, questSelected (objects); money, moneyText, uiScale, errorText. Their fields: slots, columns, cellSize (icon / cell / row size), variant (unit looks: player|target|small|party|raid), filter (aura rows: buffs|debuffs|mine|all; lists: "field:a,b" tokens and words, {key} placeholders), keybinds (preview labels of an action bar, space separated; in a game the labels and key presses come from the keymap: input.bindings.*), tableColumns ([{key, title, width, align}], key "icon" draws the row's icon), follow (a list keeps its newest row in view), and a bar's maxBind (a key for its max). They send their event with an object value {action: use|alternate|drop|dropOutside|confirm|cancel|need|greed|pass, bind, index, …the cell's fields}. Presets mmoHud (the whole HUD), mmoBags, mmoCharacter, mmoQuestLog, mmoVendor, mmoLoot, mmoCombatLog, mmoSpellbook are the default layout and its windows; settings (UI scale, volumes, quality, mouse, invert Y, click-to-move, subtitles) and keybinds (categories, search, conflicts, keyboard and gamepad tabs) are the settings screens (world.gameUI?.showSettings() / showKeybinds() in code). Warnings flag HUD widgets with no binding, bindings the gameplay HUD doesn't set and that have no sample value, and sample values of the wrong shape.
+Writes a .ui file (a game menu or HUD) in `folder` (default: the Assets root) from a `preset` (hud, menu, dialogue, empty; the MMO HUD: mmoHud, mmoBags, mmoCharacter, mmoQuestLog, mmoVendor, mmoLoot, mmoCombatLog, mmoSpellbook; the settings screens: settings, keybinds) plus optional `widgets`, and imports it. Returns the widget ids, value keys, events and warnings. Change it with uiLayout.edit (add/update/move/remove widgets, bindings, sample values) or uiLayout.set. A .ui file is a game menu or HUD: `theme` (game|dark|light|highContrast), `colors` (theme color name → "#RRGGBB[AA]"; names: text, secondaryText, accent, accentText, panel, panelBorder, control, controlHover, barBackground, health, warning, danger, hudText, hudShadow), `fontSize`, `safeArea` (points kept clear of the screen edges), `size` (design screen size [w, h]), `scaleMode` (none|fit|fill|width|height: how the whole layout scales with the screen from `size`; default none), `values` (sample values by key for the preview) and `widgets`, a flat list. Each widget: `id` (unique), `type` (panel|vstack|hstack|label|image|button|bar|spacer|slider|toggle|textField, or an MMO HUD widget: actionBar|castBar|unitFrame|unitGrid|auraRow|itemGrid|list|combatText|nameplates|dialog|rollFrame|chatBox, or the keybind screen's keybindList), `parent` (a container id; "" is the screen). The screen and panels place children by `anchor` (topLeft|top|topRight|left|center|right|bottomLeft|bottom|bottomRight|fill) and `offset` [x, y] points in from the anchored edges; stacks line them up (`spacing`, `align` auto|start|center|end|stretch, `justify` start|center|end|spaceBetween, children's `grow`). Also: width/height (omit to fit content), padding, background/borderColor/color ("#hex" or a theme color name), cornerRadius, opacity, hidden; label/button `text` with `{key}` placeholders, fontSize, textAlign, wrap, shadow; image `image` (path under Assets/), fit fit|fill|stretch; bar value, max, kind progress|health, segments, trail; button primary, event (default: the id); slider value, min, max, step; toggle text, on, toggleStyle checkbox|switch; textField text, placeholder, maxLength. Animation: the layout's and any widget's `show` / `hide` transitions ({kind: none|fade|slide|scale, duration, delay, easing, from: left|right|top|bottom, distance, scale}; a widget's play when visibleWhen / hidden change, the layout's when the game shows or hides it) and a bar's, label's or button's `tween` (seconds its numbers take to move to a new value). Gamepad / arrow-key focus: the layout's `navigation` (widget ids that Down / Right step through, Up / Left back, wrapping) and `focus` (focused first); a button's or input's navUp / navDown / navLeft / navRight override it. Sliders and toggles send their event when the player changes them, text fields on Enter, with the new value. `bind` ties a widget to a value key (bar fill = value / max; label/button text; image path; slider / toggle / text field value, written back as the player changes it) and `visibleWhen` shows it only while a key is truthy ("!key": falsy). In a game, a UILayoutPlayer component (uiLayout.place) shows a layout with no code; game code uses world.gameUI: set("health", 64), on("pause") { event, entity in ... }. MMO HUD widgets show structured gameplay values their `bind` names (dotted paths reach inside: target.cast, loot.items), which the gameplay HUD fills every frame from the world (offline or as a network client): units player, target, targetTarget, focus, pet; party, raid (lists of units); actionBar1…actionBar5; spellbook, bags, equipment, stats, quests, questTracker, combatLog, combatText, nameplates, rolls (lists); loot, vendor, dialog, questSelected (objects); money, moneyText, uiScale, errorText. Their fields: slots, columns, cellSize (icon / cell / row size), variant (unit looks: player|target|small|party|raid), filter (aura rows: buffs|debuffs|mine|all; lists: "field:a,b" tokens and words, {key} placeholders), keybinds (preview labels of an action bar, space separated; in a game the labels and key presses come from the keymap: input.bindings.*), tableColumns ([{key, title, width, align}], key "icon" draws the row's icon), follow (a list keeps its newest row in view), and a bar's maxBind (a key for its max). They send their event with an object value {action: use|alternate|drop|dropOutside|confirm|cancel|need|greed|pass, bind, index, …the cell's fields}. A chatBox binds chat (lines: {id, channel, channelName, sender, target, text, time, echo, links: [{kind: item|quest|ability|player, id, text, tooltip}]}) and also reads chatNames, chatChannels and combatLog; its tableColumns are its tabs (title; key: comma-separated channels, combat or all), variant its options (timestamps, log: read-only, noFade), maxLength its edit box limit (255), placeholder its hint; it sends {action: send|request|roll|link, …}. Presets mmoHud (the whole HUD), mmoBags, mmoCharacter, mmoQuestLog, mmoVendor, mmoLoot, mmoCombatLog, mmoSpellbook are the default layout and its windows; settings (UI scale, volumes, quality, mouse, invert Y, click-to-move, subtitles) and keybinds (categories, search, conflicts, keyboard and gamepad tabs) are the settings screens (world.gameUI?.showSettings() / showKeybinds() in code). Warnings flag HUD widgets with no binding, bindings the gameplay HUD doesn't set and that have no sample value, and sample values of the wrong shape.
 
 Arguments:
 
@@ -8072,7 +8460,7 @@ Arguments:
 - `name?`: string
 - `preset?`: string
 - `theme?`: string
-- `widgets?`: [{align?: "auto" \| "start" \| "center" \| "end" \| "stretch", anchor?: string (10 cases), background?: string, bind?: string, borderColor?: string, cellSize?: number, color?: string, columns?: integer, cornerRadius?: number, event?: string, filter?: string, fit?: "fit" \| "fill" \| "stretch", follow?: boolean, fontSize?: number, grow?: number, height?: number, hidden?: boolean, hide?: object, id?: string, image?: string, justify?: "start" \| "center" \| "end" \| "spaceBetween", keybinds?: string, kind?: "progress" \| "health", mapRadius?: number, max?: number, maxBind?: string, maxLength?: integer, min?: number, navDown?: string, navLeft?: string, navRight?: string, navUp?: string, offset?: number[2], on?: boolean, opacity?: number, padding?: number, parent?: string, placeholder?: string, primary?: boolean, segments?: integer, shadow?: boolean, show?: object, slots?: integer, spacing?: number, step?: number, tableColumns?: [object], text?: string, textAlign?: "left" \| "center" \| "right", toggleStyle?: "checkbox" \| "switch", trail?: boolean, tween?: number, type?: string (25 cases), value?: number, variant?: string, visibleWhen?: string, width?: number, wrap?: boolean}]
+- `widgets?`: [{align?: "auto" \| "start" \| "center" \| "end" \| "stretch", anchor?: string (10 cases), background?: string, bind?: string, borderColor?: string, cellSize?: number, color?: string, columns?: integer, cornerRadius?: number, event?: string, filter?: string, fit?: "fit" \| "fill" \| "stretch", follow?: boolean, fontSize?: number, grow?: number, height?: number, hidden?: boolean, hide?: object, id?: string, image?: string, justify?: "start" \| "center" \| "end" \| "spaceBetween", keybinds?: string, kind?: "progress" \| "health", mapRadius?: number, max?: number, maxBind?: string, maxLength?: integer, min?: number, navDown?: string, navLeft?: string, navRight?: string, navUp?: string, offset?: number[2], on?: boolean, opacity?: number, padding?: number, parent?: string, placeholder?: string, primary?: boolean, segments?: integer, shadow?: boolean, show?: object, slots?: integer, spacing?: number, step?: number, tableColumns?: [object], text?: string, textAlign?: "left" \| "center" \| "right", toggleStyle?: "checkbox" \| "switch", trail?: boolean, tween?: number, type?: string (26 cases), value?: number, variant?: string, visibleWhen?: string, width?: number, wrap?: boolean}]
 
 Result:
 

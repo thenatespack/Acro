@@ -589,12 +589,12 @@ final class HUDWorldMap: HUDWidget {
         }
         let projection = self.projection
         let hit = iconSize * 0.6 + 2
-        for (k, m) in markers.enumerated().reversed() where m.kind != MapMarkerKind.questArea {
-            let d = projection.screen(m.position) - point
+        for (k, placed) in placements(projection).enumerated().reversed() {
+            let d = placed.point - point
             if (d * d).sum() <= hit * hit {
-                var fields = m.data.objectFields ?? [:]
-                fields["tooltip"] = m.tooltip
-                let q = projection.screen(m.position)
+                var fields = placed.marker.data.objectFields ?? [:]
+                fields["tooltip"] = placed.marker.tooltip
+                let q = placed.point
                 return HUDCell(index: k, rect: UIRect(x: q.x - hit, y: q.y - hit, width: 2 * hit, height: 2 * hit), data: .object(fields))
             }
         }
@@ -679,6 +679,10 @@ final class HUDWorldMap: HUDWidget {
             list.strokeRect(UIRect(x: outlineA.x, y: outlineA.y, width: outlineB.x - outlineA.x, height: outlineB.y - outlineA.y),
                             color: UIColor(0.85, 0.75, 0.5, mode == .continent ? 0.8 : 0.35), width: mode == .continent ? 2 : 1)
         }
+        // Everything else stays on the map image: routes and areas are cut to it, markers off it
+        // sit on its edge as arrows (party and tracked ones) or aren't drawn.
+        let image = imageRect(projection) ?? r
+        list.pushClip(image)
         // Flight routes.
         for zone in shown {
             for route in zone.routes where route.points.count >= 2 {
@@ -718,22 +722,24 @@ final class HUDWorldMap: HUDWidget {
                             width: 1.5, radii: UICornerRadii(radius))
         }
         let layout: (String, Float) -> TextLayout = { [unowned self] in self.layout($0, size: $1) }
-        let edge = MapEdge.rect(minX: r.x, minY: r.y, maxX: r.maxX, maxY: r.maxY)
-        for m in markers where m.kind != MapMarkerKind.questArea {
-            let p = projection.screen(m.position)
-            let (q, clamped) = edge.clamp(p, inset: iconSize * 0.6)
-            if clamped {
-                if m.tracked || m.kind == MapMarkerKind.party {
-                    HUDMapDraw.rimArrow(list, at: q, direction: p - r.center, color: HUDMapDraw.markerColor(m), size: iconSize * 0.9)
-                }
-                continue
+        for placed in placements(projection) {
+            if placed.clamped {
+                HUDMapDraw.rimArrow(list, at: placed.point, direction: placed.direction, color: HUDMapDraw.markerColor(placed.marker), size: iconSize * 0.9)
+            } else {
+                HUDMapDraw.marker(list, placed.marker, at: placed.point, size: iconSize, theme: theme, layout: layout, time: time)
             }
-            HUDMapDraw.marker(list, m, at: q, size: iconSize, theme: theme, layout: layout, time: time)
         }
         if let player = data?["player"], player.objectFields != nil {
             let p = projection.screen(Vec2(player.float("x"), player.float("z")))
-            HUDMapDraw.arrow(list, at: p, angle: player.float("heading"), size: iconSize * 1.4)
+            let edge = MapEdge.rect(minX: image.x, minY: image.y, maxX: image.maxX, maxY: image.maxY)
+            let (q, clamped) = edge.clamp(p, inset: iconSize * 0.6)
+            if clamped {
+                HUDMapDraw.rimArrow(list, at: q, direction: p - image.center, color: UIColor(1, 0.95, 0.75), size: iconSize)
+            } else {
+                HUDMapDraw.arrow(list, at: p, angle: player.float("heading"), size: iconSize * 1.4)
+            }
         }
+        list.popClip()
         // Buttons and the pointer's coordinates.
         for b in buttons {
             let active = (b.action == "zoneView" && mode == .zone) || (b.action == "continentView" && mode == .continent)
@@ -746,6 +752,31 @@ final class HUDWorldMap: HUDWidget {
             drawText(String(format: "%.0f, %.0f", w.x, w.y), in: UIRect(x: r.x + 8 * s, y: r.maxY - 22 * s, width: 200 * s, height: 18 * s),
                      size: 12 * s, color: UIColor(0.9, 0.9, 0.85), list: list)
         }
+    }
+
+    /// The map image on screen: the shown zones' bounds, within the widget (nil: no zones).
+    func imageRect(_ projection: MapProjection) -> UIRect? {
+        let shown: [HUDMapZone] = mode == .continent ? zones : currentZone.map { [$0] } ?? []
+        guard let first = shown.first else { return nil }
+        let b = shown.dropFirst().reduce(first.bounds) { $0.union($1.bounds) }
+        let p = projection.screen(Vec2(b.minX, b.minZ)), q = projection.screen(Vec2(b.maxX, b.maxZ))
+        let rect = UIRect(x: min(p.x, q.x), y: min(p.y, q.y), width: abs(q.x - p.x), height: abs(q.y - p.y))
+        return rect.intersection(mapRect)
+    }
+
+    /// Where each marker (but quest areas) is drawn: on the map image, on its edge (party and
+    /// tracked markers off it, `clamped`, pointing `direction`), or not at all.
+    func placements(_ projection: MapProjection) -> [(marker: HUDMapMarker, point: Vec2, clamped: Bool, direction: Vec2)] {
+        guard let image = imageRect(projection) else { return [] }
+        let edge = MapEdge.rect(minX: image.x, minY: image.y, maxX: image.maxX, maxY: image.maxY)
+        var out: [(HUDMapMarker, Vec2, Bool, Vec2)] = []
+        for m in markers where m.kind != MapMarkerKind.questArea {
+            let p = projection.screen(m.position)
+            let (q, clamped) = edge.clamp(p, inset: iconSize * 0.6)
+            if clamped && !(m.tracked || m.kind == MapMarkerKind.party) { continue }
+            out.append((m, q, clamped, p - image.center))
+        }
+        return out
     }
 
     func isDiscovered(_ zone: HUDMapZone, _ point: Vec2) -> Bool {

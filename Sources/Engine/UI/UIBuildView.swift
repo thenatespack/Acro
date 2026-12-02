@@ -550,7 +550,7 @@ public final class UIBuildView: Widget {
         let fontSize: Float? = spec.fontSize > 0 ? spec.fontSize : nil
         let widget: Widget
         switch spec.type {
-        case .actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list, .combatText, .nameplates, .dialog, .rollFrame, .keybindList, .minimap, .worldMap:
+        case .actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list, .combatText, .nameplates, .dialog, .rollFrame, .keybindList, .minimap, .worldMap, .chatBox:
             widget = HUDWidgets.make(spec, owner: self)
         case .panel:
             let panel = UIBuildPanel(name: spec.id)
@@ -710,7 +710,7 @@ public final class UIBuildView: Widget {
                 guard let field = widget as? TextField, !spec.bind.isEmpty, let value = values[spec.bind] else { continue }
                 let text = UIBuild.display(value)
                 if field.text != text { field.text = text }
-            case .actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list, .combatText, .nameplates, .dialog, .rollFrame, .keybindList, .minimap, .worldMap:
+            case .actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list, .combatText, .nameplates, .dialog, .rollFrame, .keybindList, .minimap, .worldMap, .chatBox:
                 (widget as? HUDWidget)?.update(data: spec.bind.isEmpty ? nil : UIBuild.lookup(spec.bind, in: values), values: values)
             default: break
             }

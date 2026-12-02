@@ -46,18 +46,21 @@ public final class GameplayStores {
     public let quests: any QuestStore
     public let characters: (any CharacterStore)?
     public let records: (any GameRecordStore)?
+    /// Social records: mail, guild banks, guilds, friends, channels (ACRO_NEEDS 18).
+    public let social: (any SocialStore)?
     /// The stores' health (a database checks its connection at most every few seconds).
     public let health: () -> GameplayStoreHealth
     /// Closes connections (after the shutdown flush).
     public let close: () -> Void
 
     public init(backend: String, inventory: any InventoryStore, quests: any QuestStore, characters: (any CharacterStore)?, records: (any GameRecordStore)?,
-                health: (() -> GameplayStoreHealth)? = nil, close: @escaping () -> Void = {}) {
+                social: (any SocialStore)? = nil, health: (() -> GameplayStoreHealth)? = nil, close: @escaping () -> Void = {}) {
         self.backend = backend
         self.inventory = inventory
         self.quests = quests
         self.characters = characters
         self.records = records
+        self.social = social
         self.health = health ?? { GameplayStoreHealth(backend: backend) }
         self.close = close
     }
@@ -68,6 +71,7 @@ public final class GameplayStores {
         world.quests.store = quests
         world.characters.store = characters
         world.characters.records = records
+        if let social { world.social.store = social }
     }
 
     // MARK: Picking
@@ -101,13 +105,14 @@ public final class GameplayStores {
         guard let slot = options.saveSlot else { return nil }
         let characters = try SaveGameCharacterStore(saves: saves, slot: "\(slot).characters")
         return GameplayStores(backend: "savegame", inventory: try SaveGameInventoryStore(saves: saves, slot: "\(slot).inventories"),
-                              quests: try SaveGameQuestStore(saves: saves, slot: "\(slot).quests"), characters: characters, records: characters)
+                              quests: try SaveGameQuestStore(saves: saves, slot: "\(slot).quests"), characters: characters, records: characters,
+                              social: try SaveGameSocialStore(saves: saves, slot: "\(slot).social"))
     }
 
     /// Every store in memory (`MemoryGameStore`: one transaction across them; nothing survives the process).
     public static func memory() -> GameplayStores {
         let store = MemoryGameStore()
-        return GameplayStores(backend: "memory", inventory: store, quests: store, characters: store, records: store)
+        return GameplayStores(backend: "memory", inventory: store, quests: store, characters: store, records: store, social: store)
     }
 
     /// Hides the password in a database URL (for logs).

@@ -159,6 +159,22 @@ import Testing
     /// Interest management in network play (ACRO_NEEDS item 2): net.start {relevanceRadius},
     /// net.relevance lists what a client gets and moves its viewpoint, net.stats carries the
     /// network debugger's numbers.
+    @Test func serverProfileToolReportsSystemsAndPhases() throws {
+        let session = makeSession()
+        session.world.spawn(Transform(), Name("Prop"), Replicated(components: [Transform.componentName]))
+        #expect(!ServerProfileCommand.isAvailable(in: session))
+        try session.commands.run(NetStartCommand.self, .init(clients: 2))
+        try session.commands.run(PlayStepCommand.self, .init(frames: 20))
+        let report = try session.commands.run(ServerProfileCommand.self, .init())
+        #expect(report.ticks > 0 && report.clients == 2)
+        #expect(report.phases.map(\.name) == ["simulation", "receive", "capture", "relevance", "encode", "send", "other"])
+        #expect((report.phases.first { $0.name == "capture" }?.maxMs ?? 0) > 0)
+        let reset = try session.commands.run(ServerProfileCommand.self, .init(reset: true))
+        #expect(reset.ticks == 0)
+        try session.commands.run(PlayStopCommand.self)
+        #expect(session.world.systemTimer == nil)
+    }
+
     @Test func relevanceToolShowsWhatAClientGets() throws {
         let session = makeSession()
         let world = session.world
@@ -233,7 +249,7 @@ import Testing
         let heroID = world.ensureID(of: hero)!, rangerID = world.ensureID(of: ranger)!, wolfID = world.ensureID(of: wolf)!
 
         let state = try session.commands.run(NetStartCommand.self, .init(clients: 1))
-        #expect(state.clients.first?.services == ["abilities", "targeting", "inventory", "loot", "vendors", "quests"])
+        #expect(state.clients.first?.services == ["abilities", "targeting", "inventory", "loot", "vendors", "quests", "social"])
         let net = try #require(session.netPlay)
         let gameplay = try #require(net.gameplay)
 

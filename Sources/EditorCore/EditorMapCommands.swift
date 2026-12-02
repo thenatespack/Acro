@@ -459,7 +459,7 @@ public enum MapMarkersCommand: EditorCommand {
 
     public static let id: CommandID = "map.markers"
     public static let title = "Map Markers"
-    public static let doc = "While playing: the markers a player's minimap and world map show: party members, quest givers with quests it can take (state available), turn-in NPCs (ready / active), quest areas of unfinished objectives, vendors, flight masters (Tag flightMaster / taxi), innkeepers, trainers, gathering nodes (Tag gather / herb / ore / node), mobs (kinds all+mobs) and MapIcon entities, filtered by the player's phase."
+    public static let doc = "While playing: the markers a player's minimap and world map show: party members (its social group's, those beyond relevance or on other zone servers at their group frames' positions; else its loot group), quest givers with quests it can take (state available), turn-in NPCs (ready / active), quest areas of unfinished objectives, vendors, flight masters (Tag flightMaster / taxi), innkeepers, trainers, gathering nodes (Tag gather / herb / ore / node), mobs (kinds all+mobs) and MapIcon entities, filtered by the player's phase."
     public static let isReadOnly = true
     public static func isAvailable(in session: EditorSession) -> Bool { session.isPlaying }
     public static func unavailableReason(in session: EditorSession) -> String? { session.isPlaying ? nil : "Markers are read in play mode (play.start first)" }
@@ -467,12 +467,7 @@ public enum MapMarkersCommand: EditorCommand {
         session.prepareQuests()
         let world = session.world
         let player = try world.require(arguments.entity)
-        var party: [Entity] = []
-        if let owner = world.get(Inventory.self, for: player)?.owner, let group = world.lootGroup(of: owner) {
-            party = group.members.compactMap { world.entity(ofOwner: $0) }
-        }
-        let markers = world.mapMarkers(for: player, options: MapMarkerOptions(kinds: MapMarkerKind.parse(arguments.kinds ?? ""), range: arguments.range),
-                                       party: party)
+        let markers = world.mapMarkers(for: player, options: MapMarkerOptions(kinds: MapMarkerKind.parse(arguments.kinds ?? ""), range: arguments.range))
         return Result(markers: markers.map {
             Marker(kind: $0.kind, label: $0.label, state: $0.state, position: [$0.position.x, $0.position.y, $0.position.z], radius: $0.radius, quest: $0.quest)
         })

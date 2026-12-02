@@ -59,7 +59,7 @@ Flags (`DedicatedServerOptions`, the same for GameRunner `--server` and an expor
 | `--avatars` | off | A character for every client (see below) |
 | `--no-gameplay` | gameplay on | Don't make the networked gameplay services (see "Gameplay services" below) |
 | `--replicate` | auto | `auto`: the marked `Replicated` entities, or every entity with a Transform when none is marked; `all`; `marked` |
-| `--save-slot`, `--autosave` | none, 300 s | Restore `Saveable` entities from the slot at start, save every interval and on shutdown. Every gameplay change (inventories, quest records) is committed to the stores at once. Without `--database`, the gameplay stores (inventories, quests, characters) are save game slots beside it (`<slot>.inventories`, `.quests`, `.characters`) |
+| `--save-slot`, `--autosave` | none, 300 s | Restore `Saveable` entities from the slot at start, save every interval and on shutdown. Every gameplay change (inventories, quest records) is committed to the stores at once. Without `--database`, the gameplay stores (inventories, quests, characters) are save game slots beside it (`<slot>.inventories`, `.quests`, `.characters`, `.social`) |
 | `--database` | `ACRO_DATABASE_URL` | `postgres://user:password@host:5432/db[?sslmode=require]`: inventories, quests and characters persist in PostgreSQL (see "Database") |
 | `--character-save` | 60 s | Seconds between periodic character saves (0: only on logout, handoff and shutdown) |
 | `--bandwidth` | none | `NetServer.bandwidthLimit` (snapshot bytes per second per client); the priority accumulator decides what fits. About 6000 keeps a busy hub under 64 kbit/s per client with `--relevance` |
@@ -106,6 +106,28 @@ drains). `cpuPercent` is the process's user + system CPU over the last stats win
 one core; `memoryMB` is the current resident size on Linux (/proc/self/statm) and the peak on
 macOS. It is served from the tick (non-blocking accept and reads, at most 32 waiting connections,
 4 KB requests, 2 s to send one), so it needs no thread; a check is answered within one tick.
+
+### Profiling
+
+`DedicatedServer.profiler` (`ServerProfiler`, EngineNet) keeps the last 200 ticks (10 s at 20 Hz)
+of the tick's time, its phases and every system's, as mean / p95 / max milliseconds per tick:
+
+- **Phases:** `simulation` (`world.update`: every system, physics in its fixed steps), then the
+  network's `receive` (packets, timeouts), `capture` (the replicated state, once for everyone),
+  `relevance` (each client's view), `encode` (each client's delta, bandwidth budget and encoding)
+  and `send` (fragments to the transport), and `other` (typed messages, events, the rest).
+  `NetServer.lastTimings` (`NetServerTimings`) has one update's.
+- **Systems:** each `World.addSystem` name, from `World.systemTimer` (`WorldSystemTimer`, nil
+  and free unless a profiler installed one).
+
+`/healthz` carries a summary as `profile` (`tickMsMean`, `tickMsP95`, `tickMsMax`, `phasesMs`,
+the five slowest systems in `slowestSystemsMs`, `threads`); `GET /profile` answers the whole
+report (`ServerProfileReport`). In the editor, network play has the same profiler: MCP
+`server.profile {reset?}`.
+
+```sh
+curl -s localhost:8080/profile | jq '.phases[] | "\(.name) \(.meanMs) / \(.p95Ms)"'
+```
 
 ### Logs
 
@@ -188,8 +210,12 @@ A second SIGINT exits at once (status 130). Docker's default stop timeout (10 s)
   players in `onClientConnected` or a message handler (and set `messages.players[client]`).
 - **Gameplay services**: after the module's handlers the server makes a `NetGameplayServer`
   (`DedicatedServer.gameplay`, EngineNet/Net/GameplayNet.swift): `NetAbilityServer`,
-  `NetTargetServer`, `NetInventoryServer`, `NetLootServer`, `NetVendorServer` and
-  `NetQuestServer` on `messages`, updated every tick after the messages. A world without the
+  `NetTargetServer`, `NetInventoryServer`, `NetLootServer`, `NetVendorServer`, `NetQuestServer`
+  and `NetSocialServer` (chat, friends, groups, guilds, mail: docs/Gameplay.md "Social services",
+  with a social hub of the server's own; several servers in one process can share one through
+  `Configuration.socialBus`) on `messages`, updated every tick after the messages. A token's
+  character name (`NetTokenIdentity.characterName`) is the name the character chats, groups and
+  receives mail under. A world without the
   gameplay systems (a `networkedWorld`, a GameRunner scene file) gets them (`addGameplay`, reading
   tables from the pack when there is one). Each client is told its player entity
   (`NetPlayerAssignment`, from `messages.players`). With `--avatars`, each character also gets
@@ -199,7 +225,7 @@ A second SIGINT exits at once (status 130). Docker's default stop timeout (10 s)
   it has one, `Attributes`, `Caster` (player), `Target`, `Health` (team "players"); Health and
   Target replicate with it. Stores (one selection, `GameplayStores`): with `--database`, PostgreSQL
   (see "Database"; quest turn-ins, sales and trades in one transaction); else with `--save-slot`,
-  save game slots `<slot>.inventories`, `<slot>.quests` and `<slot>.characters` (rewritten
+  save game slots `<slot>.inventories`, `<slot>.quests`, `<slot>.characters` and `<slot>.social` (rewritten
   atomically on each commit); else memory (`MemoryGameStore`); a store the module already put on
   the world is kept. Each avatar's character is loaded on connect (`world.loadCharacter`: its saved
   position, stats, pools, cooldowns, inventory and buyback list; `character.loaded`), saved every
@@ -353,6 +379,68 @@ So the done-when's numbers hold locally with a wide margin: idle CPU around 1% o
 (the budget is 5%), memory flat. A $20 VPS has 2-4 vCPUs of similar or slower speed; expect a
 few percent at worst. The local run is not the 24 hours on a VPS: run that with the commands below.
 
+## Zone scale (ACRO_NEEDS item 6)
+
+The "done when": one zone server holds 150 players and 800 NPCs (100 in combat) at a steady
+20 Hz on 2 vCPUs. `ZoneBenchmark` (Sources/Engine/Server/ZoneBenchmark.swift) builds that in one
+process on a `LoopbackNetwork` (30 ms latency):
+
+```sh
+swift run -c release GameRunner --zone-benchmark [--players 150] [--camps 40] [--per-camp 20] [--map 800]
+                                [--seconds 30] [--warmup 10] [--physics] [--no-lod] [--json]
+ENGINE_JOB_THREADS=2 .build/release/GameRunner --zone-benchmark      # the job system on 2 threads
+```
+
+- **Server:** the real gameplay systems (`addGameplay`: attributes, abilities, targeting and
+  threat, mobs, items, loot, quests…), behavior trees with the LOD (`World.behaviorLOD`), hit
+  stop off and poses for gameplay only (as `GameServer` sets them), a `NetServer` with interest
+  management (100 m) and a 6,000 B/s budget, `NetAbilityServer` and `NetTargetServer`, the
+  server profiler. `--physics`: a ground collider, a `PhysicsWorld`, a `CharacterController` on
+  every player and mob, and the navmesh the behavior trees bake (paths for chases and returns).
+- **Mobs:** 40 spawners of 20 wolves (250 hp, aggro 5 m, leash 40 m) on the stock MMO Mob tree, 20 s respawns,
+  dynamic respawn within 40 m, on a grid over an 800 m map.
+- **Players:** 150 bots, each a `NetClient` with its own world, `NetTargetClient` and
+  `NetAbilityClient`, moving by `NetCharacterInput`s (7 m/s). 100 fighters walk to a camp,
+  tab-target the nearest mob within 30 m and cast an instant bolt each global cooldown and an
+  area nova (5 m) every 8 s; 50 travelers cross the map. About 140 mobs are in combat at any time
+  (fighting, fleeing or evading; `--map 2000` gives ~100), ~56 casts a second are accepted.
+- **Measured:** the server's tick (inputs, `world.update`, `NetServer.update`, typed messages
+  and the ability and target servers' events), not the bots (they stand for 150 machines).
+
+Results (M5 Mac, 30 s after 10 s of joining, load 3-4 from other agents' builds; the container
+runs the same Linux arm64 release build in Docker Desktop's VM):
+
+| Run | Tick mean | p95 | max | Ticks over 50 ms | simulation | network (capture / relevance / encode) |
+|---|---|---|---|---|---|---|
+| Mac, 2 threads | 10.1 ms | 10.9 ms | 31 ms | 0 / 600 | 4.2 ms | 1.9 / 0.4 / 2.6 ms |
+| Mac, 1 thread | 12.5 ms | 17.4 ms | 34 ms | 0 / 600 | 4.5 ms | 2.0 / 0.4 / 4.4 ms |
+| Mac, all 10 threads (before the event fan-out fix below) | 9.2 ms | 9.9 ms | 63 ms | 3 / 600 | 4.7 ms | 2.0 / 0.3 / 1.1 ms |
+| Mac, 2 threads, `--physics` (navmesh, 950 character controllers; before the fan-out fix) | 12.3 ms | 13.2 ms | 68 ms | 3 / 600 | 6.1 ms | 2.0 / 0.3 / 2.6 ms |
+| Linux container pinned to 2 CPUs (`--cpuset-cpus=0,1`), 2 threads | 12.8 ms | 15.6 ms | 37 ms | 0 / 600 | 5.6 ms | 2.6 / 0.4 / 2.8 ms |
+| The same, `--physics` | 15.9 ms | 23.3 ms | 43 ms | 0 / 600 | 7.9 ms | 2.8 / 0.4 / 3.2 ms |
+| Linux container `--cpus=2` (a CPU quota over 10 cores), 2 threads | 23.4 ms | 33.7 ms | 78 ms | 14 / 600 | 9.3 ms | 4.8 / 0.8 / 6.1 ms |
+
+The bots run in the same process and CPU budget as the server (between its ticks), so the
+container numbers are pessimistic; with `--cpus=2` the quota is spent by bots and server
+together and the throttling shows as the late ticks. Slowest systems (Mac, 2 threads):
+`behaviorTrees` 2.4 ms, `mobs` 1.4 ms, `targeting` 0.2 ms, the rest under 0.1 ms; with
+`--physics` `character` adds 1.4-1.7 ms and the trees ask for ~7 paths a tick (0.07 ms).
+Each client gets 41 kbit/s.
+
+What it took, besides replication on the job system (docs/Networking.md "On the job system"):
+
+- **Hit stop off on servers.** Every mob swing froze the whole world's game time for a moment
+  (`World.hitStop`), so with 140 fights the zone ran at a fraction of real time: cooldowns and
+  global cooldowns ran down too slowly and most casts were refused. `World.allowsHitStop` is
+  false on `GameServer`, GameRunner `--server` and the benchmark.
+- **The unit grid** (docs/Gameplay.md "At server scale") instead of scans of every unit; also for
+  the typed-message handlers of one update (`NetServerMessages` handles them as one stage run),
+  where 100 area casts in one tick rebuilt it 100 times.
+- **Cheaper event fan-out:** `NetServerMessages.verifiedClients` is cached (it copied every
+  peer's inbox per send), and instant casts' events go at `NetAbilityServer.update()` instead of
+  with each request: the ticks where the benchmark's 100 novas land together went from 60 ms to
+  about 30 ms.
+
 ## The real VPS run
 
 On any x86_64 or arm64 Linux VPS with Docker (Ubuntu 24.04 `apt install docker.io`, or Docker's
@@ -408,7 +496,7 @@ docker run -d --name acro-db -e POSTGRES_USER=acro -e POSTGRES_PASSWORD=acro -e 
     -v acro-db:/var/lib/postgresql/data postgres:16
 export ACRO_DATABASE_URL=postgres://acro:acro@127.0.0.1:5432/acro
 swift run GameRunner db migrate                  # apply the schema (the server also does it at start)
-swift run GameRunner db status                   # {"schemaVersion":1,"latest":1,"pending":[],"rows":{...}}; exit 3 when migrations are pending
+swift run GameRunner db status                   # {"schemaVersion":2,"latest":2,"pending":[],"rows":{...}}; exit 3 when migrations are pending
 swift run GameRunner SampleGame --server --avatars             # picks up ACRO_DATABASE_URL (or --database <url>)
 ./SampleGameServer db migrate --database postgres://…          # the same commands in an exported server
 ```
@@ -471,6 +559,13 @@ Tables (migration 1): `acro_inventories` (owner, revision, money, data jsonb), `
 (id, holder: `inventory/<owner>` or `buyback/<owner>`, item, count), `acro_quests`, `acro_characters`
 (owner, revision, scene, data), `acro_records` (kind, key: buyback lists, vendor stock), `acro_counters`,
 `acro_audit` (one row per stored change: kind, holder, revision, reason), `acro_schema_migrations`.
+Migration 2 (social services, ACRO_NEEDS 18): `acro_social` (kind, key, index_key, revision,
+expires_at, data jsonb): characters' social records (friends, ignores, channels, mutes, guild),
+guilds, guild banks, mail letters and custom channels, each commit revision-checked like the other
+rows; character, guild and channel names are unique (a partial unique index on `(kind, index_key)`),
+letters are found by recipient (`index_key`) and swept by `expires_at`, and the items letters and
+banks hold are in `acro_item_instances` (holder `social.mail/<id>`, `social.guildBank/<guild>`), so
+mail attachments and bank deposits move in one transaction with the inventory they leave.
 Migrations are numbered SQL in `GameDatabaseMigrations` (EngineDB); add new ones at the end and never
 edit a shipped one.
 
@@ -523,7 +618,7 @@ on Linux arm64 (Docker, `swift:6.4-noble`, headless) against the same database.
   tick; no connection pool or async commits). No read replicas or sharding. Migrations only go
   forward (no down migrations). `sslmode=require` verifies the database's certificate against the
   system's trust roots; there is no option for a private CA or client certificates yet. No backup tooling beyond the notes above. Items on
-  the ground and corpse loot aren't stored (a restart loses them). Mail, auction house and guild bank
-  (item 18) will use the same transactions but don't exist yet. The default wiring loads
+  the ground and corpse loot aren't stored (a restart loses them). Mail and the guild bank (item 18)
+  use the same transactions; there is no auction house. The default wiring loads
   and saves `--avatars` characters; a game with its own player entities calls `world.loadCharacter` /
   `logoutCharacter` itself.

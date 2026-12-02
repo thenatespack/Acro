@@ -258,6 +258,9 @@ public struct DedicatedServerHealth: Codable, Equatable, Sendable {
     public var connectTokens: Bool?
     /// Packets the security layer dropped (bad tokens, forged, replayed, rate-limited...).
     public var securityDropped: Int?
+    /// The server profiler's summary (tick mean / p95 / max over the last 200 ticks, phase
+    /// means, the slowest systems); `GET /profile` has every system.
+    public var profile: ServerProfileSummary?
     /// The gameplay stores (database or save game slots), when the server has them.
     public var database: GameplayStoreHealth?
 }
@@ -278,6 +281,9 @@ public final class DedicatedServer {
     /// with `--save-slot`, else memory.
     public private(set) var gameplay: NetGameplayServer?
     public let log: ServerLog
+    /// Per-system and per-phase time per tick over the last 200 ticks (`/healthz` has a
+    /// summary, `GET /profile` the report).
+    public let profiler: ServerProfiler
     /// The game's name (the module's) and start scene, for the log and `/healthz`.
     public let name: String
     public let scene: String?
@@ -355,6 +361,7 @@ public final class DedicatedServer {
             net.relevance = settings
         }
         messages = NetServerMessages(server: net, protocolVersion: protocolVersion)
+        profiler = ServerProfiler(world: world)
         registerMessages?(messages)
         // The gameplay stores, one selection for everything (GameplayStores.make): the database
         // (`--database`), else save game slots beside `--save-slot`, else memory when the gameplay
@@ -488,11 +495,13 @@ public final class DedicatedServer {
         if replicatesAll { Self.markReplicated(world) }
         if options.avatars { applyAvatarInputs() }
         world.update(dt: dt)
+        let simulated = Self.monotonic()
         tick += 1
         net.update(time: time)
         handleEvents()
         gameplay?.update()
         let busy = Self.monotonic() - started
+        profiler.record(tickMs: busy * 1000, simulationMs: (simulated - started) * 1000, net: net.lastTimings)
         window.ticks += 1
         window.busy += busy
         window.worst = max(window.worst, busy)
@@ -702,8 +711,13 @@ public final class DedicatedServer {
             encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
             let body = (try? encoder.encode(health)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
             return .init(status: health.status == "ok" ? 200 : 503, body: body)
+        case "/profile":
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            let body = (try? encoder.encode(profiler.report())).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+            return .init(status: 200, body: body)
         default:
-            return .init(status: 404, body: "{\"error\":\"not found\",\"endpoints\":[\"/healthz\"]}")
+            return .init(status: 404, body: "{\"error\":\"not found\",\"endpoints\":[\"/healthz\",\"/profile\"]}")
         }
     }
 
@@ -729,7 +743,8 @@ public final class DedicatedServer {
             webSocketSecure: webSocketTransport?.isSecure, webSocketConnections: webSocketTransport?.connectionCount,
             webTransportPort: webTransportTransport?.port, webTransportConnections: webTransportTransport?.connectionCount,
             webTransportCertificateHash: webTransportTransport.map { Self.hex($0.certificateHash) },
-            connectTokens: net.security.isSecure, securityDropped: net.securityStats.total, database: stores?.health())
+            connectTokens: net.security.isSecure, securityDropped: net.securityStats.total, profile: profiler.summary(),
+            database: stores?.health())
     }
 
     /// Connected clients per transport ("udp", "websocket"; every transport the server has, 0 included).

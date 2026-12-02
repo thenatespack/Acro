@@ -69,6 +69,21 @@ public struct EntityID: Hashable, Comparable, Sendable, Codable, CustomStringCon
         (a.high, a.low) < (b.high, b.low)
     }
 
+    /// What `Dictionary` and `Set` hash an id with: both halves and the table's seed through
+    /// murmur3's 64-bit finalizer instead of SipHash over 16 bytes (`hash(into:)`, unchanged).
+    /// Ids are random (or the tests' sequential ones, which this mixes as well), and replication
+    /// looks them up for every client-entity pair each snapshot, where SipHash was most of the
+    /// cost (ACRO_NEEDS item 6).
+    public func _rawHashValue(seed: Int) -> Int {
+        var x = low ^ (high &* 0x9E37_79B9_7F4A_7C15) ^ UInt64(bitPattern: Int64(seed)) &* 0xC2B2_AE3D_27D4_EB4F
+        x ^= x >> 33
+        x &*= 0xFF51_AFD7_ED55_8CCD
+        x ^= x >> 33
+        x &*= 0xC4CE_B9FE_1A85_EC53
+        x ^= x >> 33
+        return Int(truncatingIfNeeded: x)
+    }
+
     public init(from decoder: any Decoder) throws {
         let string = try decoder.singleValueContainer().decode(String.self)
         guard let id = EntityID(string) else {

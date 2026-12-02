@@ -271,6 +271,7 @@ public final class UIBuilderWorkspace {
         case .keybindList: "Keybind List"
         case .minimap: "Minimap"
         case .worldMap: "World Map"
+        case .chatBox: "Chat Box"
         default: type.rawValue.capitalized
         }
     }
@@ -307,6 +308,9 @@ public final class UIBuilderWorkspace {
         case .minimap: UIBuildWidget(type: .minimap, anchor: .topRight, width: 180, height: 180, cornerRadius: 90, bind: "minimap", cellSize: 14,
                                      variant: "north", mapRadius: 90)
         case .worldMap: UIBuildWidget(type: .worldMap, width: 640, height: 440, cornerRadius: 6, bind: "worldMap", cellSize: 16, variant: "zone")
+        case .chatBox: UIBuildWidget(type: .chatBox, anchor: .bottomLeft, width: 392, height: 210, background: "#0A0E1480", cornerRadius: 6,
+                                     event: "chat", bind: "chat", placeholder: "Type a message or /help", maxLength: 255,
+                                     tableColumns: UIBuildHUD.chatTabs + [UIBuildColumn(key: "whisper", title: "Whispers")])
         }
     }
 
@@ -520,6 +524,7 @@ public final class UIBuilderWorkspace {
         case .keybindList: EditorIcons.named("keyboard")
         case .minimap: EditorIcons.named("hud-minimap")
         case .worldMap: EditorIcons.named("map")
+        case .chatBox: EditorIcons.named("message-square")
         }
     }
 
@@ -734,7 +739,7 @@ public final class UIBuilderWorkspace {
             numberRow("Font size", w.fontSize, name: "fontSize", range: 0...400) { field("fontSize", .double($0)) }
         case .spacer:
             break
-        case .actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list, .combatText, .nameplates, .dialog, .rollFrame, .minimap, .worldMap:
+        case .actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list, .combatText, .nameplates, .dialog, .rollFrame, .minimap, .worldMap, .chatBox:
             addHUDForm(w)
         case .keybindList:
             textRow("Bind", w.bind, placeholder: "keybinds.rows", name: "bind",
@@ -870,6 +875,20 @@ public final class UIBuilderWorkspace {
             }
             toggleRow("Follow newest", w.follow, name: "follow") { field("follow", .bool($0)) }
         }
+        if w.type == .chatBox {
+            textRow("Tabs", Self.columnsText(w.tableColumns), placeholder: "all:General, combat:Combat Log, whisper:Whispers", name: "tableColumns",
+                    tooltip: "Each tab's channels and title: say,yell,party… (comma-separated in the key), combat (the combat log) or all") {
+                field("tableColumns", (try? AssetJSON.value(Self.parseColumns($0))) ?? .array([]))
+            }
+            textRow("Options", w.variant, placeholder: "timestamps log noFade", name: "variant",
+                    tooltip: "timestamps: each line's time; log: read-only, no edit box (a combat log window); noFade: never fades") {
+                field("variant", .string($0.trimmingCharacters(in: .whitespaces)))
+            }
+            textRow("Placeholder", w.placeholder, name: "placeholder", tooltip: "The edit box's hint") { field("placeholder", .string($0)) }
+            numberRow("Max length", Float(w.maxLength), name: "maxLength", isInteger: true, range: 0...255) { field("maxLength", .int(Int64($0))) }
+            textRow("Filter", w.filter, placeholder: "category:damage {search}", name: "filter",
+                    tooltip: "A log's row filter, as a list's: field:a,b tokens and words; {key} reads a value") { field("filter", .string($0)) }
+        }
         if w.type.sendsEvents {
             textRow("Event", w.event, placeholder: w.id, name: "event",
                     tooltip: "Sent with {action: use|alternate|drop|…, bind, index, …} when a cell is clicked or something is dropped") {
@@ -894,6 +913,7 @@ public final class UIBuilderWorkspace {
         case .rollFrame: "Need / greed / pass popups for group loot."
         case .minimap: "The zone map around the player (baked .mapzone tiles, else a live top-down view) with the player's arrow, party, quest givers and turn-ins, quest areas, vendors, flight masters and gathering nodes; tracked markers stay on the rim. Round when Corners is half its size. Wheel or +/- zooms, hover shows names, a click pings."
         case .worldMap: "The zone or continent map with fog of war, quest areas, flight routes, place names, the player and the party. Drag pans, the wheel zooms, a click pings. The mmoMap window preset opens it (M)."
+        case .chatBox: "The chat window: tabs per channel, colored lines with clickable names and item / quest / ability links, and the edit box (Enter; slash commands, history, Tab completes names)."
         default: ""
         }
     }

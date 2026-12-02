@@ -386,6 +386,13 @@ public struct Animator: Component, Equatable, Sendable {
     /// one transition. Returns the blended pose of all targets (`animated` marks the ones some
     /// clip drives). `clip` looks up clips (an `AnimationLibrary`); missing clips animate nothing.
     public mutating func update(dt: Float, clip lookup: (AnimationClipHandle) -> AnimationClip?) -> AnimationPose {
+        update(dt: dt, clip: lookup, pose: true)
+    }
+
+    /// `update(dt:clip:)`; with `pose` false it advances (times, crossfades, events,
+    /// transitions) without sampling the clips and returns an empty pose: what a headless
+    /// server needs of an animator nothing reads the bones of (`AnimationPosePolicy.gameplay`).
+    public mutating func update(dt: Float, clip lookup: (AnimationClipHandle) -> AnimationClip?, pose: Bool) -> AnimationPose {
         events.removeAll()
         if playbacks.isEmpty, !stateMachine.states.isEmpty {
             let initial = stateMachine.initialState.flatMap { stateMachine.index(of: $0) } ?? 0
@@ -420,7 +427,7 @@ public struct Animator: Component, Equatable, Sendable {
         } else if !playbacks.isEmpty, isPlaying {
             checkTransitions(previousTime: playbacks[playbacks.count - 1].normalizedTime)
         }
-        return pose(lookup: lookup)
+        return pose ? self.pose(lookup: lookup) : AnimationPose([])
     }
 
     private mutating func fireEvents(from previous: Float, lookup: (AnimationClipHandle) -> AnimationClip?) {

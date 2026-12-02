@@ -2178,12 +2178,13 @@ Dedicated server: `--relevance <m>`, `--relevance-cell <m>`. Benchmark: `NetZone
 `NetRelevanceTests`, `EditorNetPlayTests.relevanceToolShowsWhatAClientGets`.
 Measured: 300 clients and 2,000 NPCs in one process: 46.4 kbit/s mean, 52.2 max per client (worst 1 s window 58.2) under a 6,000 B/s budget, no owner-only leak.
 Not done: distance only (no line of sight, frustum or team visibility); a 2D grid rebuilt every
-snapshot; per-client snapshot work on one thread (about 1.3 µs per client-entity pair: 67 ms per tick on a quiet Apple silicon core, up to ~165 ms with other builds running,
-for 300 clients and 2,000 NPCs, over a 20 Hz tick; item 6's job system is where it goes parallel);
+snapshot; per-client snapshot work runs on the job system since item 6 (29 ms per tick on 2 threads,
+15 ms on 10, for 300 clients and 2,000 NPCs; 64 ms on one core before), but the capture is serial;
 filtering is per component, not per field; distance bands are global (no per-entity rate);
 clients with a copy of the scene lose scene entities the server doesn't send them and get them
-back with only their replicated components, so streamed worlds need prefabs (item 19); nothing
-feeds `relevantTo` (groups, item 18) yet; per-player phasing (`world.isVisible`) is applied, but
+back with only their replicated components, so streamed worlds need prefabs (item 19);
+~~nothing feeds `relevantTo` (groups, item 18) yet~~ Done: `NetSocialServer` (item 18) feeds it
+with each client's group members on the same server; per-player phasing (`world.isVisible`) is applied, but
 asked per client for every phased entity each snapshot (no caching by quest-record revision), and
 without `relevance` typed events about a phased entity still go to everyone; events about an
 entity a client doesn't have yet are skipped until the catch-up (`enterNotificationDelay` after
@@ -2191,6 +2192,53 @@ its ack), so a combat log line in that window is lost to it; loot, vendor and qu
 send only to the clients concerned already (windows to the requester, roll events to the group,
 quest offers to their target), so nothing there needed scoping; the editor's network play has no players, so its clients see from
 the scene camera (or `net.relevance {viewpoint}`); no playtest covers it.
+
+### Server-scale simulation (ACRO_NEEDS item 6)
+
+Engine code, no builder. EngineNet: `NetServer.jobs` (snapshots built on the job system,
+sent in client order), `NetServer.lastTimings` (`NetServerTimings`), `ServerProfiler`
+(`ServerProfileReport`, `ServerProfileSummary`). EngineScene: `World.unitGrid` / `unitsNear`
+(`UnitGrid`), `World.behaviorLOD` (`BehaviorLODSettings`, `BehaviorLODStats`, `PlayerProximity`),
+`World.animationPoses` (`AnimationPosePolicy`), `World.allowsHitStop`, `World.systemTimer`
+(`WorldSystemTimer`), `World.asStageRun`; `EntityID._rawHashValue(seed:)`. Engine: `ZoneBenchmark`,
+`GameRunner --zone-benchmark`; `DedicatedServer.profiler`, `/healthz` `profile`, `GET /profile`.
+MCP: `server.profile {reset?}` (editor network play). See docs/Server.md "Profiling" and "Zone
+scale", docs/Networking.md "On the job system", docs/Gameplay.md "At server scale". Tests:
+`ServerScaleTests`, `EditorNetPlayTests.serverProfileToolReportsSystemsAndPhases`.
+Measured: see docs/Server.md "Zone scale" (150 players, 800 mobs, ~140 in combat: about 11 ms per
+tick on 2 threads, under 15 ms pinned to 2 CPUs in a Linux container; the 300 / 2,000 relevance run
+29 ms on 2 threads, 64 ms before).
+
+Gaps:
+- The state capture is serial (2 ms in the zone, 6 ms in the 300 / 2,000 run): on 2 threads it is
+  a third of the network's time. Gameplay systems run on the main thread one after another (the
+  staged scheduler is 7A proper); behavior trees (2.5 ms) and the mobs system (1.4 ms) lead.
+- Per-pair replication cost is lower but still dictionary-based (`[EntityID: …]` per client:
+  views, baselines, versions, priorities); a dense-index rewrite of `NetVersionedState` and the
+  client state would cut the encode phase further. Two threads gain 1.5×, not 2× (the main
+  thread waits for the slowest batch; hub clients cost most).
+- `NetAbilityServer.update` encodes the combat log once per distinct set of relevant lines:
+  15-20 ms in a tick where 100 casts land at once (the benchmark's synchronized novas); a
+  per-line encoding cache would fix it. Instant casts' events now go at `update()` instead of
+  with each request.
+- The unit grid is 2D and rebuilt per stage run (not incremental); units moved or spawned during
+  a stage are found from the next one (queries reach 2 m further to cover movement).
+- Behavior tree LOD only helps where mobs are far from players: in the benchmark's 800 m zone
+  only ~5% sleep and it saves little; on a 2 km map 19% sleep and 17% run at 2 Hz, and the
+  behavior tree system costs 15% less (2.3 vs 2.7 ms): most of its cost is per-frame steering and
+  crowd avoidance of awake mobs, not the trees. Sleeping mobs don't move at all (no "simulate in
+  bulk" catch-up).
+- Animation LOD poses only animators with `Hitbox` / `Hurtbox` targets; there is no marker for
+  other gameplay that reads bones (attachments, IK targets). No physics LOD: every character
+  controller steps every fixed step (1.4 ms for 950 in the benchmark).
+- Navigation: path replans are time-sliced (`pathRequestsPerFrame`, 48), but the benchmark's
+  flat navmesh needs ~7 queries per tick (0.06 ms), so batching and caching paths weren't
+  needed and aren't done; a dense dungeon may differ.
+- The benchmark's bots run in the server's process (and CPU quota in the container); a run with
+  150 separate client machines over real sockets hasn't been done. Its ~140 mobs in combat are
+  more than the done-when's 100 (`--map 2000` gives ~100).
+- `NetRelevanceBenchmark` ids are seeded now; with random ids, runs differed by a few tenths of
+  a kbit/s (ties sorted differently), which is still true of real servers.
 
 ### Dedicated server (`DedicatedServer`, `game.buildServer`, ACRO_NEEDS item 1)
 
@@ -2394,8 +2442,10 @@ and duplication, including ~300 replays and ~200 garbage requests: items conserv
 instance ids unique, mirror == server == store), `InventoryToolsTests`.
 
 Not done:
-- Crafting (5B), mail between players and a trade window (item 18; `world.tradeItems`, item 14,
-  is the atomic exchange they will end in), several currencies (item 11 added one `Inventory.money`), a bank.
+- Crafting (5B), ~~mail between players~~ (done, item 18: mail moves items and money in one
+  transaction with the letter) and a trade window (`world.tradeItems`, item 14, is the atomic
+  exchange it will end in), several currencies (item 11 added one `Inventory.money`), a personal
+  bank (item 18 added the guild bank).
 - `SaveGameInventoryStore` rewrites the whole slot on each commit, fine for one player or a small
   server, not for many: online servers use the database store (item 14, `PostgresGameStore`). Items on the
   ground (`Loot`) are only in the world: they aren't stored, so a server restart loses drops.
@@ -2535,8 +2585,10 @@ Not done:
 - No editing form or tab: the Inspector shows a summary, entries, warnings and a preview; edits go
   through `loot.edit` / `vendor.edit` or the JSON. No loot window, roll popup or vendor `.ui` for
   players (the HUD kit is item 27), no Visual Script nodes.
-- Groups are the minimal `LootGroup` set by code or `loot.group`; invites, leaders, raids and
-  cross-process groups are item 18. Group members far away (another zone, dead, out of range) still
+- ~~Groups are the minimal `LootGroup` set by code or `loot.group`; invites, leaders, raids and
+  cross-process groups are item 18~~ Done: the social group (item 18: invites, leader, loot mode
+  and threshold, raids) drives each zone server's `LootGroup`; cross-process groups wait for item
+  16's bus. Group members far away (another zone, dead, out of range) still
   get rolls and money shares: there is no "in range of the corpse" rule. Round robin and master
   looter are per group, not per raid subgroup; there is no "disenchant" choice or loot council.
 - Tagging: mobs use the mobs system's tapper (reset on evade); other units are tagged by the first
@@ -2606,7 +2658,8 @@ Not done:
   network don't credit anything.
 - Escort moves nothing: the game (a behavior tree, a `PathFollower`) walks the NPC; the quest only
   watches it. No timed quests, no failure for other reasons, no "fail when you leave the area".
-- Group credit and sharing use the minimal `LootGroup` (item 18 owns groups). Kill credit goes to
+- ~~Group credit and sharing use the minimal `LootGroup` (item 18 owns groups)~~ Done: the
+  `LootGroup` is derived from the social group (item 18). Kill credit goes to
   group members near the corpse even if dead; a raid's credit rules aren't modelled.
 - XP is a number on a pool or base stat: no levels or level-up. Reputation is a placeholder base
   stat per faction: no standings, discounts or gating beyond `requires`.
@@ -2652,7 +2705,8 @@ Not done:
   which ride in the turn-in's transaction). Auras, talents and pets aren't in the record; the game's
   `values` map is where to put such state for now.
 - Items on the ground and corpse loot aren't stored. Group money splits are still one commit per
-  member. Mail, auction house and guild bank (item 18) don't exist yet.
+  member. ~~Mail, auction house and guild bank (item 18) don't exist yet~~ Mail and the guild bank
+  are stored (`acro_social`, migration 2) in the same transactions; there is no auction house.
 - Migrations go forward only; no down migrations or schema diffing. `sslmode=require` verifies with
   the system's trust roots only (no private CA, no client certificates). The audit table grows
   forever. No Editor UI for the database (the commands are GameRunner's and the exported server's).
@@ -2683,6 +2737,63 @@ Not done:
 - No key rotation for the token key; `AcroLoginGame` has no character preview or realm screen of its
   own, and the GameRunner debug overlay shows over it.
 - Native clients on Linux / Windows need the system's OpenSSL for https:// (NetTLS, as for wss://).
+
+### Social services: chat, friends, groups, guilds, mail (ACRO_NEEDS item 18)
+
+docs/Gameplay.md "Social services". A social hub (`SocialHub`: presence, chat routing and
+moderation, friends and ignores, groups and raids, guild rosters and ranks, custom channels) and a
+zone node per world (`world.social`: hosted characters, say/yell audiences, group frames, the
+world's `LootGroup`s, mail and the guild bank) talk only through a `SocialBus` of Codable
+envelopes; `InProcessSocialBus` now, a cross-process bus with item 16. Chat: say 30 m, yell 150 m,
+emote, whisper by name on any zone server, party, raid, guild, officer, zone, trade, custom
+channels with passwords and moderators; the other faction hears say and yell as deterministic
+gibberish (from the faction table); server-side ignore, rate limit and repeat filter with an
+auto-mute, length limits, game master mutes; `ChatMessage` with opaque links. Groups: invite to
+ready check, leader, assistants, 8 × 5 raid subgroups, loot mode and threshold (the world's
+`LootGroup` is derived from the group, so rolls, round robin and quest credit follow), member
+frames, `relevantTo` fed. Guilds: unique names, 5 default ranks of 16 permissions, roster with
+online state, notes and officer notes, message of the day, a bank with tabs, per-rank daily item
+and money limits and a log. Mail: items, money, COD, postage, expiry and return. Persisted
+(`SocialStore`: memory, save game slot, Postgres migration 2), mail and bank items in one
+transaction with the inventory. Network: `NetSocialServer` / `NetSocialClient` in the default
+gameplay wiring. Tools `chat.send`, `chat.log`, `chat.mute`, `chat.channel`, `chat.friends`,
+`group.state`, `guild.state`, `guild.bank`, `mail.send`, `mail.state` (with `client` in network
+play). Tests: `SocialTests`, `SocialNetTests` (two zone servers in one process: a whisper crosses
+in 135 ms mean, 150 ms worst at 30 ms links, 20 Hz ticks; routing alone ~60-90 µs),
+`SocialToolsTests`, `PostgresSocialStoreTests`.
+
+Not done:
+- **Cross-process (item 16).** Only the in-process bus exists; the hub runs inside a zone server
+  (or beside several in one process). A Postgres LISTEN/NOTIFY or broker bus, a hub process (or
+  hub election), reconnects and replay after a bus outage, and a handoff that keeps a character's
+  group and channels while it moves are item 16's. The "done when" (a whisper to a player on
+  another zone server in under 200 ms) is measured in process only.
+- **Groups aren't persisted**: they live in the hub's memory (a hub restart disbands them).
+  Offline members stay in a group until it disbands; there is no "offline for 5 minutes: removed".
+  No role icons, no looking-for-group, no raid warnings, no cross-faction or cross-realm groups,
+  no in-range rule for loot or credit (item 11's gap stands). Members on another zone server show on
+  the HUD from their frames (health, power, level), without auras or target.
+- **Chat**: no profanity filter, no chat input or links in the UI (item 28), no "say" bubbles; the
+  zone and trade channels are per zone (trade isn't limited to cities); the spam filter is a token
+  bucket and an exact-repeat check (no similarity, caps or link-spam heuristics); whispers to an
+  offline character are refused (no offline messages); no AFK / DND; chat logs aren't stored (only
+  `hub.onChat` for an audit hook). Faction languages are by faction pair, not by known languages.
+- **Game masters** are a flag a game sets (`isGameMaster` hooks, `SocialPresence.gameMaster`); there
+  are no account roles (item 15 has no GM flag yet) and no GM commands beyond mute.
+- **Guilds**: no charter or creation cost, no guild levels, perks, tabard, events calendar,
+  rank-gated bank tabs (every tab is visible to members; limits are per tab), buying tabs, or bank
+  money log per day beyond the 200-line log; the roster is sent whole on every change (fine for
+  hundreds, deltas needed for thousands of members). A member demoted on the hub can still withdraw
+  on another zone server until the new rank arrives over the bus (milliseconds).
+- **Mail**: arrives at once (no delivery delay between characters or accounts), text only (no
+  stationery or item-linked letters from NPCs or the auction house, which doesn't exist), no
+  per-account mail between one's own characters shortcut; the expiry sweep runs on the hub every
+  60 s and returns at most 200 letters a sweep. The trade window (two-step accept) still doesn't
+  exist; `world.tradeItems` is the exchange it would end in.
+- **Persistence**: groups and presence aren't stored; the hub's caches assume it is the only writer
+  of characters' social records, guilds and channels (two hubs on one database would conflict:
+  refused, not merged). `SaveGameSocialStore` rewrites the slot on each commit (small servers only).
+- **Tools** need play mode; `chat.mute` acts as the server (no GM character needed).
 
 ### MMO HUD and UI kit (`.ui` HUD widgets, `GameplayHUD`, ACRO_NEEDS item 27)
 
@@ -2736,16 +2847,21 @@ Not done:
   is needed for thousands).
 - **Combat text** has no crits yet (abilities don't roll crits; the HUD marks lines whose reason
   is "crit"), no absorb / block / parry kinds, and only shows lines about the player.
-- **Party and raid** are the minimal `LootGroup` (item 18 owns groups): no leader, subgroups,
-  role icons or range fading; raid frames show the first 40 members.
+- **Party and raid** ~~are the minimal `LootGroup` (item 18 owns groups): no leader, subgroups~~
+  read the social group (item 18): leader, assistant, subgroup, online and zone fields, members on
+  another zone server from their frames. No role icons or range fading; raid frames show the
+  first 40 members.
 - **Quest log** abandons and shares; accepting and turning in (with reward choices) stay in
   dialogues. No quest markers over NPCs. The tracker is a plain list.
-- **Combat log** lines are plain text: no colored spans, links or timestamps (item 28).
+- **Combat log** ~~lines are plain text~~ is a read-only `chatBox` since item 28: colored names,
+  abilities as links with tooltips, auras and amounts highlighted. No timestamps in the window yet
+  (the chat box's `timestamps` option works there too).
 - **UI scale** is the `uiScale` value / `GameplayHUD.uiScale`, and the `settings` preset's slider
   since item 29. The default layout fits 1280x720 points at scale 1; at 1.25 on a 720p screen its
   pieces collide (the buffs reach the target-of-target frame, the bags and buttons the action bars),
   because anchored widgets don't reflow. The editor edits `tableColumns` as `key:Title:width>` text.
-- The minimap (item 30) and chat (item 28) are placeholder panels in the default layout.
+- The minimap (item 30) is a placeholder panel in the default layout; the chat slot is the real
+  `chatBox` since item 28.
 
 ### Input remapping and keybinds (`KeybindMap`, `Keybinds`, `.input`, ACRO_NEEDS item 29)
 
@@ -2827,8 +2943,8 @@ it) 4.45 vs 4.25 ms (about 0.2 ms, within run-to-run noise). The live fallback c
 pass on the frames it refreshes (3 in 180). Frame time is presentation-bound and not used.
 
 Not done:
-- **Party members beyond relevance** drop off the maps: a client only has replicated entities, and
-  the group position feed belongs to the social item (18), not on main. Pings are local only
+- **Party members** beyond relevance or on other zone servers are drawn at their social group
+  frames' last positions (sent each social update, not interpolated). Pings are local only
   (`GameplayHUDMap.onPing` is the hook to send them).
 - **Fog of war** is a coarse grid (32 cells per side by default) drawn as hard-edged dark cells; no
   soft edges, and the minimap shows no fog. Cell size is per zone; changing `discoveryCells`
@@ -2851,6 +2967,69 @@ Not done:
 - Measured in the Demo over `MMOHUDShowcase`, not GameRunner or a networked session; the networked
   behavior (owner-only `MapDiscovery`, markers from replicated entities) is covered by design and
   unit tests, not an end-to-end client test.
+### Chat input, links and text (`chatBox`, `ChatInput`, `ChatLink`, ACRO_NEEDS item 28)
+
+The `chatBox` `.ui` widget (UI tab palette "Chat Box", `uiLayout` fields, warnings; the `mmoHud`
+preset's chat slot and the `mmoCombatLog` window use it): tabs with channel filters (`tableColumns`:
+General = all, Combat Log, Whispers, custom), virtualized scrollback (only lines in view are laid
+out and drawn; wheel scrolls; laid-out lines cached), idle fade of the background, tabs and old
+lines, optional timestamps, colored spans per channel, clickable names (click whispers, right click:
+Whisper / Invite / Add Friend / Ignore through the social requests), item / quest / ability links
+with tooltips on hover, click pins, shift-click into the edit box. The edit box (Enter / R / `/`
+keybinds through `GameplayHUD`): an EngineUI `TextField` (IME composition, caret rect for the
+candidate window), channel prompt, slash commands and sticky channels (`ChatInput`: /s /y /e /w /r
+/p /raid /g /o /1-/9 /c /join /leave /invite /kick /ignore /unignore /friend /unfriend /roll /who
+/help /clear; "/p " switches as typed), Up / Down history (`ChatHistory`), Tab name completion
+cycling, shift-click links from bags, equipment, loot, vendor, spellbook, quest log and chat, 255
+characters. While it has focus the game's keys don't fire (text input owns them). Links: the text
+holds "[Great Axe of the Ogre]", ids travel in `ChatLink` (`ChatItemLink` JSON for items: definition
+id, instance id, name, quality, durability, properties); the zone server re-resolves every link
+from ids and its own tables / the speaker's inventory (`SocialNode.resolveLinks`, `linkResolvers`
+for game kinds); spoofs are rewritten or dropped (`stats.linksDropped`). `/roll` is a new `SocialOp`
+answered by the hub to the group or say range. Profanity: `ChatProfanityFilter` (word list, letter
+swaps, repeated letters, prefixes; link text untouched) as `GameplayHUD.profanityFilter` (off by
+default) and `SocialHub.chatFilter` (`serverHook()`, or any allow / replace / refuse closure).
+Text: `Font.fallbacks` (lazy platform fallbacks: CJK, Hangul, Hebrew, Arabic, symbols, color emoji
+from `sbix` drawn as image quads), `TextLayout(rightToLeft:)` visual order for RTL runs. Web: the
+canvas window focuses a hidden textarea during text input, so browser IMEs run (composition events
+to `Input.composition`). Docs: docs/Gameplay.md "Chat UI, links and text", docs/Builders.md "MMO HUD
+kit". Tests `ChatTests` (9, incl. the HUD end to end with IME and a networked link + spoofs),
+`Spikes/WebInputSmoke` (Playwright Chromium composition). Screenshots (Metal, `Demo --scene mmohud`
+with `MMOHUD_CHAT=1`, `MMOHUD_CHAT_LOG=1`): docs/images/chat-box.png, chat-box-crop.png,
+combat-log-spans.png.
+
+Not done:
+- **Shaping:** no Arabic joining (letters show isolated forms), no combining-mark positioning, no
+  ligatures, no bidi algorithm (RTL runs are reversed in place; mixed-direction paragraphs that
+  wrap aren't reordered per line). Text fields keep logical order (an RTL caret moves "backwards").
+- **Fonts:** macOS's CJK faces (Hiragino, PingFang, Apple SD Gothic) are CFF and stb_truetype's SDF
+  draws them garbled, so they are skipped; CJK comes from Arial Unicode (glyf), which lacks CJK
+  extension blocks and looks plainer. Color emoji only from `sbix` (Apple); Windows' COLR and Linux's
+  CBDT emoji show outline glyphs when the font has them (Segoe UI Emoji's monochrome glyphs), else
+  `.notdef`. ZWJ sequences and skin tones show as their parts. World-space `TextMesh` / `TextRenderer`
+  draw color emoji as silhouettes (SDF only). The web build has no fallback fonts (CJK and emoji
+  boxes) unless a game ships them and sets `Font.fallbacks`. Arial Unicode is ~23 MB in memory once
+  a scalar needs it.
+- **GLFW (Linux, Windows):** GLFW 3.4 has no preedit API, so input methods commit through the char
+  callback (final text works, nothing shows while composing; the candidate window isn't placed at
+  the caret). Untested here (macOS only).
+- **Web IME** checked in Chromium through the DevTools protocol's `Input.imeSetComposition`, not a
+  real OS input method; Firefox and Safari untested. The candidate window follows the caret rect.
+- **Edit box:** links show as plain bracketed text while typing (not colored); deleting part of a
+  link's text drops the link; no undo, no multi-line, no per-channel color remapping, no chat
+  bubbles, no copy of a line. `/who` is a stub (no player directory), no `/afk` `/dnd`, no emote
+  list (`/dance`), no `/invite` from a raid assistant check client-side. Numbered channels: 1 is zone
+  chat ("General"), 2 trade, 3+ custom channels in the order the server lists them.
+- **Window:** tabs aren't user-editable at run time (no new tab / rename / drag), no resizing or
+  docking, one chat box gets the keybinds (the first in the layouts), the name menu has no "Report"
+  or "Who". Scrollback is `GameplayHUD.chatLines` (500) plus 50 local lines; line fade timings are
+  code properties (`fadeDelay` 10 s, `lineLifetime` 45 s), not layout fields.
+- **Quest links** show the definition and the reader's own progress; item links on a client need
+  the item table (else name and quality only); ability tooltips use the reader's stats.
+- **Profanity default list** is a short English placeholder; no per-language lists, no server-side
+  word-list hot reload.
+- **Combat log** spans highlight by text search in the formatted line (a name equal to an ability
+  name can color the wrong word).
 
 ## Follow-ups
 

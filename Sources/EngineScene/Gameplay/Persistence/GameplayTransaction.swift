@@ -70,20 +70,26 @@ public struct GameplayTransaction: Equatable, Sendable {
     public var quests: [QuestCommit]
     public var characters: [CharacterCommit]
     public var records: [GameRecordCommit]
-    public init(inventories: [InventoryCommit] = [], quests: [QuestCommit] = [], characters: [CharacterCommit] = [], records: [GameRecordCommit] = []) {
+    /// Social records (ACRO_NEEDS 18: mail, guild banks, guilds, characters' social state), for a
+    /// store that is also a `SocialStore`.
+    public var social: [SocialRecordCommit]
+    public init(inventories: [InventoryCommit] = [], quests: [QuestCommit] = [], characters: [CharacterCommit] = [], records: [GameRecordCommit] = [],
+                social: [SocialRecordCommit] = []) {
         self.inventories = inventories
         self.quests = quests
         self.characters = characters
         self.records = records
+        self.social = social
     }
 
-    public var isEmpty: Bool { inventories.isEmpty && quests.isEmpty && characters.isEmpty && records.isEmpty }
+    public var isEmpty: Bool { inventories.isEmpty && quests.isEmpty && characters.isEmpty && records.isEmpty && social.isEmpty }
 
     public mutating func append(_ other: GameplayTransaction) {
         inventories += other.inventories
         quests += other.quests
         characters += other.characters
         records += other.records
+        social += other.social
     }
 }
 
@@ -129,6 +135,8 @@ public final class MemoryGameStore: InventoryStore, QuestStore, CharacterStore, 
     }
 
     public private(set) var state: State
+    /// Social records (`SocialStore`), committed in the same transactions.
+    public private(set) var social = SocialStoreState()
     public private(set) var transactions = 0
     /// Tests: make the next n commits fail (an outage).
     public var failNextCommits = 0
@@ -188,7 +196,9 @@ public final class MemoryGameStore: InventoryStore, QuestStore, CharacterStore, 
             next.characters[change.record.owner] = change.record
         }
         for record in transaction.records { next.records[record.holder] = record.data }
+        let nextSocial = transaction.social.isEmpty ? social : try social.applying(transaction.social)
         state = next
+        social = nextSocial
         transactions += 1
     }
 }

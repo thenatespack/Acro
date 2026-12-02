@@ -296,8 +296,8 @@ public struct NetSnapshot: Equatable, Sendable {
         for (name, bytes) in diff {
             size += 1
             guard let bytes else { continue }
-            if name == Transform.componentName, let old = base?[name], let delta = NetComponentCoder.transformDelta(from: old, to: bytes) {
-                size += 1 + min(delta.count, bytes.count)
+            if name == Transform.componentName, let old = base?[name], let delta = NetComponentCoder.transformDeltaSize(from: old, to: bytes) {
+                size += 1 + min(delta, bytes.count)
             } else {
                 size += bytes.count + (bytes.count < 128 ? 1 : 2)
             }
@@ -379,6 +379,21 @@ public enum NetComponentCoder {
     /// The changed fields of quantized Transform `new` against `old`: a mask (bits 0-2 position
     /// axes, 3 rotation) then the axis differences as zigzag varints and the new rotation. Nil
     /// when that isn't possible (exact encodings, flags or scale changed).
+    /// The size of `transformDelta(from: old, to: new)` without building it (byte budgets and
+    /// the per-component statistics ask for every changed entity of every client).
+    static func transformDeltaSize(from old: [UInt8], to new: [UInt8]) -> Int? {
+        guard let a = try? QuantizedTransform(bytes: old), let b = try? QuantizedTransform(bytes: new),
+              !a.isExact, !b.isExact, a.flags == b.flags, a.scale == b.scale else { return nil }
+        var size = 1
+        for axis in 0..<3 where a.position[axis] != b.position[axis] {
+            var v = zigzagEncode(b.position[axis] &- a.position[axis])
+            size += 1
+            while v >= 0x80 { v >>= 7; size += 1 }
+        }
+        if a.rotation != b.rotation { size += 4 }
+        return size
+    }
+
     static func transformDelta(from old: [UInt8], to new: [UInt8]) -> [UInt8]? {
         guard let a = try? QuantizedTransform(bytes: old), let b = try? QuantizedTransform(bytes: new),
               !a.isExact, !b.isExact, a.flags == b.flags, a.scale == b.scale else { return nil }
@@ -427,7 +442,7 @@ struct QuantizedTransform: Equatable {
     static let uniformScale: UInt8 = 8
 
     var flags: UInt8
-    var position: [Int64] = [0, 0, 0]
+    var position = SIMD3<Int64>(0, 0, 0)
     var rotation: UInt32 = 0
     var scale: [Float] = []
     var exactValues: [Float] = []
@@ -452,7 +467,8 @@ struct QuantizedTransform: Equatable {
         } else {
             scale = [t.scale.x, t.scale.y, t.scale.z]
         }
-        position = [p.x, p.y, p.z].map { Int64(($0 / NetComponentCoder.positionStep).rounded()) }
+        position = SIMD3(Int64((p.x / NetComponentCoder.positionStep).rounded()), Int64((p.y / NetComponentCoder.positionStep).rounded()),
+                         Int64((p.z / NetComponentCoder.positionStep).rounded()))
     }
 
     init(bytes: [UInt8]) throws {
@@ -482,7 +498,7 @@ struct QuantizedTransform: Equatable {
             for v in exactValues { w.f32(v) }
             return w.data
         }
-        for v in position { w.varint64(zigzagEncode(v)) }
+        for axis in 0..<3 { w.varint64(zigzagEncode(position[axis])) }
         if flags & Self.identityRotation == 0 { w.u32(rotation) }
         for v in scale { w.f32(v) }
         return w.data

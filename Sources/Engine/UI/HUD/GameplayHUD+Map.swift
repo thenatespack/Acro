@@ -75,13 +75,12 @@ public final class GameplayHUDMap {
         let heading = world.mapHeading(of: player)
         let playerValue = JSONValue.object(["x": .double(Double(position.x)), "z": .double(Double(position.y)), "heading": .double(Double(heading))])
         let zone = world.maps.zone(at: position)
-        let party = hud.groupMembers(player)
         var markerCount = 0
         if minimap {
             var kinds = Set<String>()
             for view in hud.targets { for w in view.build.widgets where w.type == .minimap { kinds.formUnion(MapMarkerKind.parse(w.filter)) } }
             if kinds.isEmpty { kinds = MapMarkerKind.defaults }
-            let markers = world.mapMarkers(for: player, options: MapMarkerOptions(kinds: kinds, range: minimapRange), party: party)
+            let markers = world.mapMarkers(for: player, options: MapMarkerOptions(kinds: kinds, range: minimapRange))
             var fields: [String: JSONValue] = ["player": playerValue, "zoneName": .string(zone?.name ?? ""),
                                                "markers": .array(markers.map(Self.json) + pingValues)]
             if let zone, !zone.tiles.isEmpty {
@@ -103,7 +102,7 @@ public final class GameplayHUDMap {
             let discovery = world.get(MapDiscovery.self, for: player)
             var kinds = MapMarkerKind.defaults
             for view in hud.targets { for w in view.build.widgets where w.type == .worldMap && !w.filter.isEmpty { kinds = MapMarkerKind.parse(w.filter) } }
-            let markers = world.mapMarkers(for: player, options: MapMarkerOptions(kinds: kinds, range: nil, worldMap: true), party: party)
+            let markers = world.mapMarkers(for: player, options: MapMarkerOptions(kinds: kinds, range: nil, worldMap: true))
             markerCount += markers.count
             let title = zone.map { $0.continent.isEmpty ? $0.name : "\($0.name) · \($0.continent)" } ?? "World Map"
             out["worldMap"] = .object([
