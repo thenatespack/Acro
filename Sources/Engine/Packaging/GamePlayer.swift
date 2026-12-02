@@ -357,6 +357,7 @@ final class PackSceneGame: Game {
 
     /// After the world's update, so the UI shows this frame's values.
     func renderOffscreen(engine: Engine, frame: Frame) {
+        playback.world.gameUI?.renderMapView(renderer: renderer, frame: frame)
         renderer.renderOffscreen(world: playback.world, engine: engine, frame: frame)
         ui.draw(into: engine.ui)
     }
