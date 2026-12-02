@@ -11,7 +11,7 @@ import Foundation
 /// `SHADOWFACE_EYE=x,y,z` and `SHADOWFACE_TARGET=x,y,z` move the camera, `SHADOWFACE_SUN=x,y,z`
 /// is the direction toward the sun, `SHADOWFACE_FOV` the vertical field of view in degrees,
 /// `SHADOWFACE_LAMBDA` the cascade split lambda, `SHADOWFACE_CONTACT` the sun's contact shadow
-/// length in meters (0: off), and `SHADOWFACE_TRANSMISSION=t` gives the figure's skin-colored
+/// length in meters (0: off), `SHADOWFACE_BIAS` its shadow bias, and `SHADOWFACE_TRANSMISSION=t` gives the figure's skin-colored
 /// parts the skin preset with that transmission.
 final class ShadowFaceScene: DemoScene {
     static let name = "shadowface"
@@ -108,6 +108,7 @@ final class ShadowFaceScene: DemoScene {
         var light = DirectionalLight(color: Vec3(1, 0.95, 0.88), intensity: 2.6)
         if let lambda = env["SHADOWFACE_LAMBDA"].flatMap(Float.init) { light.cascadeSplitLambda = lambda }
         if let length = env["SHADOWFACE_CONTACT"].flatMap(Float.init) { light.contactShadowLength = length }
+        if let bias = env["SHADOWFACE_BIAS"].flatMap(Float.init) { light.shadowBias = bias }
         return light
     }
 

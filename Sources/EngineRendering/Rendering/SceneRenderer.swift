@@ -717,7 +717,7 @@ public final class SceneRenderer {
         let noiseFrame = Float((engine.temporalNoiseFrame ?? 0) % 64)
         uniforms!.shadowParams.w = noiseFrame
         prepareContactShadows(light: light, view: view, projection: jitteredProjection, eye: eye, reversedZ: camera.reversedZ,
-                              size: size, noiseFrame: noiseFrame)
+                              size: size, noiseFrame: noiseFrame, temporal: engine.temporalNoiseFrame != nil)
         debugView = DebugView(viewProjection: jittered, cameraPosition: eye, viewportSize: size, reversedZ: camera.reversedZ,
                               projectionScale: camera.projection(aspect: engine.aspectRatio).c1.y)
         particleView = (jittered, jitteredProjection, eye, size, camera.reversedZ)

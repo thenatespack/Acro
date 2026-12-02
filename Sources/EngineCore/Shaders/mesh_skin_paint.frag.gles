@@ -1,7 +1,7 @@
 #version 300 es
 // Generated from mesh_skin_paint.frag by Scripts/compile-shaders.sh — do not edit.
 // Edit the GLSL and rerun the script (needs glslc and spirv-cross).
-// spirv-fnv1a64: 0c3f8e42287e2d00
+// spirv-fnv1a64: c050e4de543b5fb7
 // glsl-fnv1a64: 8bb6ea71ab4562e0
 // acro-ubo acro_fs_u0_0 0 0
 // acro-ubo acro_fs_u2_2 2 2

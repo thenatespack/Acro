@@ -1,7 +1,7 @@
 #version 300 es
 // Generated from mesh_mask_probes.frag by Scripts/compile-shaders.sh — do not edit.
 // Edit the GLSL and rerun the script (needs glslc and spirv-cross).
-// spirv-fnv1a64: 29f67e83deb4de6a
+// spirv-fnv1a64: 7a5d5df68356b7d3
 // glsl-fnv1a64: 3f9e411b55f032e3
 // acro-ubo acro_fs_u0_0 0 0
 // acro-ubo acro_fs_u2_2 2 2

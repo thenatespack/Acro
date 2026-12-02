@@ -19,7 +19,9 @@ import EngineScene
 /// and runs contact_shadows.comp over it: a short march toward the sun
 /// (`DirectionalLight.contactShadowLength`, `RenderQuality.contactShadowSteps` samples) per pixel
 /// on ultra, per 2x2 pixels below, writing one word each to a storage buffer: the view depth it
-/// started from and the visibility. The lit mesh shaders (contact_shadows.glsl, storage buffer 2)
+/// started from and the visibility, then blurs the visibilities with a separable depth-aware
+/// Gaussian (contact_shadows_blur.comp; wider without a temporal filter, so stills get soft edges
+/// instead of dither). The lit mesh shaders (contact_shadows.glsl, storage buffer 2)
 /// average the words around their pixel whose depth matches their own and multiply that into the
 /// sun's shadow, so the mask neither bleeds across silhouettes nor leaves MSAA edge fragments of
 /// the surface behind lit.
@@ -38,17 +40,23 @@ final class ContactShadowState {
         /// Words per row and rows of the mask (the render size, or half of it rounded up).
         var maskSize: (width: Int, height: Int)
         var params: ContactShadowParams
+        /// Words of the bilateral blur's radius (contact_shadows_blur.comp): wider without a
+        /// temporal filter, which otherwise averages the march's noise itself.
+        var blurRadius: Int
     }
 
     var setup: Setup?
     /// This frame's depth prepass, once `renderShadows` has it (shared or its own).
     var depth: GPUTexture?
     var pipeline: ComputePipeline?
+    var blurPipeline: ComputePipeline?
     var pipelineFailed = false
     var sampler: GPUSampler?
     /// One word per pixel (or per 2x2 pixels), plus a spare row of zeros: what
     /// contact_shadows.comp writes and the lit shaders read.
     var buffer: GPUBuffer?
+    /// The blur's intermediate (the rows' pass), the size of `buffer`.
+    var blurBuffer: GPUBuffer?
     /// Bound in its place before there is one (Vulkan wants every declared binding valid).
     var emptyBuffer: GPUBuffer?
     /// `ENGINE_CONTACT_SHADOWS`, read once: "0" / "off" / "false" disables them.
@@ -86,7 +94,7 @@ extension SceneRenderer {
     /// Called by `prepare` once the frame's uniforms exist: sets the pass up for the main camera
     /// (`projection` as jittered for the frame) and points the uniforms at its buffer, or clears it.
     func prepareContactShadows(light: LightSetup, view: Mat4, projection: Mat4, eye: Vec3, reversedZ: Bool,
-                               size: (width: Int, height: Int), noiseFrame: Float) {
+                               size: (width: Int, height: Int), noiseFrame: Float, temporal: Bool) {
         contactShadows.setup = nil
         contactShadows.depth = nil
         guard contactShadowsAvailable(quality: quality), light.sunShadows, light.contactLength > 0,
@@ -108,7 +116,8 @@ extension SceneRenderer {
             linearize: Vec4(inverseProjection.c2.z, inverseProjection.c3.z, inverseProjection.c2.w, inverseProjection.c3.w),
             mask: Vec4(Float(maskSize.width), Float(maskSize.height), Float(shift), 0))
         contactShadows.setup = .init(viewProjection: viewProjection, eye: eye, reversedZ: reversedZ, size: size,
-                                     maskSize: maskSize, params: params)
+                                     maskSize: maskSize, params: params,
+                                     blurRadius: temporal ? 2 : 4)
         uniforms!.shadows.info.y = Float(maskSize.width)
         uniforms!.shadows.faces.w = Float(shift)
     }
@@ -126,11 +135,14 @@ extension SceneRenderer {
             if contactShadows.pipeline == nil {
                 contactShadows.pipeline = try device.makeComputePipeline(
                     shader: ShaderSource.load(compute: "contact_shadows", bundle: .engineResources))
+                contactShadows.blurPipeline = try device.makeComputePipeline(
+                    shader: ShaderSource.load(compute: "contact_shadows_blur", bundle: .engineResources))
                 contactShadows.sampler = try device.makeSampler(SamplerDescriptor(minFilter: .nearest, magFilter: .nearest))
             }
             // Made at the exact size, so the spare row is zeros (they never match a fragment's depth).
             if contactShadows.buffer?.length != length {
                 contactShadows.buffer = try device.makeBuffer(length: length, usage: .storage)
+                contactShadows.blurBuffer = try device.makeBuffer(length: length, usage: .storage)
             }
         } catch {
             print("SceneRenderer: contact shadows unavailable: \(error)")
@@ -152,17 +164,28 @@ extension SceneRenderer {
             texture = own
         }
         contactShadows.depth = texture
-        guard let pipeline = contactShadows.pipeline, let sampler = contactShadows.sampler, let buffer = contactShadows.buffer else {
+        guard let pipeline = contactShadows.pipeline, let blur = contactShadows.blurPipeline, let sampler = contactShadows.sampler,
+              let buffer = contactShadows.buffer, let blurBuffer = contactShadows.blurBuffer else {
             disable()
             return
         }
+        let threads = ComputeSize(setup.maskSize.width, setup.maskSize.height)
         frame.computePass(label: "contact shadows") { pass in
             pass.setPipeline(pipeline)
             pass.setTexture(texture, index: 1)
             pass.setSampler(sampler, index: 1)
             pass.setStorageBuffer(buffer, index: 0)
             pass.setUniformData(setup.params, index: 2)
-            pass.dispatch(threads: ComputeSize(setup.maskSize.width, setup.maskSize.height), of: pipeline)
+            pass.dispatch(threads: threads, of: pipeline)
+            // The bilateral blur: rows into the intermediate, then columns back.
+            pass.setPipeline(blur)
+            for (axis, (from, to)) in [(buffer, blurBuffer), (blurBuffer, buffer)].enumerated() {
+                pass.setStorageBuffer(from, index: 0)
+                pass.setStorageBuffer(to, index: 1)
+                pass.setPushConstants(SIMD4<Int32>(Int32(setup.maskSize.width), Int32(setup.maskSize.height),
+                                                   Int32(setup.blurRadius), Int32(axis)))
+                pass.dispatch(threads: threads, of: blur)
+            }
         }
     }
 

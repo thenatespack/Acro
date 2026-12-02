@@ -1,6 +1,6 @@
 // Generated from mesh_graph.frag by Scripts/compile-shaders.sh — do not edit.
 // Edit the GLSL and rerun the script (needs glslc and spirv-cross).
-// spirv-fnv1a64: 391e72f2546834c4
+// spirv-fnv1a64: 93c2519b46c99bab
 // glsl-fnv1a64: cdc6289118c22086
 
 #pragma clang diagnostic ignored "-Wmissing-prototypes"
@@ -180,8 +180,8 @@ struct ProbeData
 constant spvUnsafeArray<float3, 4> _916 = spvUnsafeArray<float3, 4>({ float3(1.0, 0.449999988079071044921875, 0.449999988079071044921875), float3(0.449999988079071044921875, 1.0, 0.449999988079071044921875), float3(0.5, 0.60000002384185791015625, 1.0), float3(1.0, 1.0, 0.4000000059604644775390625) });
 constant spvUnsafeArray<float3, 6> _1233 = spvUnsafeArray<float3, 6>({ float3(0.0, 0.0, 1.0), float3(0.0, 0.0, -1.0), float3(-1.0, 0.0, 0.0), float3(-1.0, 0.0, 0.0), float3(-1.0, 0.0, 0.0), float3(1.0, 0.0, 0.0) });
 constant spvUnsafeArray<float3, 6> _1242 = spvUnsafeArray<float3, 6>({ float3(0.0, 1.0, 0.0), float3(0.0, 1.0, 0.0), float3(0.0, 0.0, -1.0), float3(0.0, 0.0, 1.0), float3(0.0, 1.0, 0.0), float3(0.0, 1.0, 0.0) });
-constant spvUnsafeArray<int4, 6> _1835 = spvUnsafeArray<int4, 6>({ int4(0, 0, 512, 256), int4(0, 256, 256, 128), int4(256, 256, 128, 64), int4(384, 256, 64, 32), int4(448, 256, 32, 16), int4(480, 256, 16, 8) });
-constant spvUnsafeArray<int3, 6> _3229 = spvUnsafeArray<int3, 6>({ int3(0, 256, 128), int3(32768, 128, 64), int3(40960, 64, 32), int3(43008, 32, 16), int3(43520, 16, 8), int3(43648, 8, 4) });
+constant spvUnsafeArray<int4, 6> _1852 = spvUnsafeArray<int4, 6>({ int4(0, 0, 512, 256), int4(0, 256, 256, 128), int4(256, 256, 128, 64), int4(384, 256, 64, 32), int4(448, 256, 32, 16), int4(480, 256, 16, 8) });
+constant spvUnsafeArray<int3, 6> _3246 = spvUnsafeArray<int3, 6>({ int3(0, 256, 128), int3(32768, 128, 64), int3(40960, 64, 32), int3(43008, 32, 16), int3(43520, 16, 8), int3(43648, 8, 4) });
 
 struct fragment_main_out
 {
@@ -464,9 +464,9 @@ float directionalShadow(thread const float3& p, thread const float3& ng, thread 
 }
 
 static inline __attribute__((always_inline))
-float contactShadow(thread const float3& p, thread const float3& ng, thread const float3& l, constant Frame& frame, thread float4& gl_FragCoord, const device ContactShadowMask& contactMask)
+float contactShadow(thread const float3& p, thread const float3& n, thread const float3& l, constant Frame& frame, thread float4& gl_FragCoord, const device ContactShadowMask& contactMask)
 {
-    float facing = smoothstep(0.0, 0.100000001490116119384765625, dot(ng, l));
+    float facing = smoothstep(0.0, 0.0500000007450580596923828125, dot(n, l));
     if ((frame.shadowInfo.y < 0.5) || (facing <= 0.0))
     {
         return 1.0;
@@ -477,51 +477,49 @@ float contactShadow(thread const float3& p, thread const float3& ng, thread cons
     int2 base = pixel >> int2(shift);
     int width = int(frame.shadowInfo.y);
     float depth = dot(frame.shadowDepthRow.xyz, p) + frame.shadowDepthRow.w;
-    float tolerance = (0.00999999977648258209228515625 * depth) + 0.00200000009499490261077880859375;
+    float tolerance = (0.004999999888241291046142578125 * depth) + 0.001000000047497451305389404296875;
     float sum = 0.0;
     float total = 0.0;
+    float nearest = 0.100000001490116119384765625 * depth;
+    float nearestValue = 255.0;
     for (int y = -1; y <= 1; y++)
     {
         for (int x = -1; x <= 1; x++)
         {
             int2 q = base + int2(x, y);
-            bool _1392 = q.x < 0;
-            bool _1399;
-            if (!_1392)
+            bool _1398 = q.x < 0;
+            bool _1405;
+            if (!_1398)
             {
-                _1399 = q.y < 0;
+                _1405 = q.y < 0;
             }
             else
             {
-                _1399 = _1392;
+                _1405 = _1398;
             }
-            bool _1407;
-            if (!_1399)
+            bool _1413;
+            if (!_1405)
             {
-                _1407 = q.x >= width;
+                _1413 = q.x >= width;
             }
             else
             {
-                _1407 = _1399;
+                _1413 = _1405;
             }
-            if (_1407)
+            if (_1413)
             {
                 continue;
             }
             float2 d = fast::max(float2(1.5) - abs(at - float2(q)), float2(0.0));
             float weight = d.x * d.y;
             uint word = contactMask.words[(q.y * width) + q.x];
-            bool _1443 = weight <= 0.0;
-            bool _1456;
-            if (!_1443)
+            float difference = abs(as_type<float>(word & 4294967040u) - depth);
+            if (difference < nearest)
             {
-                _1456 = abs(as_type<float>(word & 4294967040u) - depth) > tolerance;
+                nearest = difference;
+                nearestValue = float(word & 255u);
             }
-            else
-            {
-                _1456 = _1443;
-            }
-            if (_1456)
+            if ((weight <= 0.0) || (difference > tolerance))
             {
                 continue;
             }
@@ -529,11 +527,16 @@ float contactShadow(thread const float3& p, thread const float3& ng, thread cons
             total += weight;
         }
     }
-    if (total <= 0.0)
+    float _1492;
+    if (total > 0.0)
     {
-        return 1.0;
+        _1492 = sum / (255.0 * total);
     }
-    float visibility = sum / (255.0 * total);
+    else
+    {
+        _1492 = nearestValue / 255.0;
+    }
+    float visibility = _1492;
     return mix(1.0, visibility, facing);
 }
 
@@ -789,16 +792,16 @@ float3 sampleEquirect(texture2d<float> image, sampler s, thread const int4& regi
     {
         x0 -= region.z;
     }
-    int _1583;
+    int _1600;
     if ((x0 + 1) == region.z)
     {
-        _1583 = 0;
+        _1600 = 0;
     }
     else
     {
-        _1583 = x0 + 1;
+        _1600 = x0 + 1;
     }
-    int x1 = _1583;
+    int x1 = _1600;
     int y1 = min((y0 + 1), (region.w - 1));
     y0 = max(y0, 0);
     float3 a = image.read(uint2((region.xy + int2(x0, y0))), 0).xyz;
@@ -817,10 +820,10 @@ float3 environmentRadiance(thread const float3& d, thread const float& roughness
     float2 uv = equirectUV(param_2);
     float level0 = roughness * 5.0;
     int i = min(int(level0), 4);
-    int4 param_3 = _1835[i];
+    int4 param_3 = _1852[i];
     float2 param_4 = uv;
     float3 a = sampleEquirect(environmentAtlas, materialSampler, param_3, param_4);
-    int4 param_5 = _1835[i + 1];
+    int4 param_5 = _1852[i + 1];
     float2 param_6 = uv;
     float3 b = sampleEquirect(environmentAtlas, materialSampler, param_5, param_6);
     return mix(a, b, float3(level0 - float(i))) * frame.environment.y;
@@ -908,17 +911,17 @@ fragment fragment_main_out fragment_main(fragment_main_in in [[stage_in]], const
     }
     float3 n = fast::normalize(in.vNormal);
     float3 gt = in.vTangent.xyz - (n * dot(n, in.vTangent.xyz));
-    bool _2440 = dot(gt, gt) > 9.9999999600419720025001879548654e-13;
-    bool _2447;
-    if (_2440)
+    bool _2457 = dot(gt, gt) > 9.9999999600419720025001879548654e-13;
+    bool _2464;
+    if (_2457)
     {
-        _2447 = dot(gNormalTS, gNormalTS) > 9.9999999600419720025001879548654e-13;
+        _2464 = dot(gNormalTS, gNormalTS) > 9.9999999600419720025001879548654e-13;
     }
     else
     {
-        _2447 = _2440;
+        _2464 = _2457;
     }
-    if (_2447)
+    if (_2464)
     {
         gt = fast::normalize(gt);
         float3 gb = cross(n, gt) * ((in.vTangent.w < 0.0) ? (-1.0) : 1.0);
@@ -926,26 +929,26 @@ fragment fragment_main_out fragment_main(fragment_main_in in [[stage_in]], const
         n = fast::normalize(((gt * m.x) + (gb * m.y)) + (n * m.z));
     }
     bool pbr = material.emissive.w > 0.5;
-    float _2489;
+    float _2506;
     if (pbr)
     {
-        _2489 = fast::clamp(material.params.z, 0.0, 1.0);
+        _2506 = fast::clamp(material.params.z, 0.0, 1.0);
     }
     else
     {
-        _2489 = 0.0;
+        _2506 = 0.0;
     }
-    float translucency = _2489;
-    bool _2504;
+    float translucency = _2506;
+    bool _2521;
     if (pbr)
     {
-        _2504 = !gl_FrontFacing;
+        _2521 = !gl_FrontFacing;
     }
     else
     {
-        _2504 = pbr;
+        _2521 = pbr;
     }
-    if (_2504 && (translucency <= 0.0))
+    if (_2521 && (translucency <= 0.0))
     {
         n = -n;
     }
@@ -960,13 +963,13 @@ fragment fragment_main_out fragment_main(fragment_main_in in [[stage_in]], const
         float3 param = in.vWorldPos;
         float3 param_1 = ng;
         float3 param_2;
-        float _2554 = directionalShadow(param, param_1, param_2, frame, shadowMap, shadowMapSmplr, gl_FragCoord);
+        float _2571 = directionalShadow(param, param_1, param_2, frame, shadowMap, shadowMapSmplr, gl_FragCoord);
         float3 cascadeTint = param_2;
-        shadow = _2554;
+        shadow = _2571;
         if (shadow > 0.0)
         {
             float3 param_3 = in.vWorldPos;
-            float3 param_4 = ng;
+            float3 param_4 = n;
             float3 param_5 = l;
             shadow *= contactShadow(param_3, param_4, param_5, frame, gl_FragCoord, contactMask);
         }
@@ -985,18 +988,18 @@ fragment fragment_main_out fragment_main(fragment_main_in in [[stage_in]], const
         float ndotl = dot(n, l);
         float3 diffuse = light * fast::max(ndotl, 0.0);
         float3 specular = light * ((powr(fast::max(dot(n, h), 0.0), material.params.w) * material.params.z) * step(0.0, ndotl));
-        float3 _2627;
+        float3 _2644;
         if (frame.environment.x > 0.5)
         {
             float3 param_6 = n;
-            _2627 = environmentIrradiance(param_6, materialSampler, frame, environmentAtlas);
+            _2644 = environmentIrradiance(param_6, materialSampler, frame, environmentAtlas);
         }
         else
         {
             float3 param_7 = n;
-            _2627 = hemisphere(param_7, frame);
+            _2644 = hemisphere(param_7, frame);
         }
-        float3 ambient = _2627 * ao;
+        float3 ambient = _2644 * ao;
         color = (albedo * (ambient + (diffuse * shadow))) + (specular * shadow);
         if (frame.clusterGrid.w > 0.5)
         {
@@ -1007,9 +1010,9 @@ fragment fragment_main_out fragment_main(fragment_main_in in [[stage_in]], const
                 uint param_8 = i;
                 uint li = lightIndex(param_8, lightIndices);
                 uint param_9 = li;
-                float3 _2684 = punctualRadiance(param_9, param_10, lightPositions, in.vWorldPos, lightColors, lightDirections);
+                float3 _2701 = punctualRadiance(param_9, param_10, lightPositions, in.vWorldPos, lightColors, lightDirections);
                 float3 pl = param_10;
-                float3 radiance = _2684;
+                float3 radiance = _2701;
                 if (receivesShadows)
                 {
                     uint param_11 = li;
@@ -1090,17 +1093,17 @@ fragment fragment_main_out fragment_main(fragment_main_in in [[stage_in]], const
             float3 param_30 = reflect(-v, sn);
             reflected = mix(hemisphere(param_30, frame), irradiance, float3(roughness));
         }
-        bool _2941 = material.flags.w > 0.5;
-        bool _2947;
-        if (_2941)
+        bool _2958 = material.flags.w > 0.5;
+        bool _2964;
+        if (_2958)
         {
-            _2947 = frame.reflectionExtra.z > 0.5;
+            _2964 = frame.reflectionExtra.z > 0.5;
         }
         else
         {
-            _2947 = _2941;
+            _2964 = _2958;
         }
-        if (_2947)
+        if (_2964)
         {
             float3 param_31 = reflected;
             float3 param_32 = n;
@@ -1120,9 +1123,9 @@ fragment fragment_main_out fragment_main(fragment_main_in in [[stage_in]], const
                 uint param_35 = i_1;
                 uint li_1 = lightIndex(param_35, lightIndices);
                 uint param_36 = li_1;
-                float3 _3015 = punctualRadiance(param_36, param_37, lightPositions, in.vWorldPos, lightColors, lightDirections);
+                float3 _3032 = punctualRadiance(param_36, param_37, lightPositions, in.vWorldPos, lightColors, lightDirections);
                 float3 pl_1 = param_37;
-                float3 radiance_1 = _3015;
+                float3 radiance_1 = _3032;
                 if (receivesShadows)
                 {
                     uint param_38 = li_1;
@@ -1156,16 +1159,16 @@ fragment fragment_main_out fragment_main(fragment_main_in in [[stage_in]], const
         float k = frame.groundColor.w;
         float3 toEye = in.vWorldPos - frame.cameraPos.xyz;
         float x = k * toEye.y;
-        float _3138;
+        float _3155;
         if (abs(x) < 9.9999997473787516355514526367188e-05)
         {
-            _3138 = 1.0 - (0.5 * x);
+            _3155 = 1.0 - (0.5 * x);
         }
         else
         {
-            _3138 = (1.0 - exp(fast::min(-x, 60.0))) / x;
+            _3155 = (1.0 - exp(fast::min(-x, 60.0))) / x;
         }
-        float span = _3138;
+        float span = _3155;
         float atEye = frame.fogColor.w * exp(fast::min((-k) * (frame.cameraPos.y - frame.cameraPos.w), 30.0));
         fog = 1.0 - exp(((-dist) * atEye) * span);
     }
