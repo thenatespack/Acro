@@ -17,8 +17,9 @@ sprites and HUDs. The multiplayer those games plausibly want, in order of likeli
 3. **Fighting- or sports-style games with few entities and frame-exact inputs**, where rollback is
    the genre standard. Possible, not the main target.
 
-Not targets: MMOs (interest management at scale, sharding), competitive shooters needing lag
-compensation on hit scans (a later layer on top of the same model), browser clients.
+Not targets at first: MMOs (interest management at scale, sharding), competitive shooters needing lag
+compensation on hit scans (a later layer on top of the same model). Browser clients joined later
+over WebSocket (see "Transports: Windows, Web, IPv6" below).
 
 Requirements that follow:
 
@@ -134,6 +135,61 @@ Recommendation: keep the engine's `NetTransport` protocol (unreliable datagrams,
 add a reliable-message channel and a connection handshake on top (done, card 662), then add an **encrypted transport**
 behind the same protocol when anything ships over the internet: MsQuic datagrams or
 GameNetworkingSockets, decided by whether Steam relays are wanted.
+
+### Transports: Windows, Web, IPv6 (ACRO_NEEDS item 4)
+
+Every transport is a `NetTransport` (unreliable datagrams, polled), so NetServer, NetClient,
+replication and the reliable message channel are unchanged on all of them.
+
+| Transport | Where | Notes |
+|---|---|---|
+| `UDPTransport` | macOS, Linux, Windows | Non-blocking UDP. `NetSocket.swift` is the only file with socket calls (BSD sockets or Winsock: `WSAStartup`, `ioctlsocket(FIONBIO)`, `SIO_UDP_CONNRESET` off so an ICMP "port unreachable" doesn't fail later receives). Bind `::` (`UDPTransport.dualStack`) for one socket serving IPv6 and IPv4 peers (IPV6_V6ONLY off; IPv4 peers show up unmapped), `::1` / `127.0.0.1` for one family. `peer(host:port:)` takes numeric addresses (`[::1]`, `fe80::1%4`) and host names (getaddrinfo). |
+| `WebSocketServerTransport` | server (macOS, Linux, Windows) | A TCP listener in the server's process (dual-stack by default) that upgrades HTTP requests to WebSocket (RFC 6455) and treats each binary message as one datagram. ws://, or wss:// with a `NetTLSCertificate` (PEM chain + key). Caps: `maxConnections` (1024), `handshakeTimeout` (10 s), 1 MB of unsent data per connection (a slower reader is dropped), messages over 1200 bytes ignored, optional `path`. Non-upgrade requests get 400 / 404. |
+| `WebSocketClientTransport` | browsers (WebAssembly), and natively | In a WebAssembly build it is the browser's `WebSocket` through JavaScriptKit (`WebSocketClientTransport+Web.swift`); natively the same protocol over a TCP / TLS socket (tests, tools, desktop clients behind UDP-blocking firewalls). Datagrams sent while connecting are queued (newest 64). `server` is the peer to give `NetClient`. |
+| `MultiTransport` | server | Several transports as one, so one `NetServer` takes UDP and WebSocket clients into the same world. Peer ids pack the inner id and the transport index. |
+
+```swift
+let udp = try UDPTransport.dualStack(port: 7777)
+let web = try WebSocketServerTransport(host: "::", port: 7778,
+    certificate: NetTLSCertificate(certificateChainPath: "fullchain.pem", privateKeyPath: "privkey.pem")) // nil: ws://
+let server = NetServer(world: world, transport: MultiTransport([udp, web]))
+// browser (WebAssembly):
+let transport = try WebSocketClientTransport(url: "wss://zone.example.com:7778/")
+let client = NetClient(world: world, transport: transport, server: transport.server)
+```
+
+- **Addresses** (`NetAddress.swift`) are parsed, printed (RFC 5952) and turned into `sockaddr_in` /
+  `sockaddr_in6` bytes in plain Swift for each platform's layout (`SockaddrLayout.bsd / .linux / .windows`:
+  BSD's length byte, AF_INET6 = 30 / 10 / 23), so the Windows layout is unit-tested on macOS too.
+- **TLS** (`NetTLS.swift`) uses the system's OpenSSL 1.1+ loaded at run time (`dlopen` / `LoadLibrary`), so
+  nothing links it and ws:// servers don't need it: libssl.so.3 / .so.1.1 on Linux, Homebrew's or MacPorts'
+  libssl on macOS (never /usr/lib/libssl.dylib, which aborts the process), libssl-3-x64.dll on Windows;
+  `ACRO_OPENSSL=/path/to/libssl` overrides. The native client verifies certificates against the system's
+  roots unless `verifyCertificate: false`. Browsers need a certificate they trust (Let's Encrypt for a real
+  host); a page served over https can only open wss://.
+- **WebSocket vs UDP**: WebSocket runs over TCP, so a lost segment stalls everything behind it
+  (head-of-line blocking) instead of losing one snapshot; the replication layer's acks and resends
+  still work, they just never find anything missing. Fine on good connections, worse than UDP under
+  loss. **WebTransport** (HTTP/3 datagrams, unreliable) would fix that for browsers; it needs a QUIC /
+  HTTP/3 server (MsQuic or quiche), so it waits for the encrypted-transport card (phase 5). No
+  permessage-deflate (snapshots are already zlib-compressed where it pays).
+- **Checks**: `NetTransportTests` (addresses and layouts, SHA-1 / base64 / handshake / frames, UDP over
+  `::1`, a dual-stack server with IPv4 and IPv6 clients, one NetServer with a UDP and a WebSocket client,
+  HTTP refusals, wss:// with a self-signed certificate including a rejected untrusted one and a plain client
+  on the TLS port). `swift run NetZone check`: a server on UDP + WebSocket and four clients (UDP and
+  WebSocket over IPv4 and IPv6 loopback) that must each see the three others walk; Windows CI runs it.
+  `Spikes/WebNetClient/check.mjs`: the native `NetZone server`, a native UDP client over `[::1]` and the
+  WebNetClient wasm in Playwright's Chromium (ws:// over `[::1]`, then wss:// with a self-signed
+  certificate) see each other walk.
+- **Tools**: `NetZone server [--udp 7777] [--ws 7778] [--cert chain.pem --key key.pem]`,
+  `NetZone client udp://host:7777 | ws://host:7778/ | wss://host:7778/ [--label name] [--expect n] [--insecure]`;
+  the web client page takes `?server=wss://...&label=...`. `GameRunner --server` now binds `::` by default
+  and `--connect` takes `[::1]:7777` or host names (UDP only; GameRunner has no WebSocket option and its
+  networked runs are still POSIX-only).
+
+Measured (macOS, loopback, debug builds): `NetZone check` converges in 0.6 s (each client sees the others
+walk 2 m); the browser and the native client see each other within about a second of connecting, over
+ws:// and wss://.
 
 ## Serialization: snapshots from the ECS
 
@@ -277,7 +333,8 @@ single-platform, few-entity games, after the determinism work listed above.
 
 - `NetTransport` (unreliable datagrams, polled), `LoopbackNetwork` / `LoopbackTransport`
   (in-process, deterministic latency, jitter, loss and duplication on a caller-driven clock),
-  `UDPTransport` (non-blocking IPv4 POSIX sockets; macOS and Linux).
+  `UDPTransport` (non-blocking UDP over BSD sockets or Winsock, IPv4 and IPv6; see "Transports: Windows,
+  Web, IPv6"), `WebSocketServerTransport` / `WebSocketClientTransport`, `MultiTransport`.
 - `Replicated` component, `NetWorldState`, `NetSnapshot` (delta + wire format), `NetComponentCoder`.
 - `NetServer`: snapshot capture at `sendInterval` (30 Hz), 64-tick history, per-client acked
   baseline, fragmentation. `NetClient`: handshake, reassembly, baseline
@@ -410,8 +467,9 @@ moving: fine for co-op, a speed / freeze exploit to bound in versus games.
    full snapshots, none in deltas), any spawn order, reparenting, despawned parents, new parents sent with
    their children under a budget; `Entity` fields mapped to the client's entities once their targets
    arrive; scene entities matched by id, unmatched replicated ones removed once a snapshot shows the server lacks them (card 672: also under a budget that always defers).
-5. **Net: Windows sockets and an encrypted transport** - Winsock in `UDPTransport`; MsQuic datagrams
-   or GameNetworkingSockets behind `NetTransport`; connect tokens.
+5. **Net: Windows sockets and an encrypted transport** - Winsock in `UDPTransport`, IPv6 and WebSocket
+   for browsers **done (ACRO_NEEDS item 4)**; still to do: MsQuic datagrams or GameNetworkingSockets
+   behind `NetTransport`, connect tokens, WebTransport datagrams for browsers.
 6. **Net: editor and tooling** - **done (card 671)**: play with N clients in the editor (`net.start`, Game View
    on the server or any client), a stats overlay in the editor and `Engine.debugOverlayLines` for games,
    `net.setConditions` / `net.stats` MCP tools, `GameRunner --server` headless over UDP and `--connect`

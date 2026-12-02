@@ -194,12 +194,17 @@ let wasmSpikeTargets: [Target] = wasmBuild
        // Browser check of CanvasWindow, input, gamepads and WebAudioDevice (see Spikes/WebInputSmoke/main.swift).
        .executableTarget(name: "WebInputSmoke", dependencies: ["EngineBackends", "EngineAudio"] + webDependencies,
                          path: "Spikes/WebInputSmoke", exclude: ["index.html", "smoke.mjs"], swiftSettings: wasmFoundationSettings),
+       // Browser client of the NetZone transport check (see Spikes/WebNetClient/main.swift).
+       .executableTarget(name: "WebNetClient", dependencies: ["NetZoneKit", "EngineNet"] + webDependencies,
+                         path: "Spikes/WebNetClient", exclude: ["index.html", "check.mjs"], swiftSettings: wasmFoundationSettings),
        // WebGPU backend smoke test: renders frames in a browser (see Spikes/WebGPUSmoke/main.swift).
        .executableTarget(name: "WebGPUSmoke", dependencies: ["EngineRendering", "EngineMeshBuild", "EngineUI", "EngineBackends"] + webDependencies,
                          path: "Spikes/WebGPUSmoke", exclude: ["web"], swiftSettings: wasmFoundationSettings)]
     : []
 // Codec, PNG/zlib and layout checks whose output must match between a native and a wasm32 build
 // (see Spikes/WasmPortabilityCheck/main.swift). ENGINE_WASM_CHECK=1 adds it to a native build.
+// The NetZone tool (native only: sockets). Its zone logic is NetZoneKit, which the browser client shares.
+let netZoneTargets: [Target] = wasmBuild ? [] : [.executableTarget(name: "NetZone", dependencies: ["NetZoneKit", "EngineNet", "EngineScene", "EngineCore"], linkerSettings: windowsLinkerSettings)]
 let wasmCheckTargets: [Target] = wasmBuild || ProcessInfo.processInfo.environment["ENGINE_WASM_CHECK"] != nil
     ? [.executableTarget(name: "WasmPortabilityCheck", dependencies: ["Engine", "CZlib"], path: "Spikes/WasmPortabilityCheck",
                          swiftSettings: wasmFoundationSettings)]
@@ -217,7 +222,7 @@ let package = Package(
     ],
     dependencies: webPackages,
     // `as [Target]`: without it Swift 6.0's type checker gives up on this expression.
-    targets: vulkanTargets + wasmSpikeTargets + wasmCheckTargets + wasiFoundationTargets + ([
+    targets: vulkanTargets + wasmSpikeTargets + wasmCheckTargets + netZoneTargets + wasiFoundationTargets + ([
         zlibModule,
         // Vendored stb_truetype (public domain): font parsing, kerning and SDF glyph rasterization.
         .target(name: "CStbTrueType"),
@@ -260,7 +265,8 @@ let package = Package(
         // that run them. Nothing below Engine depends on it, so it compiles alongside EngineRendering.
         .target(name: "EngineMeshBuild", dependencies: ["EngineAssets"], swiftSettings: engineSwiftSettings,
                 linkerSettings: windowsLinkerSettings),
-        .target(name: "EngineNet", dependencies: ["EnginePhysics"] + zlibDependency, swiftSettings: engineSwiftSettings,
+        // WebAssembly: the browser's WebSocket (JavaScriptKit) is the client transport.
+        .target(name: "EngineNet", dependencies: ["EnginePhysics"] + zlibDependency + webDependencies, swiftSettings: engineSwiftSettings,
                 linkerSettings: windowsLinkerSettings),
         .target(name: "EngineUI", dependencies: ["EngineText", "EngineBackends", "EnginePhysics"], swiftSettings: engineSwiftSettings,
                 linkerSettings: windowsLinkerSettings),
@@ -310,6 +316,10 @@ let package = Package(
         .target(name: "SampleGame", dependencies: ["Engine"], swiftSettings: wasmFoundationSettings),
         // Orbfall: a peg-clearing arcade game (the project at ~/Games/Peggle).
         .target(name: "Orbfall", dependencies: ["Engine"]),
+        // A shared zone for checking network transports end to end (UDP, WebSocket, IPv4 / IPv6):
+        // `swift run NetZone check`, `NetZone server`, `NetZone client <url>`. See docs/Networking.md.
+        .target(name: "NetZoneKit", dependencies: ["EngineNet"] + wasiFoundationDependency, swiftSettings: wasmFoundationSettings,
+                linkerSettings: windowsLinkerSettings),
         // Runs a game module standalone: `swift run GameRunner SampleGame [scene.json]`.
         .executableTarget(name: "GameRunner", dependencies: ["Engine"], linkerSettings: windowsLinkerSettings + exportsSymbols),
         // A changed version of SampleGame for GameModuleTests' reload test (linked like it).
