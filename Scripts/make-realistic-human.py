@@ -371,12 +371,13 @@ def section_field(table, top=None):
                 return 0.01
         else:
             zf, w, zw, zb, nf, nb = spline(table, y)
-        if z < zw:
-            n, depth = nf, zw - zf
-            dz = (zw - z) / depth
-        else:
-            n, depth = nb, zb - zw
-            dz = (z - zw) / depth
+        # The depth in front of and behind the widest point blends over a wide band, so the two
+        # halves meet without a curvature step (a step showed as a strap from the ear to the jaw).
+        df, db = zw - zf, zb - zw
+        k = smoothstep(zw - 0.8 * df, zw + 0.8 * db, z)
+        depth = mix(df, db, k)
+        n = mix(nf, nb, k)
+        dz = abs(z - zw) / depth
         rho = ((x / w) ** n + dz ** n) ** (1 / n)
         return (rho - 1) * min(w, depth)
     return f
@@ -411,14 +412,14 @@ LID_R = EYE_R + 0.0019
 
 # Head sections, y: front z at x = 0 (no nose or lips), half width, z where widest, back z, exponents.
 HEAD_TABLE = [
-    (1.5050, -0.072, 0.020, -0.048, -0.030, 2.0, 2.0),
-    (1.5125, -0.084, 0.033, -0.048, -0.008, 2.0, 2.0),
-    (1.5230, -0.0945, 0.044, -0.034, 0.010, 2.1, 2.1),
-    (1.5327, -0.0928, 0.0497, -0.016, 0.026, 2.15, 2.15),
-    (1.5463, -0.0985, 0.0547, 0.003, 0.048, 2.2, 2.2),
-    (1.560, -0.1012, 0.0597, 0.013, 0.069, 2.25, 2.25),
-    (1.575, -0.0975, 0.0642, 0.016, 0.085, 2.3, 2.3),
-    (1.590, -0.0935, 0.0682, 0.016, 0.095, 2.35, 2.35),
+    (1.5050, -0.074, 0.020, -0.040, 0.022, 2.0, 2.0),
+    (1.5125, -0.0895, 0.038, -0.026, 0.036, 2.05, 2.05),
+    (1.5230, -0.0975, 0.0485, -0.014, 0.046, 2.15, 2.15),
+    (1.5327, -0.0955, 0.0545, -0.004, 0.054, 2.2, 2.2),
+    (1.5463, -0.0985, 0.0585, 0.006, 0.062, 2.25, 2.25),
+    (1.560, -0.1012, 0.0620, 0.008, 0.073, 2.3, 2.3),
+    (1.575, -0.0975, 0.0657, 0.010, 0.085, 2.35, 2.35),
+    (1.590, -0.0935, 0.0690, 0.012, 0.095, 2.4, 2.4),
     (1.610, -0.0905, 0.0702, 0.015, 0.101, 2.4, 2.4),
     (1.630, -0.0895, 0.0726, 0.013, 0.104, 2.45, 2.45),
     (1.645, -0.0925, 0.0743, 0.012, 0.1055, 2.45, 2.45),
@@ -430,15 +431,16 @@ HEAD_TOP = (1.655, 1.743, 0.010)
 def head_base():
     sections = section_field(HEAD_TABLE, HEAD_TOP)
     neck = capsule((0, 1.36, 0.024), (0, 1.585, 0.02), 0.0575, 0.0525)
-    scm = capsule((0.047, 1.585, 0.036), (0.016, 1.43, -0.03), 0.0095, 0.008)
+    # The sternocleidomastoid from behind the ear (under the skull, behind the jaw) to the sternum.
+    scm = capsule((0.044, 1.555, 0.052), (0.016, 1.43, -0.03), 0.0085, 0.0075)
     # Under the chin: fills the corner between the jaw's underside and the throat a little.
-    submental = ellipsoid((0, 1.497, -0.045), (0.034, 0.016, 0.03))
+    submental = ellipsoid((0, 1.503, -0.05), (0.03, 0.012, 0.026))
 
     def f(p):
         q = (abs(p[0]), p[1], p[2])
         d = smin(sections(p), neck(p), 0.028)
         d = smin(d, submental(p), 0.014)
-        return smin(d, scm(q), 0.024)
+        return smin(d, scm(q), 0.02)
     return f
 
 
@@ -446,17 +448,14 @@ def head_sdf():
     base = head_base()
     bumps = [
         ridge((0.010, 1.6445, -0.091), (0.045, 1.6475, -0.075), 0.0075, 0.0028),  # brow ridge
-        bump((0.049, 1.606, -0.056), (0.019, 0.013, 0.019), 0.0027),             # cheekbone
+        bump((0.046, 1.598, -0.06), (0.026, 0.022, 0.024), 0.0016),              # cheekbone: one broad convex plane
         bump((0.067, 1.652, -0.036), (0.014, 0.018, 0.018), -0.0012),             # temple
-        bump((0.042, 1.566, -0.066), (0.02, 0.022, 0.02), 0.0032),                # cheek fullness
-        ridge((0.051, 1.541, 0.012), (0.021, 1.52, -0.08), 0.0085, 0.0009),       # jaw line
-        ridge((0.0292, 1.5535, -0.0872), (0.0305, 1.5425, -0.0855), 0.0026, 0.0010),  # beside the mouth corner
-        bump((0.052, 1.537, 0.017), (0.012, 0.011, 0.014), 0.0028),               # jaw angle
-        bump((0.0, 1.5235, -0.0915), (0.014, 0.0095, 0.01), 0.0034),              # chin
+        bump((0.042, 1.57, -0.064), (0.028, 0.032, 0.028), 0.0026),               # cheek fullness (broad)
+        bump((0.05, 1.54, 0.012), (0.018, 0.018, 0.02), 0.0016),                  # jaw angle: a soft corner
+        bump((0.0, 1.5225, -0.0935), (0.016, 0.0105, 0.012), 0.0042),             # chin, forward under the lip
         ridge((0.0, 1.5305, -0.092), (0.014, 1.531, -0.089), 0.0045, -0.0018),    # under the lower lip
         ridge((0.0185, 1.582, -0.092), (0.0285, 1.5545, -0.088), 0.005, -0.0008),  # nasolabial fold
-        ridge((0.027, 1.585, -0.087), (0.037, 1.557, -0.081), 0.009, 0.0016),     # cheek beside it
-        bump((0.0266, 1.5502, -0.0895), (0.0035, 0.0035, 0.004), -0.0024),       # mouth corner (the fold)
+        bump((0.0266, 1.5502, -0.0895), (0.003, 0.0032, 0.004), -0.0016),        # mouth corner (the fold)
         ridge((0.0, 1.5735, -0.0985), (0.0, 1.5625, -0.1012), 0.0032, -0.0007),   # philtrum groove
         ridge((0.0055, 1.5735, -0.098), (0.0055, 1.5625, -0.1005), 0.0026, 0.0006),  # philtrum columns
     ]
@@ -489,14 +488,14 @@ def head_sdf():
         d = base(p)
         for g in bumps:
             d -= g(p)
-        d -= 0.25 * (upper_lip(p) + lower_lip(p))
+        d -= 0.55 * (upper_lip(p) + lower_lip(p))
         d = smax(d, -socket(q), 0.0055)
         d = smin(d, lids(q), 0.003)
         nose = smin(bridge(p), nose_side(q), 0.009)
         nose = smin(nose, tip(p), 0.0045)
         nose = smin(nose, septum(p), 0.004)
         nose = smin(nose, ala(q), 0.0026)
-        d = smin(d, nose, 0.009)
+        d = smin(d, nose, 0.012)
         return d
     return f
 
@@ -586,6 +585,48 @@ EYE_ROWS = (10, 11)     # the eye hole between these rows (1.628 and 1.616)
 EYE_COLS = (5, 10)      # and these columns (12.5 and 29 degrees)
 
 
+RELAX_ROUNDS = 6
+
+
+def relax_grid(grid, keep, rounds=6, lam=0.5, mu=-0.53):
+    """Taubin smoothing of a grid of points (rows x columns, column 0 and the last on x = 0): each
+    round moves every free point toward the mean of its 4 neighbors by lam, then away by mu."""
+    rows, cols = len(grid), len(grid[0])
+
+    def step(f):
+        new = [list(r) for r in grid]
+        for r in range(rows):
+            for c in range(cols):
+                if (r, c) in keep:
+                    continue
+                nb = []
+                if r > 0:
+                    nb.append(grid[r - 1][c])
+                if r < rows - 1:
+                    nb.append(grid[r + 1][c])
+                if c > 0:
+                    nb.append(grid[r][c - 1])
+                elif True:  # the seam: the mirrored neighbor
+                    q = grid[r][1]
+                    nb.append((-q[0], q[1], q[2]))
+                if c < cols - 1:
+                    nb.append(grid[r][c + 1])
+                else:
+                    q = grid[r][cols - 2]
+                    nb.append((-q[0], q[1], q[2]))
+                m = mul(reduce_add(nb), 1.0 / len(nb))
+                p = add(grid[r][c], mul(sub(m, grid[r][c]), f))
+                if c == 0 or c == cols - 1:
+                    p = (0.0, p[1], p[2])
+                new[r][c] = p
+        for r in range(rows):
+            grid[r] = new[r]
+
+    for _ in range(rounds):
+        step(lam)
+        step(mu)
+
+
 def eye_border(t, upper):
     """A point of the lid margin: t 0 inner corner .. 1 outer corner, on the lid sphere."""
     inner = (0.0172, 1.6205)
@@ -659,7 +700,9 @@ def head_cage():
             g = grid[row][c0 + k]
             ty = mid_y + (src[1] - mid_y) * scale + lift
             pull_x = pull * 0.8 if row in (r0 - 1, r1 + 1) else 0.0   # the outer rings keep their columns
-            want = (mix(g[0], src[0], pull_x), mix(g[1], ty, pull), g[2])
+            # The inner corner's column (beside the nose) is pulled less, so no crease runs down the nose.
+            corner = 0.45 if k == 0 else 1.0
+            want = (mix(g[0], src[0], pull_x * corner), mix(g[1], ty, pull * corner), g[2])
             p0 = raycast(base, (0.0, want[1], 0.0), norm((want[0], 0.0, want[2])))
             p = shoot(sdf, base, p0)
             if sink:
@@ -667,6 +710,11 @@ def head_cage():
                 p = sub(p, mul(gradient(sdf, p), sink * fade))
             grid[row][c0 + k] = p
 
+    # Relax: Taubin smoothing (shrink-free Laplacian) over the grid, so single points that the rays
+    # put a little off (streaks under the eye, ripples in the cheek) settle into their neighbors.
+    # The lid margins and the rows next to the nose tip's underside stay put.
+    keep = {(r0, c) for c in range(c0, c1 + 1)} | {(r1, c) for c in range(c0, c1 + 1)}
+    relax_grid(grid, keep, rounds=RELAX_ROUNDS)
     for (r, c, push) in NOSTRIL_PUSH:
         grid[r][c] = add(grid[r][c], push)
     index = [[cage.point(p) for p in line] for line in grid]
@@ -829,11 +877,11 @@ def ear_cage():
     n = len(outline)
     cu, cv = -0.009, 0.002   # concha center
     # (scale toward the center, height out of the head, a slight lift)
-    front_rings = [(1.0, 0.0085), (0.88, 0.0125), (0.72, 0.0085), (0.56, 0.0105), (0.42, 0.0060), (0.26, 0.0015)]
+    front_rings = [(1.0, 0.0075), (0.88, 0.0108), (0.72, 0.0074), (0.56, 0.0090), (0.42, 0.0052), (0.26, 0.0012)]
     back_rings = [(1.03, 0.0045), (0.86, 0.0012), (0.6, -0.003)]
     origin = (0.0705, 1.611, 0.012)
     tilt = math.radians(18)   # the top leans back
-    flare = math.radians(14)  # the back edge stands off the head
+    flare = math.radians(3)   # the back edge stands off the head (more casts a long shadow on the cheek)
     cage = Cage()
 
     def place(u, v, h):
@@ -1299,14 +1347,14 @@ def reduce_add(points):
 # Across the palm's end (toward the thumb, +): where the four fingers' bases divide it.
 KNUCKLE_COLS = [1.0, 0.5, 0.0, -0.5, -1.0]
 FINGERS = [  # (segment lengths, half width, half thickness at the base, spread degrees)
-    ("Index", (0.042, 0.025, 0.020), 0.0098, 0.0104, 1.5),
-    ("Middle", (0.046, 0.028, 0.021), 0.0100, 0.0106, 0.0),
-    ("Ring", (0.043, 0.027, 0.020), 0.0095, 0.0101, -1.5),
-    ("Pinky", (0.033, 0.020, 0.018), 0.0084, 0.0090, -4.0),
+    ("Index", (0.042, 0.025, 0.020), 0.0098, 0.0100, 1.5),
+    ("Middle", (0.046, 0.028, 0.021), 0.0100, 0.0102, 0.0),
+    ("Ring", (0.043, 0.027, 0.020), 0.0095, 0.0097, -1.5),
+    ("Pinky", (0.033, 0.020, 0.018), 0.0084, 0.0087, -4.0),
 ]
 
 
-def palm_ring(t, hw, dorsal, palmar, arch, side_out=1.06):
+def palm_ring(t, hw, dorsal, palmar, arch, thenar=0.0, side_out=1.06):
     """A ring of 12 across the palm at `t` along the hand: the back of the hand in 5 points (thumb
     side first), the little-finger side, the palm in 5 points back, the thumb side."""
     c = add(WRIST, mul(FORE_DIR, t))
@@ -1315,15 +1363,18 @@ def palm_ring(t, hw, dorsal, palmar, arch, side_out=1.06):
         pts.append(add(add(c, mul(HAND_W, hw * s)), mul(PALM_N, -(dorsal + arch * (1 - s * s)))))
     pts.append(add(c, mul(HAND_W, -hw * side_out)))
     for s in reversed(KNUCKLE_COLS):
-        pts.append(add(add(c, mul(HAND_W, hw * s)), mul(PALM_N, palmar - 0.35 * arch * (1 - s * s))))
+        # The thenar mound: the palm side swells toward the thumb near the wrist.
+        mound = thenar * max(0.0, s) ** 0.7
+        pts.append(add(add(c, mul(HAND_W, hw * s)), mul(PALM_N, palmar + mound - 0.35 * arch * (1 - s * s))))
     pts.append(add(c, mul(HAND_W, hw * side_out)))
     return pts
 
 
-# The palm from the wrist to the knuckles: (along the hand, half width, back, palm, arch of the back).
-PALM_STATIONS = [(0.012, 0.0285, 0.0135, 0.0135, 0.002), (0.034, 0.035, 0.0122, 0.0145, 0.0045),
-                 (0.056, 0.039, 0.0112, 0.0135, 0.0055), (0.076, 0.041, 0.0106, 0.0122, 0.0055),
-                 (0.092, 0.0415, 0.0108, 0.0112, 0.0045)]
+# The palm from the wrist to the knuckles: (along the hand, half width, back, palm, arch of the
+# back, thenar mound).
+PALM_STATIONS = [(0.012, 0.0285, 0.0135, 0.0135, 0.002, 0.004), (0.034, 0.035, 0.0122, 0.0145, 0.0045, 0.009),
+                 (0.056, 0.039, 0.0112, 0.0135, 0.0055, 0.0075), (0.076, 0.041, 0.0106, 0.0122, 0.0055, 0.002),
+                 (0.092, 0.0415, 0.0110, 0.0112, 0.0055, 0.0)]
 
 
 def arm_cage():
@@ -1350,8 +1401,8 @@ def arm_cage():
             hit = raycast(sdf, c, add(mul(u, math.cos(ar)), mul(v, math.sin(ar))), tmax=0.12, step=0.001)
             ring.append(cage.point(hit))
         rings.append(ring)
-    for (t, hw, dorsal, palmar, arch) in PALM_STATIONS:
-        rings.append([cage.point(p) for p in palm_ring(t, hw, dorsal, palmar, arch)])
+    for (t, hw, dorsal, palmar, arch, thenar) in PALM_STATIONS:
+        rings.append([cage.point(p) for p in palm_ring(t, hw, dorsal, palmar, arch, thenar)])
     n = 12
     for a, b in zip(rings, rings[1:]):
         for k in range(n):
@@ -1362,6 +1413,11 @@ def arm_cage():
     D = end[0:5]
     P = list(reversed(end[6:11]))
     M = [end[11]] + [cage.point(lerp(cage.points[D[j]], cage.points[P[j]], 0.5)) for j in (1, 2, 3)] + [end[5]]
+    # The webs: the points between two fingers move out along the hand (and the web thins), so the
+    # gaps between the fingers start about a third of the way up their first segments, as a U.
+    for j in (1, 2, 3):
+        for i, thin in ((D[j], 0.0035), (M[j], 0.0), (P[j], -0.0025)):
+            cage.points[i] = add(add(cage.points[i], mul(FORE_DIR, 0.016)), mul(PALM_N, thin))
     cells = []
     for j in range(4):
         top = [D[j], D[j + 1], M[j + 1], M[j]]
@@ -1373,7 +1429,7 @@ def arm_cage():
         d = norm(add(mul(FORE_DIR, math.cos(sp)), mul(HAND_W, math.sin(sp))))
         j1, j2 = lengths[0], lengths[0] + lengths[1]
         total = sum(lengths)
-        stations = [(0.005, hw * 1.06, ht * 1.06), (0.015, hw * 0.98, ht * 0.92),
+        stations = [(0.004, hw * 0.9, ht * 0.95), (0.012, hw * 0.92, ht * 0.9),
                     (j1 * 0.55, hw * 0.93, ht * 0.86), (j1 - 0.004, hw * 0.95, ht * 0.9), (j1 + 0.003, hw * 0.94, ht * 0.88),
                     (j1 + lengths[1] * 0.5, hw * 0.88, ht * 0.83), (j2 - 0.003, hw * 0.9, ht * 0.85), (j2 + 0.003, hw * 0.88, ht * 0.83),
                     (j2 + lengths[2] * 0.5, hw * 0.84, ht * 0.78), (total - 0.005, hw * 0.74, ht * 0.68),
@@ -1385,11 +1441,11 @@ def arm_cage():
     a, b = rings[len(centers) + 1], rings[len(centers) + 2]
     thumb_faces = [f for f in cage.faces if f in ([a[10], a[11], b[11], b[10]], [a[11], a[0], b[0], b[11]])]
     assert len(thumb_faces) == 2
-    td = norm(add(add(mul(FORE_DIR, 0.5), mul(HAND_W, 0.55)), mul(PALM_N, 0.67)))
-    thumb = [(0.006, 0.0118, 0.0135), (0.016, 0.0118, 0.0128), (0.026, 0.0112, 0.0118), (0.034, 0.0108, 0.0110),
-             (0.042, 0.0108, 0.0106), (0.054, 0.0102, 0.0098), (0.062, 0.0101, 0.0096), (0.072, 0.0094, 0.0088),
-             (0.079, 0.0078, 0.0072), (0.082, 0.0052, 0.0048)]
-    extrude(cage, thumb_faces, lambda base: digit_rings(base, td, FORE_DIR, thumb, [0.03, 0.058], 24.0,
+    td = norm(add(add(mul(FORE_DIR, 0.55), mul(HAND_W, 0.5)), mul(PALM_N, 0.67)))
+    thumb = [(0.004, 0.0150, 0.0160), (0.011, 0.0148, 0.0150), (0.018, 0.0138, 0.0136), (0.023, 0.0130, 0.0126),
+             (0.029, 0.0129, 0.0122), (0.036, 0.0124, 0.0114), (0.041, 0.0122, 0.0112), (0.048, 0.0114, 0.0104),
+             (0.053, 0.0094, 0.0088), (0.056, 0.0064, 0.0060)]
+    extrude(cage, thumb_faces, lambda base: digit_rings(base, td, FORE_DIR, thumb, [0.02, 0.039], 22.0,
                                                          cross(td, FORE_DIR)))
     if orient_check(cage) < 0:
         cage.faces = [list(reversed(f)) for f in cage.faces]
@@ -1544,8 +1600,8 @@ def build():
         return 0.35 + 0.65 * face
     fit_limit(head, rounds=int(FIT_ROUNDS), rate=0.8, weight=detail)
     parts.append(part("Head", head, SKIN, SKIN_ROUGHNESS, levels=2))
-    parts.append(part("Upper Lip", lip_cage(UPPER_LIP, 0.0026), LIPS, 0.45, parent="Head", levels=2))
-    parts.append(part("Lower Lip", lip_cage(LOWER_LIP, 0.0029), LIPS, 0.45, parent="Head", levels=2))
+    parts.append(part("Upper Lip", lip_cage(UPPER_LIP, 0.0038), LIPS, 0.45, parent="Head", levels=2))
+    parts.append(part("Lower Lip", lip_cage(LOWER_LIP, 0.0048), LIPS, 0.45, parent="Head", levels=2))
     parts += eye_parts()
     parts.append(part("Ear Left", flip_x(ear_cage()), SKIN, SKIN_ROUGHNESS, parent="Head", weld=False, levels=1))
     parts.append(part("Brow Left", flip_x(brow_cage()), BROWS, 0.85, parent="Head", weld=False, levels=1))
