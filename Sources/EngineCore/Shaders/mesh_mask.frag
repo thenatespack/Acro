@@ -1,4 +1,5 @@
 #version 450
+// compile-shaders: gles -DNO_CONTACT_SHADOWS
 #extension GL_GOOGLE_include_directive : require
 
 // SceneRenderer's lit forward shader for alpha-tested materials (AlphaMode.mask): a separate

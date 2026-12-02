@@ -35,7 +35,8 @@
 // lights the loop is skipped entirely.
 //
 // Shadows (shadows.glsl): the directional light's cascades and a few point / spot lights'
-// maps, all in one shadow atlas.
+// maps, all in one shadow atlas. The sun's shadow also multiplies in the main view's screen-space
+// contact shadow (contact_shadows.glsl) when the frame has one.
 //
 // Skin and eyes (SKIN_SHADING, defined by mesh_skin(_probes).frag; see skin.glsl): the PBR branch
 // calls skinShade / eyeShade instead, and a pixel the screen-space subsurface pass scatters
@@ -224,6 +225,7 @@ vec2 motionVector(vec4 current, vec4 previous) {
 }
 
 #include "shadows.glsl"
+#include "contact_shadows.glsl"
 #include "environment.glsl"
 #include "probes.glsl"
 
@@ -656,6 +658,8 @@ void main() {
     if (frame.lightColor.w > 0.5 && receivesShadows) {
         vec3 cascadeTint;
         shadow = directionalShadow(vWorldPos, ng, cascadeTint);
+        // The contact shadow only where the shadow map leaves some light.
+        if (shadow > 0.0) shadow *= contactShadow(vWorldPos, ng, l);
         albedo *= cascadeTint;
     }
     vec3 light = frame.lightColor.rgb * frame.lightDir.w;

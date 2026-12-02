@@ -10,8 +10,8 @@ import EngineScene
 
 /// `SceneRenderer`'s side of depth of field (`PostProcessSettings.depthOfField`, dof.frag):
 /// `prepare` notes whether this frame's post-processing wants it, then `renderShadows` hands
-/// the post-processor the main camera's depth: the particles' or volumetric fog's prepass when
-/// one was rendered this frame, otherwise its own. Without depth of field nothing extra is drawn.
+/// the post-processor the main camera's depth: the particles', volumetric fog's or contact
+/// shadows' prepass when one was rendered this frame, otherwise its own. Without depth of field nothing extra is drawn.
 /// `prepare` also points the post-processor at this renderer's assets, for LUT grading.
 @MainActor
 final class DepthOfFieldState {
@@ -44,7 +44,7 @@ extension SceneRenderer {
     func renderDepthOfFieldDepth(frame: Frame) {
         guard let setup = depthOfField.setup, let postProcessor = depthOfField.postProcessor else { return }
         let texture: GPUTexture
-        if let shared = particleDepth?.texture ?? volumetric.depth {
+        if let shared = particleDepth?.texture ?? volumetric.depth ?? contactShadows.depth {
             texture = shared
         } else {
             guard let own = depthTexture(&particleDepthTexture, size: setup.size) else { return }

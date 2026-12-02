@@ -1,6 +1,6 @@
 // Generated from decal_graph.frag by Scripts/compile-shaders.sh — do not edit.
 // Edit the GLSL and rerun the script (needs glslc and spirv-cross).
-// spirv-fnv1a64: 5854e8b8ace7412d
+// spirv-fnv1a64: c792f51772eebc3e
 // glsl-fnv1a64: 8aa7d4326f83b219
 
 #pragma clang diagnostic ignored "-Wmissing-prototypes"
@@ -161,10 +161,10 @@ struct LightDirections
     float4 data[1024];
 };
 
-constant spvUnsafeArray<float3, 4> _762 = spvUnsafeArray<float3, 4>({ float3(1.0, 0.449999988079071044921875, 0.449999988079071044921875), float3(0.449999988079071044921875, 1.0, 0.449999988079071044921875), float3(0.5, 0.60000002384185791015625, 1.0), float3(1.0, 1.0, 0.4000000059604644775390625) });
-constant spvUnsafeArray<float3, 6> _1079 = spvUnsafeArray<float3, 6>({ float3(0.0, 0.0, 1.0), float3(0.0, 0.0, -1.0), float3(-1.0, 0.0, 0.0), float3(-1.0, 0.0, 0.0), float3(-1.0, 0.0, 0.0), float3(1.0, 0.0, 0.0) });
-constant spvUnsafeArray<float3, 6> _1088 = spvUnsafeArray<float3, 6>({ float3(0.0, 1.0, 0.0), float3(0.0, 1.0, 0.0), float3(0.0, 0.0, -1.0), float3(0.0, 0.0, 1.0), float3(0.0, 1.0, 0.0), float3(0.0, 1.0, 0.0) });
-constant spvUnsafeArray<int4, 6> _1594 = spvUnsafeArray<int4, 6>({ int4(0, 0, 512, 256), int4(0, 256, 256, 128), int4(256, 256, 128, 64), int4(384, 256, 64, 32), int4(448, 256, 32, 16), int4(480, 256, 16, 8) });
+constant spvUnsafeArray<float3, 4> _771 = spvUnsafeArray<float3, 4>({ float3(1.0, 0.449999988079071044921875, 0.449999988079071044921875), float3(0.449999988079071044921875, 1.0, 0.449999988079071044921875), float3(0.5, 0.60000002384185791015625, 1.0), float3(1.0, 1.0, 0.4000000059604644775390625) });
+constant spvUnsafeArray<float3, 6> _1088 = spvUnsafeArray<float3, 6>({ float3(0.0, 0.0, 1.0), float3(0.0, 0.0, -1.0), float3(-1.0, 0.0, 0.0), float3(-1.0, 0.0, 0.0), float3(-1.0, 0.0, 0.0), float3(1.0, 0.0, 0.0) });
+constant spvUnsafeArray<float3, 6> _1097 = spvUnsafeArray<float3, 6>({ float3(0.0, 1.0, 0.0), float3(0.0, 1.0, 0.0), float3(0.0, 0.0, -1.0), float3(0.0, 0.0, 1.0), float3(0.0, 1.0, 0.0), float3(0.0, 1.0, 0.0) });
+constant spvUnsafeArray<int4, 6> _1603 = spvUnsafeArray<int4, 6>({ int4(0, 0, 512, 256), int4(0, 256, 256, 128), int4(256, 256, 128, 64), int4(384, 256, 64, 32), int4(448, 256, 32, 16), int4(480, 256, 16, 8) });
 
 struct fragment_main_out
 {
@@ -226,16 +226,17 @@ float4 tileBounds(thread const float2& origin, thread const float2& size, consta
 }
 
 static inline __attribute__((always_inline))
-float shadowNoise(thread float4& gl_FragCoord)
+float shadowNoise(constant Frame& frame, thread float4& gl_FragCoord)
 {
-    return fract(52.98291778564453125 * fract(dot(gl_FragCoord.xy, float2(0.067110560834407806396484375, 0.005837149918079376220703125))));
+    float2 p = gl_FragCoord.xy + float2(5.588237762451171875 * frame.shadowParams.w);
+    return fract(52.98291778564453125 * fract(dot(p, float2(0.067110560834407806396484375, 0.005837149918079376220703125))));
 }
 
 static inline __attribute__((always_inline))
 float shadowDisk(thread const float2& uv, thread const float& ref, thread const float4& bounds, thread const float& radius, thread const int& taps, constant Frame& frame, texture2d<float> shadowMap, sampler shadowMapSmplr, thread float4& gl_FragCoord)
 {
     float2 scale = frame.shadowAtlas.xy * radius;
-    float angle = shadowNoise(gl_FragCoord) * 6.283185482025146484375;
+    float angle = shadowNoise(frame, gl_FragCoord) * 6.283185482025146484375;
     float2 rot = float2(cos(angle), sin(angle));
     float inv = 1.0 / float(taps);
     float sum = 0.0;
@@ -246,8 +247,8 @@ float shadowDisk(thread const float2& uv, thread const float& ref, thread const 
         float2 o = rot * sqrt(r2);
         float w = 1.0 - (0.5 * r2);
         float2 tap = fast::clamp(uv + (o * scale), bounds.xy, bounds.zw);
-        float3 _447 = float3(tap, ref);
-        sum += (w * spvDepthCast(shadowMap).sample_compare(shadowMapSmplr, _447.xy, _447.z));
+        float3 _456 = float3(tap, ref);
+        sum += (w * spvDepthCast(shadowMap).sample_compare(shadowMapSmplr, _456.xy, _456.z));
         total += w;
         rot = float2((rot.x * (-0.7373688220977783203125)) - (rot.y * 0.675490319728851318359375), (rot.x * 0.675490319728851318359375) + (rot.y * (-0.7373688220977783203125)));
     }
@@ -340,35 +341,35 @@ static inline __attribute__((always_inline))
 float cascadeShadowSoft(thread const int& c, thread const float3& p, thread const float& radius, constant Frame& frame, texture2d<float> shadowMap, sampler shadowMapSmplr, thread float4& gl_FragCoord)
 {
     float3 local = (frame.cascadeMatrices[c] * float4(p, 1.0)).xyz;
-    bool _608 = local.x < 0.0;
-    bool _615;
-    if (!_608)
+    bool _617 = local.x < 0.0;
+    bool _624;
+    if (!_617)
     {
-        _615 = local.x > 1.0;
+        _624 = local.x > 1.0;
     }
     else
     {
-        _615 = _608;
+        _624 = _617;
     }
-    bool _622;
-    if (!_615)
+    bool _631;
+    if (!_624)
     {
-        _622 = local.y < 0.0;
+        _631 = local.y < 0.0;
     }
     else
     {
-        _622 = _615;
+        _631 = _624;
     }
-    bool _629;
-    if (!_622)
+    bool _638;
+    if (!_631)
     {
-        _629 = local.y > 1.0;
+        _638 = local.y > 1.0;
     }
     else
     {
-        _629 = _622;
+        _638 = _631;
     }
-    if (_629)
+    if (_638)
     {
         return 1.0;
     }
@@ -390,17 +391,17 @@ float directionalShadow(thread const float3& p, thread const float3& ng, thread 
     int c = 0;
     for (;;)
     {
-        bool _694 = c < (count - 1);
-        bool _703;
-        if (_694)
+        bool _703 = c < (count - 1);
+        bool _712;
+        if (_703)
         {
-            _703 = depth > frame.cascadeSplits[c];
+            _712 = depth > frame.cascadeSplits[c];
         }
         else
         {
-            _703 = _694;
+            _712 = _703;
         }
-        if (_703)
+        if (_712)
         {
             c++;
             continue;
@@ -422,7 +423,7 @@ float directionalShadow(thread const float3& p, thread const float3& ng, thread 
     float3 param_2 = p + (ng * (frame.cascadeNormalOffsets[c] * (1.0 + (r * grazing))));
     float param_3 = r;
     float s = cascadeShadowSoft(param_1, param_2, param_3, frame, shadowMap, shadowMapSmplr, gl_FragCoord);
-    float3 t = _762[c];
+    float3 t = _771[c];
     float start = frame.cascadeBlendStarts[c];
     if (depth > start)
     {
@@ -435,7 +436,7 @@ float directionalShadow(thread const float3& p, thread const float3& ng, thread 
             float3 param_6 = p + (ng * (frame.cascadeNormalOffsets[c + 1] * (1.0 + (r1 * grazing))));
             float param_7 = r1;
             s = mix(s, cascadeShadowSoft(param_5, param_6, param_7, frame, shadowMap, shadowMapSmplr, gl_FragCoord), f);
-            t = mix(t, _762[c + 1], float3(f));
+            t = mix(t, _771[c + 1], float3(f));
         }
         else
         {
@@ -540,16 +541,16 @@ float3 sampleEquirect(texture2d<float> image, sampler s, thread const int4& regi
     {
         x0 -= region.z;
     }
-    int _1246;
+    int _1255;
     if ((x0 + 1) == region.z)
     {
-        _1246 = 0;
+        _1255 = 0;
     }
     else
     {
-        _1246 = x0 + 1;
+        _1255 = x0 + 1;
     }
-    int x1 = _1246;
+    int x1 = _1255;
     int y1 = min((y0 + 1), (region.w - 1));
     y0 = max(y0, 0);
     float3 a = image.read(uint2((region.xy + int2(x0, y0))), 0).xyz;
@@ -568,10 +569,10 @@ float3 environmentRadiance(thread const float3& d, thread const float& roughness
     float2 uv = equirectUV(param_2);
     float level0 = roughness * 5.0;
     int i = min(int(level0), 4);
-    int4 param_3 = _1594[i];
+    int4 param_3 = _1603[i];
     float2 param_4 = uv;
     float3 a = sampleEquirect(environmentAtlas, materialSampler, param_3, param_4);
-    int4 param_5 = _1594[i + 1];
+    int4 param_5 = _1603[i + 1];
     float2 param_6 = uv;
     float3 b = sampleEquirect(environmentAtlas, materialSampler, param_5, param_6);
     return mix(a, b, float3(level0 - float(i))) * frame.environment.y;
@@ -599,44 +600,44 @@ float localShadow(thread const uint& index, thread const float3& p, thread const
             return 1.0;
         }
         float3 local = clip.xyz / float3(clip.w);
-        bool _917 = local.x < 0.0;
-        bool _924;
-        if (!_917)
+        bool _926 = local.x < 0.0;
+        bool _933;
+        if (!_926)
         {
-            _924 = local.x > 1.0;
+            _933 = local.x > 1.0;
         }
         else
         {
-            _924 = _917;
+            _933 = _926;
         }
-        bool _931;
-        if (!_924)
+        bool _940;
+        if (!_933)
         {
-            _931 = local.y < 0.0;
+            _940 = local.y < 0.0;
         }
         else
         {
-            _931 = _924;
+            _940 = _933;
         }
-        bool _938;
-        if (!_931)
+        bool _947;
+        if (!_940)
         {
-            _938 = local.y > 1.0;
+            _947 = local.y > 1.0;
         }
         else
         {
-            _938 = _931;
+            _947 = _940;
         }
-        bool _945;
-        if (!_938)
+        bool _954;
+        if (!_947)
         {
-            _945 = local.z > 1.0;
+            _954 = local.z > 1.0;
         }
         else
         {
-            _945 = _938;
+            _954 = _947;
         }
-        if (_945)
+        if (_954)
         {
             return 1.0;
         }
@@ -657,19 +658,19 @@ float localShadow(thread const uint& index, thread const float3& p, thread const
     float texel_1 = position.w * length(p - position.xyz);
     float3 d = ((p + (ng * (texel_1 * frame.shadowLocal.x))) + (l * (texel_1 * frame.shadowLocal.y))) - position.xyz;
     float3 a = abs(d);
-    bool _1024 = a.x >= a.y;
-    bool _1032;
-    if (_1024)
+    bool _1033 = a.x >= a.y;
+    bool _1041;
+    if (_1033)
     {
-        _1032 = a.x >= a.z;
+        _1041 = a.x >= a.z;
     }
     else
     {
-        _1032 = _1024;
+        _1041 = _1033;
     }
     int face;
     float m;
-    if (_1032)
+    if (_1041)
     {
         face = (d.x > 0.0) ? 0 : 1;
         m = a.x;
@@ -691,7 +692,7 @@ float localShadow(thread const uint& index, thread const float3& p, thread const
     {
         return 1.0;
     }
-    float2 st = float2(dot(d, _1079[face]), dot(d, _1088[face])) / float2(m * frame.shadowFaces.z);
+    float2 st = float2(dot(d, _1088[face]), dot(d, _1097[face])) / float2(m * frame.shadowFaces.z);
     float ref = params_1.z + (params_1.w / m);
     if (ref > 1.0)
     {
@@ -713,8 +714,8 @@ fragment fragment_main_out fragment_main(constant DecalData& decal [[buffer(2)]]
     int2 texel = int2(gl_FragCoord.xy);
     int2 param = texel;
     int2 param_1 = size;
-    float3 _1817 = depthPoint(param, param_1, materialSampler, sceneDepth, decal);
-    float3 p = _1817;
+    float3 _1826 = depthPoint(param, param_1, materialSampler, sceneDepth, decal);
+    float3 p = _1826;
     float3 param_2 = p;
     float3 q = decalSpace(param_2, decal);
     float2 gUV;
@@ -736,20 +737,20 @@ fragment fragment_main_out fragment_main(constant DecalData& decal [[buffer(2)]]
     }
     int2 param_3 = texel + int2(1, 0);
     int2 param_4 = size;
-    float3 _1838 = depthPoint(param_3, param_4, materialSampler, sceneDepth, decal);
-    float3 px = _1838;
+    float3 _1847 = depthPoint(param_3, param_4, materialSampler, sceneDepth, decal);
+    float3 px = _1847;
     int2 param_5 = texel - int2(1, 0);
     int2 param_6 = size;
-    float3 _1845 = depthPoint(param_5, param_6, materialSampler, sceneDepth, decal);
-    float3 mx = _1845;
+    float3 _1854 = depthPoint(param_5, param_6, materialSampler, sceneDepth, decal);
+    float3 mx = _1854;
     int2 param_7 = texel + int2(0, 1);
     int2 param_8 = size;
-    float3 _1853 = depthPoint(param_7, param_8, materialSampler, sceneDepth, decal);
-    float3 py = _1853;
+    float3 _1862 = depthPoint(param_7, param_8, materialSampler, sceneDepth, decal);
+    float3 py = _1862;
     int2 param_9 = texel - int2(0, 1);
     int2 param_10 = size;
-    float3 _1860 = depthPoint(param_9, param_10, materialSampler, sceneDepth, decal);
-    float3 my = _1860;
+    float3 _1869 = depthPoint(param_9, param_10, materialSampler, sceneDepth, decal);
+    float3 my = _1869;
     float3 ax = px - p;
     float3 bx = p - mx;
     float3 ay = py - p;
@@ -758,16 +759,16 @@ fragment fragment_main_out fragment_main(constant DecalData& decal [[buffer(2)]]
     float3 ty = select(by, ay, bool3(dot(ay, ay) < dot(by, by)));
     float3 v = frame.cameraPos.xyz - p;
     float3 n = cross(tx, ty);
-    float3 _1916;
+    float3 _1925;
     if (dot(n, n) > 9.9999996826552253889678874634872e-21)
     {
-        _1916 = fast::normalize(n);
+        _1925 = fast::normalize(n);
     }
     else
     {
-        _1916 = fast::normalize(v);
+        _1925 = fast::normalize(v);
     }
-    n = _1916;
+    n = _1925;
     if (dot(n, v) < 0.0)
     {
         n = -n;
@@ -790,26 +791,26 @@ fragment fragment_main_out fragment_main(constant DecalData& decal [[buffer(2)]]
     float metallic = fast::clamp(gMetallic, 0.0, 1.0);
     float3 gt = decal.model[0].xyz - (n * dot(n, decal.model[0].xyz));
     float3 gb = decal.model[1].xyz - (n * dot(n, decal.model[1].xyz));
-    bool _2023 = dot(gt, gt) > 9.9999999600419720025001879548654e-13;
-    bool _2030;
-    if (_2023)
+    bool _2032 = dot(gt, gt) > 9.9999999600419720025001879548654e-13;
+    bool _2039;
+    if (_2032)
     {
-        _2030 = dot(gb, gb) > 9.9999999600419720025001879548654e-13;
+        _2039 = dot(gb, gb) > 9.9999999600419720025001879548654e-13;
     }
     else
     {
-        _2030 = _2023;
+        _2039 = _2032;
     }
-    bool _2037;
-    if (_2030)
+    bool _2046;
+    if (_2039)
     {
-        _2037 = dot(gNormalTS, gNormalTS) > 9.9999999600419720025001879548654e-13;
+        _2046 = dot(gNormalTS, gNormalTS) > 9.9999999600419720025001879548654e-13;
     }
     else
     {
-        _2037 = _2030;
+        _2046 = _2039;
     }
-    if (_2037)
+    if (_2046)
     {
         float3 m = fast::normalize(gNormalTS);
         n = fast::normalize(((fast::normalize(gt) * m.x) + (fast::normalize(gb) * m.y)) + (n * m.z));
@@ -838,9 +839,9 @@ fragment fragment_main_out fragment_main(constant DecalData& decal [[buffer(2)]]
         float3 param_13 = p;
         float3 param_14 = n;
         float3 param_15;
-        float _2140 = directionalShadow(param_13, param_14, param_15, frame, shadowMap, shadowMapSmplr, gl_FragCoord);
+        float _2149 = directionalShadow(param_13, param_14, param_15, frame, shadowMap, shadowMapSmplr, gl_FragCoord);
         float3 cascadeTint = param_15;
-        shadow = _2140;
+        shadow = _2149;
     }
     float3 light = frame.lightColor.xyz * frame.lightDir.w;
     float NoV = fast::max(dot(n, v), 9.9999997473787516355514526367188e-05);

@@ -57,6 +57,21 @@ public enum RenderQuality: String, Sendable, CaseIterable {
         }
     }
 
+    /// Ray-march samples of `SceneRenderer`'s sun contact shadows (screen-space shadows from
+    /// the camera's depth prepass toward the sun, `DirectionalLight.contactShadowLength` long,
+    /// for the millimeter shadows of noses, ears, lips, fingers and props that the shadow map's
+    /// texels are too coarse for); 0 turns them off. Off on low (it saves the depth prepass and
+    /// the march), 8 / 12 / 16 samples on medium / high / ultra. Below ultra one ray covers 2x2
+    /// pixels (the lit shaders upsample by depth).
+    public var contactShadowSteps: Int {
+        switch self {
+        case .low: 0
+        case .medium: 8
+        case .high: 12
+        case .ultra: 16
+        }
+    }
+
     /// Shadow cascades `SceneRenderer` splits a following `DirectionalLight`'s shadow into
     /// (unless the light sets `cascadeCount`).
     public var shadowCascades: Int {

@@ -18,8 +18,8 @@ import EngineScene
 /// (`PostProcessor.sceneEffect`, before volumetric fog, depth of field, bloom and tonemapping) can
 /// tell marked pixels apart and split off the diffuse light (rgb minus the near-white specular),
 /// blur it horizontally then vertically with the skin kernel and add the specular back. Distance
-/// scaling and follow-surface need depth: the particles', volumetric fog's or depth of field's
-/// prepass when the frame has one, else a prepass of just the skin batches (an unmarked pixel in
+/// scaling and follow-surface need depth: the particles', volumetric fog's, contact shadows' or
+/// depth of field's prepass when the frame has one, else a prepass of just the skin batches (an unmarked pixel in
 /// front of skin needs no depth: the mask already keeps it out).
 ///
 /// `prepare` sets it up only when the main camera sees an opaque material that scatters, the mode
@@ -118,7 +118,8 @@ extension SceneRenderer {
     /// The depth the pass reads (called by `renderShadows` after the other prepasses).
     func renderSubsurfaceDepth(frame: Frame) {
         guard let setup = subsurface.setup else { return }
-        if let shared = particleDepth?.texture ?? volumetric.depth ?? depthOfField.postProcessor?.sceneDepth?.texture,
+        if let shared = particleDepth?.texture ?? volumetric.depth ?? contactShadows.depth
+            ?? depthOfField.postProcessor?.sceneDepth?.texture,
            shared.width == setup.size.width, shared.height == setup.size.height {
             subsurface.depth = shared
             return
