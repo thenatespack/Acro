@@ -32,8 +32,12 @@ public final class GameplaySystems {
     /// The "abilities" system: casting, cooldowns, projectiles, auras and pets (EngineScene/Gameplay/Abilities).
     public static let abilitiesSystemName = "abilities"
 
+    /// The "items" system: inventories edited outside the item API, and equipment visuals on
+    /// characters (EngineScene/Gameplay/Items).
+    public static let itemsSystemName = "items"
+
     /// The system names `addGameplay` adds.
-    public static let systemNames = [attributesSystemName, abilitiesSystemName, InteractionSystem.systemName, InteractionSystem.devicesSystemName,
+    public static let systemNames = [attributesSystemName, abilitiesSystemName, itemsSystemName, InteractionSystem.systemName, InteractionSystem.devicesSystemName,
                                      CombatSystem.systemName, GameFeel.systemName]
 }
 
@@ -61,7 +65,8 @@ enum GameplayAttachment {
 extension World {
     /// Adds the gameplay systems: "attributes" (`.update`: recomputes changed stats, regenerates
     /// resource pools, stat tables read from `assets`), "abilities" (`.update`: casts, cooldowns,
-    /// projectiles, auras and pets; `.ability` / `.aura` files read from `assets`), "interaction" and "interaction.devices" (`.update`: focus,
+    /// projectiles, auras and pets; `.ability` / `.aura` files read from `assets`), "items" (`.update`:
+    /// item tables read from `assets`, equipment stats and visuals), "interaction" and "interaction.devices" (`.update`: focus,
     /// prompts and uses from `input`; doors, levers and lids swinging), "combat" and "gameFeel"
     /// (`.lateUpdate`, after animation and ragdoll poses: hitboxes against hurtboxes, hit
     /// effects, camera shake). `assets` resolves effect VFX and sounds, `physics` gives impact
@@ -76,12 +81,14 @@ extension World {
                                       interaction: InteractionSystem(input: input), feel: feel)
         useStatTables(from: assets)
         useAbilities(from: assets)
+        useItemTables(from: assets)
         abilities.petDrivenExternally = { pet, world in world.has(BehaviorTreeRunner.self, for: pet) }
         addSystem(GameplaySystems.attributesSystemName, stage: .update) { world in world.updateAttributes() }
         addSystem(GameplaySystems.abilitiesSystemName, stage: .update) { world in
             world.updateAbilities()
             world.steerBehaviorTreePets()
         }
+        addSystem(GameplaySystems.itemsSystemName, stage: .update) { world in world.updateItems() }
         addSystem(InteractionSystem.systemName, stage: .update) { world in systems.interaction.update(world) }
         addSystem(InteractionSystem.devicesSystemName, stage: .update) { world in systems.interaction.updateDevices(world) }
         addSystem(CombatSystem.systemName, stage: .lateUpdate) { world in systems.combat.update(world) }

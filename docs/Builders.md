@@ -353,6 +353,8 @@ Cooked games ship the file as written; include tables game code loads by path wi
 
 A table with a number column `base` and a text column `formula` is a stat table: the stat definitions of the `Attributes` component (one row per stat, with `min`, `max`, `category`, `display`, `visibility` and a formula over other stats). Its formulas are checked with the other cells (syntax, unknown stats, cycles); `attributes.newTable` writes a starter one. See [Gameplay.md](Gameplay.md).
 
+A table with a number column `stackSize` and a column `slot` is an item table: the item definitions of inventories (one row per item, with `name`, `icon`, `quality`, `stats` as modifier text like `strength +10, critChance +5%`, `useAbility`, `bind`, `unique`, `durability`, `sellPrice`, `level`, `classes`, `requires`, `bagSlots`, `visual` and `bone`). Unknown slots, stats that don't parse, use abilities, icons and visuals that don't exist or aren't an `.ability` / `.meshbuild`, and inconsistent rows (stacking equipment, bags without slots) are warnings; `item.newTable` writes a starter one. See [Gameplay.md](Gameplay.md#items-inventory-and-equipment-acro_needs-10).
+
 ## Pixel Sprite Builder
 
 Pixel Sprite assets (`.sprite`, JSON under `Assets/`) are pixel art with layers, frames and tags. Pixels are palette indices: each cel (one layer in one frame) is a list of row strings with one character per pixel, `.` for transparent and `0`-`9`, `a`-`z`, `A`-`Z` for palette entries 0-61, so a file reads like the picture:

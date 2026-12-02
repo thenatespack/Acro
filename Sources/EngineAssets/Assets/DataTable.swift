@@ -302,6 +302,7 @@ public struct DataTable: Codable, Equatable, Sendable {
             }
         }
         if isStatTable { issues += statTableIssues() }
+        if isItemTable { issues += itemTableIssues(assetExists: assetExists) }
         return issues
     }
 
