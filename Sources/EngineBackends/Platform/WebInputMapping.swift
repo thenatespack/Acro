@@ -85,16 +85,26 @@ package enum WebInputMapping {
 
     /// Whether the browser's default action for a key press is cancelled: keys that would
     /// scroll the page or move focus (arrows, space, Tab, Page Up / Down, Home / End, Backspace),
-    /// and every other key the engine knows, so games get them. Never with Control or Command
-    /// held (copy, reload, the browser's shortcuts keep working) and never function keys
-    /// (F5 reload, F11 full screen, F12 developer tools).
-    package static func preventsDefault(_ key: Key, modifiers: KeyModifiers) -> Bool {
-        if modifiers.contains(.control) || modifiers.contains(.command) { return false }
+    /// and every other key the engine knows, so games get them. With Control or Command held
+    /// (copy, reload, the browser's shortcuts) and for function keys (F5 reload, F11 full
+    /// screen, F12 developer tools) only when the game binds that shortcut (`Keybinds`,
+    /// `KeybindPlatform.claimed`) and the browser lets pages have it (never Ctrl/Cmd + W, T, N,
+    /// Q, Tab, 1–9, F11, F12: `KeybindPlatform.browserReserved`).
+    package static func preventsDefault(_ key: Key, modifiers: KeyModifiers, claimed shortcuts: Set<String>? = nil) -> Bool {
+        var claimed: Bool {
+            (shortcuts ?? KeybindPlatform.claimed).contains(Keybind(.key(key), modifiers: modifiers).text)
+                && KeybindPlatform.browserReserved(Keybind(.key(key), modifiers: modifiers)) == nil
+        }
+        if modifiers.contains(.control) || modifiers.contains(.command) { return claimed }
         switch key {
-        case .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12: return false
+        case .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12: return claimed
         default: return true
         }
     }
+
+    /// Whether a mouse button's default is cancelled: the side buttons (3 and 4) would go back
+    /// and forward in the tab's history.
+    package static func preventsDefault(mouseButton button: Int) -> Bool { button == 3 || button == 4 }
 
     /// The text a key press types (`KeyboardEvent.key`), or nil: named keys ("Enter", "Dead",
     /// "Shift") are longer than one character, and with Control or Command held a press is a
@@ -126,12 +136,14 @@ package enum WebInputMapping {
         return Vec2(-Float(deltaX), -Float(deltaY)) * scale
     }
 
-    /// `MouseEvent.button` to the engine's buttons (3 and 4, back and forward, are ignored).
+    /// `MouseEvent.button` to the engine's buttons (3 and 4 are the side buttons, back and forward).
     package static func mouseButton(_ button: Int) -> MouseButton? {
         switch button {
         case 0: .left
         case 1: .middle
         case 2: .right
+        case 3: .back
+        case 4: .forward
         default: nil
         }
     }

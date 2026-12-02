@@ -30,6 +30,7 @@ enum HUDWidgets {
         case .nameplates: HUDNameplates(spec: spec, owner: owner)
         case .dialog: HUDDialog(spec: spec, owner: owner)
         case .rollFrame: HUDRollFrame(spec: spec, owner: owner)
+        case .keybindList: HUDKeybindList(spec: spec, owner: owner)
         default: HUDWidget(spec: spec, owner: owner)
         }
     }
@@ -128,7 +129,8 @@ final class HUDActionBar: HUDWidget {
         list.fillRect(rect.inset(by: -2 * s), color: UIColor(0, 0, 0, 0.55), radii: UICornerRadii(radius + 2 * s))
         list.fillRect(rect, color: UIColor(0.1, 0.11, 0.14, 0.9), radii: UICornerRadii(radius))
         let small = max(9, rect.height * 0.27)
-        let key = slot.text("keybind").isEmpty ? (keys.indices.contains(index) ? keys[index] : "") : slot.text("keybind")
+        // The keymap's label when the HUD writes one (even "" for an unbound slot), else the layout's `keybinds` text.
+        let key = slot["keybind"] != nil ? slot.text("keybind") : (keys.indices.contains(index) ? keys[index] : "")
         guard !isEmpty(slot) else {
             drawText(key, in: UIRect(x: rect.x + 3 * s, y: rect.y + 2 * s, width: rect.width - 6 * s, height: small + 2),
                      size: small, color: UIColor(0.6, 0.6, 0.62, 0.7), align: .right, list: list)

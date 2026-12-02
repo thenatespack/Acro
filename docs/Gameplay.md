@@ -3,7 +3,7 @@
 Gameplay building blocks that live in `EngineScene/Gameplay` (components and world API) and
 `Engine/Gameplay` (the play-mode systems `world.addGameplay` installs). Damage, hitboxes and
 interaction are described in [Tools.md](../Tools.md) ("Combat and interaction"); this page covers
-stats, abilities, targeting, threat and combat state, items, loot and vendors, MMO NPC behavior (aggro, leash, spawners, encounters), quests with per-player phasing, and the HUD that shows them (HUD bindings, at the end).
+stats, abilities, targeting, threat and combat state, items, loot and vendors, MMO NPC behavior (aggro, leash, spawners, encounters), quests with per-player phasing, the HUD that shows them (HUD bindings) and the keybinds that drive it (Keybinds, at the end).
 
 **Networked play:** every service below has a server and a client over typed messages, and hosts
 make them all at once: a dedicated server (`DedicatedServer.gameplay`), GameRunner `--connect`,
@@ -1294,7 +1294,7 @@ It writes only the keys the attached layouts read (a layout without nameplates c
 |---|---|---|
 | `player`, `target`, `targetTarget`, `focus`, `pet` | A unit (below); `{exists: false}` when there is none | `world.target(of:)`, `targetOfTarget(of:)`, `focusTarget(of:)`, `pets(of:)` |
 | `party`, `raid`, `inParty`, `inRaid` | The other group members (up to 4) / everyone (over 5 members is a raid) | The player's `LootGroup` (`world.lootGroup(of:)`; the social item 18 will own groups) |
-| `actionBar1` … `actionBar5` | 12 slots each: `{ability \| item, name, icon, cooldown, cooldownDuration, gcd, gcdDuration, charges, maxCharges, count, usable, inRange, enoughResource, active, tooltip}` | `cooldownRemaining`, `CasterTimers.cooldownDurations` / `gcd` / `gcdDurations`, `charges(of:for:)`, `castFailure` (the tints) |
+| `actionBar1` … `actionBar5` | 12 slots each: `{ability \| item, name, icon, keybind, cooldown, cooldownDuration, gcd, gcdDuration, charges, maxCharges, count, usable, inRange, enoughResource, active, tooltip}` | `cooldownRemaining`, `CasterTimers.cooldownDurations` / `gcd` / `gcdDurations`, `charges(of:for:)`, `castFailure` (the tints) |
 | `spellbook` | `{ability, name, icon, rank, rankText, tooltip}` | The player's `Caster.abilities` |
 | `bags`, `equipment`, `money`, `moneyText` | Cells `{location ("0:3" or "mainHand"), slot, item, name, icon, quality, count, equippable, empty, tooltip}` | The player's `Inventory` (the client's mirror) and the item definitions |
 | `stats` | `{stat, name, value}` | `Attributes.values`, `statBreakdown` display names |
@@ -1335,3 +1335,98 @@ Tests: `MMOHudTests` (bindings from a fight, cast bar interrupts and pushback, c
 target, drag and drop between the bags, equipment, spellbook and action bar windows, dialogs and
 roll popups, cooldown sweep geometry, a 1,000-row list, nameplate culling and caps, UI scale),
 `MMOHudToolsTests` (the UI tab's palette, icons and forms; the presets made and bound over MCP).
+
+## Keybinds (ACRO_NEEDS 29)
+
+Players rebind every action of the game: movement, targeting, both action bars, the windows,
+chat, camera. The keymap is plain data (`KeybindMap`, EngineCore): **contexts** (`gameplay`;
+`ui`, the menus, which is *exclusive*: while a menu is open only its actions fire; `vehicle`, whose
+bindings win over gameplay's for the same input while it is active), **categories** (the headings
+of the keybind screen) and **actions**, each with four bindings: `primary` and `secondary` for
+keyboard and mouse, `gamepad` and `gamepadSecondary`. A binding is text: modifiers (`shift`,
+`ctrl`, `alt`, `cmd`), the held parts of a chord and the trigger, joined with `+`:
+
+| Binding | Means |
+|---|---|
+| `key.w`, `key.num1`, `key.f5`, `key.grave` | A key (physical position, like the letters) |
+| `shift+key.num1`, `ctrl+alt+key.f` | With modifiers (shown "S1", "CA-F") |
+| `mouse.left`, `mouse.back`, `mouse.forward` | Mouse buttons, the side buttons included ("M4", "M5") |
+| `mouse.left+mouse.right` | A chord: both held, in either order |
+| `wheel.up`, `shift+wheel.down` | The wheel: a press every frame it turns |
+| `pad.south`, `pad.leftShoulder+pad.west` | Gamepad buttons and chords ("A", "LB+X"; PlayStation and Nintendo names by the pad) |
+| `axis.leftStickY+`, `axis.rightTrigger+` | A stick direction or trigger as a button (analog `value`) |
+
+The project's defaults are its `.input` asset (`Assets/Input/default.input`, else the first
+`.input` file; the importer warns about duplicate ids, unknown categories, conflicts and
+browser-reserved shortcuts). Without one, games use the built-in **`mmo`** map, a World of Doug
+style keymap with 67 actions: Move Forward W (and Left + Right Mouse), Back S, Turn A / D, Strafe
+Q / E, Jump Space, Autorun \` (and Mouse Button 4), Sit X; Tab / Shift+Tab nearest / previous enemy,
+Shift+G nearest friend, F1 self, F2–F5 party 1–4, Ctrl+F set focus, F target focus, G last target;
+action bar 1 on 1 … 0 - =, bar 2 on Shift+1 … Shift+=, Shift+wheel pages; Character C, Bags B, Quest
+Log L, Spellbook P, Map M, Social O, Professions K, Talents N, Game Menu Esc; chat Enter, reply R, /;
+zoom wheel or Home / End, rotate camera Left Mouse, mouse look Right Mouse; screenshot F9, hide UI
+Alt+Z; Close Menu Esc (menus); Boost Space and Dismount X (vehicle). On a pad the left stick moves,
+X Y B and RT cast bar 1's first four slots, LB+ and RB+ the face buttons the next eight, LB+RB+ bar 2.
+Click-to-move (`clickToMove`) is off.
+
+At runtime a `Keybinds` evaluates the map. The game UI layer has one (`world.gameUI?.keybinds`),
+updated every frame before the gameplay HUD:
+
+```swift
+let keybinds = world.gameUI!.keybinds          // or Keybinds(defaults: map) with your own update(input, dt:)
+if keybinds.wasPressed("jump") { … }
+let zoom = keybinds.value("cameraZoomIn")       // wheel notches this frame; analog strength for triggers
+keybinds.push(KeybindContext.vehicle)           // mounted: Space boosts; pop to get off
+keybinds.label("actionBar1.slot1")              // "1"; "S1", "C-2", "LB+X" (gamepad labels while the pad was used last)
+```
+
+When an input goes down, the bindings it completes in the highest active context win, the most
+specific first: Shift+1 beats 1 while Shift is held, and W still walks with Shift held when nothing
+is bound to Shift+W. The winner stays down until one of its parts is released.
+
+**Rebinding:** `keybinds.listen("jump", slot: .primary) { result in … }` waits for the next input
+of the slot's device. The key that opened the prompt is ignored until released; Esc (or the pad's
+Menu button) cancels, a plain left click cancels too, and after `listenTimeout` (6 s) it gives up.
+Modifiers held with a key are part of the binding, a modifier pressed and released alone binds
+itself, and a mouse button, pad button or trigger held while another goes down makes a chord. When
+the input is already bound in the same context the result is `.conflict` and nothing changes until
+`resolveConflict(.unbindOther | .swap | .keepBoth | .cancel)`; pass `resolution:` to decide up front.
+`assign(_:to:resolution:)` sets a binding directly; `map.conflicts` lists inputs bound twice in one
+context; `reset()` / `reset("jump")` go back to the defaults.
+
+**Saving:** only the player's changes are kept (`KeybindOverrides`), so a game update's new
+defaults reach every binding the player didn't touch. `KeybindStore` writes them to this device's
+user data folder (`keybinds.json`, or `keybinds-<profile>.json` per player); `keybinds.persist(to:)`
+loads them and saves every change. `ScenePlayback` (GameRunner, exported games) does that for the
+game UI layer (`persistKeybinds(app:)`, the module's name).
+
+**Action bars** follow the keymap: the gameplay HUD writes each slot's `keybind` label from
+`actionBar<bar>.slot<n>` (an unbound slot shows none) and casts the slot when its binding is
+pressed. A layout's `keybinds` text is only the editor preview's labels now.
+
+**Standard actions** the layer answers (`GameKeybindActions`): `targetNearestEnemy` /
+`targetPreviousEnemy` (tab-targeting from the camera), `targetSelf`, `targetParty1`…`4`,
+`focusTarget`, `targetFocus`, `targetLastTarget`, the HUD windows (`toggleBags`, `toggleCharacter`,
+`toggleQuestLog`, `toggleSpellbook`), `toggleUI`, and `gameMenu` (closes the top window, else
+clears the target, else opens the settings screen). `onAction` reports every press; movement,
+chat, the map, the camera and screenshots are the game's to read.
+
+**Screens:** `world.gameUI?.showKeybinds()` and `showSettings()` show the `keybinds` and `settings`
+presets (see [Builders.md](Builders.md#settings-and-keybind-screens)), run by `KeybindSettings` and
+`GameSettingsScreen`.
+
+**Web builds:** browsers keep tab and window shortcuts for themselves and never send them to the
+page: Ctrl/Cmd + W, T, N, Q, Tab, 1–9, Page Up / Down, and F11 / F12
+(`KeybindPlatform.browserReserved`). Rebinding rejects them there and the importer warns about them.
+Other Ctrl / Cmd shortcuts and F-keys the game binds are the game's: the web player cancels the
+browser's default for them (find, save page, reload…); unbound ones keep their browser meaning. The
+side mouse buttons don't navigate the tab's history.
+
+MCP: `input.bindings.get`, `input.bindings.set` (bindings with a conflict `resolution`, new or
+removed actions, categories, click-to-move; `scope: "player"` changes the running game's map like
+the screen does) and `input.bindings.reset` (`preset: mmo | empty`, or one `action`).
+
+Tests: `KeybindTests` (text and labels, the mmo map, conflicts and swaps, overrides saved and
+loaded, modifiers, chords, the wheel, contexts, rebinding with cancel, timeout, conflicts and chords,
+action bar labels and presses, the screens with mouse, keyboard and gamepad), `KeybindToolsTests`
+(the MCP tools), `WebInputMappingTests` (browser shortcuts, side buttons).

@@ -4,6 +4,7 @@ import WASIFoundation
 import Foundation
 #endif
 import EngineAssets
+import EngineAudio
 import EngineBackends
 import EngineCore
 import EngineGraphics
@@ -60,12 +61,74 @@ public final class GameUILayer {
             if let gameplayHUD, gameplayHUD !== oldValue {
                 gameplayHUD.attach(self)
                 gameplayHUD.input = gameplayHUD.input ?? input
+                gameplayHUD.keybinds = gameplayHUD.keybinds ?? keybinds
             }
         }
     }
     public var automaticGameplayHUD = true
-    /// Key presses for the HUD's action bar keybinds (hosts with input set it).
+    /// The input the keymap reads (hosts with input set it).
     public var input: Input? { didSet { gameplayHUD?.input = input } }
+
+    /// The player's keymap (ACRO_NEEDS 29): the project's `.input` asset (`AssetDatabase.inputMap()`)
+    /// or, without one, the MMO default map, with the player's overrides once a host calls
+    /// `persistKeybinds(app:)`. Updated every frame from `input` before the gameplay HUD, which
+    /// labels and casts the action bars from it; `keybindActions` handles the standard actions
+    /// (targeting, windows, toggle UI); game code reads the rest (`keybinds.wasPressed("jump")`).
+    public var keybinds: Keybinds {
+        if let made = madeKeybinds { return made }
+        let made = Keybinds(defaults: assets()?.inputMap() ?? .mmo)
+        madeKeybinds = made
+        return made
+    }
+    private var madeKeybinds: Keybinds?
+    /// Answers the standard keybind actions (see `GameKeybindActions`); nil turns that off.
+    public lazy var keybindActions: GameKeybindActions? = GameKeybindActions(layer: self)
+    /// The keybind screen while it is open (`showKeybinds`).
+    public private(set) var keybindSettings: KeybindSettings?
+    /// The settings screen while it is open (`showSettings`).
+    public private(set) var settingsScreen: GameSettingsScreen?
+    /// Where the settings screen saves (nil: not saved).
+    public var settingsStore: SettingsStore<GameSettings>?
+
+    /// Loads the player's keybind overrides from this device's user data folder (`KeybindStore`)
+    /// and saves their changes there from now on.
+    public func persistKeybinds(app: String, profile: String = "") {
+        keybinds.persist(to: KeybindStore(app: app, profile: profile))
+    }
+
+    /// Shows the keybind screen (the `keybinds` preset, or `layout` when given) on top of
+    /// everything, with focus. Esc, Done or the gamepad's B (when not rebinding) closes it.
+    @discardableResult
+    public func showKeybinds(layout: String? = nil, order: Int = 1000) -> KeybindSettings {
+        if let open = keybindSettings { return open }
+        let view: UIBuildView = layout.flatMap { show($0, order: order, focus: true) } ?? show(UIBuild.keybinds, order: order, focus: true)
+        let screen = KeybindSettings(keybinds: keybinds, view: view)
+        screen.input = input
+        screen.onClose = { [weak self, weak view] in
+            guard let self else { return }
+            keybindSettings = nil
+            if let view { hide(view) }
+            settingsScreen?.view.focusStartWidget()
+        }
+        keybindSettings = screen
+        return screen
+    }
+
+    /// Shows the settings screen (the `settings` preset, or `layout`) with focus; its Key
+    /// Bindings button opens the keybind screen above it.
+    @discardableResult
+    public func showSettings(layout: String? = nil, order: Int = 900, audio: AudioSystem? = nil) -> GameSettingsScreen {
+        if let open = settingsScreen { return open }
+        let view: UIBuildView = layout.flatMap { show($0, order: order, focus: true) } ?? show(UIBuild.settings, order: order, focus: true)
+        let screen = GameSettingsScreen(view: view, layer: self, store: settingsStore, audio: audio)
+        screen.onClose = { [weak self, weak view] in
+            guard let self else { return }
+            settingsScreen = nil
+            if let view { hide(view) }
+        }
+        settingsScreen = screen
+        return screen
+    }
 
     private weak var world: World?
     private var players: [Entity: Player] = [:]
@@ -274,13 +337,26 @@ public final class GameUILayer {
             players[entity] = nil
         }
         sortIfNeeded()
+        if let input {
+            // An open settings screen turns on the menu context (exclusive: gameplay keys stop).
+            let menuOpen = keybindSettings != nil || settingsScreen != nil
+            if menuOpen != keybinds.activeContexts.contains(KeybindContext.ui) {
+                if menuOpen { keybinds.push(KeybindContext.ui) } else { keybinds.pop(KeybindContext.ui) }
+            }
+            keybinds.update(input, dt: Double(world.time.delta))
+            settingsScreen?.update()
+            keybindSettings?.update()
+            keybindActions?.update()
+        }
         updateGameplayHUD()
     }
 
     /// Makes the gameplay HUD when a layout needs one, and updates it.
     func updateGameplayHUD() {
         if gameplayHUD == nil, automaticGameplayHUD, let world, views.contains(where: { $0.build.widgets.contains { $0.type.isHUD } }) {
-            gameplayHUD = GameplayHUD(world: world)
+            let hud = GameplayHUD(world: world)
+            hud.keybinds = keybinds
+            gameplayHUD = hud
         }
         gameplayHUD?.update()
     }

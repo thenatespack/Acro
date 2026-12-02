@@ -16,7 +16,9 @@ import Foundation
 /// `MMOHUD_UNITS=200` puts 200 mobs in the field (nameplates; default 50) and prints the HUD's
 /// CPU time per frame (the gameplay HUD's update with the nameplate pass, and the UI's layout
 /// and paint) every second; run with ENGINE_SCREENSHOT for the per-pass GPU times.
-/// `MMOHUD_SCALE=1.25` sets the UI scale.
+/// `MMOHUD_SCALE=1.25` sets the UI scale. `MMOHUD_KEYBINDS=1` opens the keybind screen over it
+/// (ACRO_NEEDS 29; `=listen` waits for a key for Jump, `=gamepad` shows the gamepad tab,
+/// `=conflict` binds B to Jump too so the warnings show); `MMOHUD_SETTINGS=1` opens the settings screen.
 final class MMOHUDScene: DemoScene {
     static let name = "mmohud"
     static let summary = "MMO HUD kit: unit frames, party, cast bars, auras, action bars with cooldown sweeps, nameplates, bags and tooltips"
@@ -71,7 +73,14 @@ final class MMOHUDScene: DemoScene {
         hud.openWindow("bags")
         // The axe's tooltip (compared to the equipped sword) stays open for the screenshot.
         let axe = world.get(Inventory.self, for: showcase.player)?.containers.first?.slots.firstIndex { $0?.item == "greatAxe" } ?? 0
-        if env["MMOHUD_TOOLTIP"] != "0" { hud.openWindow("bags")?.pinnedTooltip = ("bagGrid", axe) }
+        if env["MMOHUD_TOOLTIP"] != "0", env["MMOHUD_KEYBINDS"] == nil, env["MMOHUD_SETTINGS"] == nil { hud.openWindow("bags")?.pinnedTooltip = ("bagGrid", axe) }
+        if env["MMOHUD_SETTINGS"] == "1" { layer.showSettings() }
+        if let mode = env["MMOHUD_KEYBINDS"], mode != "0" {
+            if mode == "conflict" { layer.keybinds.assign(.key(.b), to: KeybindRef("jump", .secondary), resolution: .keepBoth) }
+            let screen = layer.showKeybinds()
+            if mode == "gamepad" { screen.view.onEvent?(UIBuildEvent(name: "keybinds.gamepad", widget: "keybindsTabGamepad")) }
+            if mode == "listen" { screen.listen("jump", column: 1) }
+        }
     }
 
     func camera(orbitEye: Vec3, target: Vec3) -> ViewCamera {
