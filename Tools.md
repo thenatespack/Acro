@@ -2620,6 +2620,69 @@ Not done:
 - Area effects (AoE abilities, chained effects) still hit out-of-phase units; only unit-targeted
   casts check phase. Vendors don't check phase.
 
+### MMO HUD and UI kit (`.ui` HUD widgets, `GameplayHUD`, ACRO_NEEDS item 27)
+
+Eleven `.ui` widget types (action bar, cast bar, unit frame, unit grid, aura row, item grid,
+virtualized list / table, combat text, nameplates, dialog, roll popups) that show structured values
+by `bind` (dotted paths), draw in one pass each, show rich tooltips and drag between every layout
+on screen. `GameplayHUD` fills the HUD keys from a world every frame (offline, or a network
+client's mirrors acting through `NetGameplayClient`) and answers the events: casting, targeting,
+inventory, loot, rolls, vendors, the quest and combat logs, windows, dialogs. The game UI layer
+makes one by itself; GameRunner `--connect`, `NetPlayerGame` and editor network play register their
+client (and the first two now show `.ui` layouts at all). Presets `mmoHud` + seven windows; UI tab
+palette group with icons, forms and a key menu; binding warnings; `uiLayout.*` docs. See
+docs/Builders.md "MMO HUD kit" and docs/Gameplay.md "HUD bindings". Tests `MMOHudTests`,
+`MMOHudToolsTests`. Demo scene `mmohud` (screenshots and numbers below).
+
+Measured (release `Demo --scene mmohud`, Metal, Apple M5, 1280x720 points at 2x = 2560x1440, 4x
+MSAA, screenshot runs of 300 frames; another agent's Docker build was running, so numbers are
+noisy). CPU per frame: the gameplay HUD's update (every key the layouts read, the nameplate pass
+included) 0.47-0.89 ms with 50 mobs (54 plates) and 0.77-1.34 ms with 200 mobs (134 plates in
+view of 205 units); the UI's layout 0.05-0.11 ms and paint 0.9-2.5 ms (50) / 1.4-2.5 ms (200) for
+the whole HUD with the bags open. GPU: the UI is drawn in the window ("scene") pass, so its cost is that pass with and
+without the UI (`MMOHUD_UI=0`): 6.68-6.94 vs 5.21-5.28 ms with 50 mobs (+1.4-1.7 ms), 7.03-7.29 vs
+5.42 ms with 200 mobs (+1.6-1.9 ms). Debug test build (`MMOHudTests`): the HUD update with 60
+plates 0.5-1.0 ms; a 1,000-row list draws 15 rows and as many draw items as a 20-row list.
+Its debug times are slow and say little: scrolling to new rows ~27 ms per frame (laying out new
+rows' text unoptimized), appending a row (setting and comparing the whole 1,000-row value) ~20 ms;
+there is no release number for the list on its own. Setting big list values every frame compares
+them whole (no diffing or append API yet).
+
+Not done:
+- **Screenshots come from the Demo app** (`Demo --scene mmohud`, Metal, 2x backing), not from the
+  editor or GameRunner: the scripted fight (a cast at the screenshot frame, the bags open, a pinned
+  tooltip) is code (`MMOHUDShowcase`); no SampleGame scene or project files (`.ability`, item table)
+  ship with the HUD, so GameRunner has nothing to show it with yet. The networked path is covered by
+  unit tests of the binder and the hosts compile with it, but no test runs the HUD against a live
+  `NetGameplayClient` end to end.
+- **What a network client sees is what is replicated:** avatars replicate `Health` and `Target`,
+  so other units' power bars and levels need `VisibleStats` in their `Replicated` list; the
+  player's own action bars fill from a replicated `Caster`, else the layout's sample slots that
+  name loadable abilities, else `setActionBar`. Action bar contents are in memory (not saved per
+  character).
+- **Keybinds** are labels parsed into keys (`1`…`0`, `-`, `=`, letters, `S` for Shift) and polled
+  from the layer's `Input`; there is no remapping (item 29) and no modifier other than Shift.
+- **Icons:** without an `icon` image a slot shows a colored tile with initials (the showcase has no
+  icon textures). No icon atlas or batching across textures.
+- **Layering:** a tooltip and a drag's ghost are drawn by the layout that owns the widget, so a
+  window shown above it can cover them. Windows can't be dragged or resized and their positions
+  aren't saved. One dialog at a time (a new one cancels the old).
+- **Nameplates** aren't occluded by walls (no line-of-sight test), don't push apart in dense packs
+  and don't show auras; units are found by scanning every `Health` each frame (fine at 200, an index
+  is needed for thousands).
+- **Combat text** has no crits yet (abilities don't roll crits; the HUD marks lines whose reason
+  is "crit"), no absorb / block / parry kinds, and only shows lines about the player.
+- **Party and raid** are the minimal `LootGroup` (item 18 owns groups): no leader, subgroups,
+  role icons or range fading; raid frames show the first 40 members.
+- **Quest log** abandons and shares; accepting and turning in (with reward choices) stay in
+  dialogues. No quest markers over NPCs. The tracker is a plain list.
+- **Combat log** lines are plain text: no colored spans, links or timestamps (item 28).
+- **UI scale** is the `uiScale` value / `GameplayHUD.uiScale`; there is no settings screen yet
+  (5C menu kit). The default layout fits 1280x720 points at scale 1; at 1.25 on a 720p screen its
+  pieces collide (the buffs reach the target-of-target frame, the bags and buttons the action bars),
+  because anchored widgets don't reflow. The editor edits `tableColumns` as `key:Title:width>` text.
+- The minimap (item 30) and chat (item 28) are placeholder panels in the default layout.
+
 ## Follow-ups
 
 Connections between builders: all of the 0.15.0 list is done in 0.16.0 (`.sprite` tile sets,

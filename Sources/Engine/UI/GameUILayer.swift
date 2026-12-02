@@ -51,6 +51,22 @@ public final class GameUILayer {
     /// Values every layout on the layer reads (set with `set(_:_:)`; a layout's own `set` wins for that layout).
     public private(set) var values: [String: JSONValue] = [:]
 
+    /// The gameplay HUD filling the MMO HUD keys (UIBuildHUD.swift): made by `update` as soon as
+    /// a layout on the layer has a HUD widget (action bar, unit frame…), or set by the game.
+    /// `automaticGameplayHUD` false stops the layer making one.
+    public var gameplayHUD: GameplayHUD? {
+        didSet {
+            if gameplayHUD !== oldValue { oldValue?.detach() }
+            if let gameplayHUD, gameplayHUD !== oldValue {
+                gameplayHUD.attach(self)
+                gameplayHUD.input = gameplayHUD.input ?? input
+            }
+        }
+    }
+    public var automaticGameplayHUD = true
+    /// Key presses for the HUD's action bar keybinds (hosts with input set it).
+    public var input: Input? { didSet { gameplayHUD?.input = input } }
+
     private weak var world: World?
     private var players: [Entity: Player] = [:]
     /// Layouts and widgets game code put on the layer, with their order.
@@ -192,6 +208,17 @@ public final class GameUILayer {
         for view in views { view.set(key, value) }
     }
 
+    /// Sets several values at once (each layout updates once).
+    public func set(_ newValues: [String: JSONValue]) {
+        var changed: [String: JSONValue] = [:]
+        for (key, value) in newValues where values[key] != value {
+            values[key] = value
+            changed[key] = value
+        }
+        guard !changed.isEmpty else { return }
+        for view in views { view.set(changed) }
+    }
+
     public func set(_ key: String, _ value: Double) { set(key, .double(value)) }
     public func set(_ key: String, _ value: Float) { set(key, .double(Double(value))) }
     public func set(_ key: String, _ value: Int) { set(key, .int(Int64(value))) }
@@ -247,6 +274,15 @@ public final class GameUILayer {
             players[entity] = nil
         }
         sortIfNeeded()
+        updateGameplayHUD()
+    }
+
+    /// Makes the gameplay HUD when a layout needs one, and updates it.
+    func updateGameplayHUD() {
+        if gameplayHUD == nil, automaticGameplayHUD, let world, views.contains(where: { $0.build.widgets.contains { $0.type.isHUD } }) {
+            gameplayHUD = GameplayHUD(world: world)
+        }
+        gameplayHUD?.update()
     }
 
     /// Loads or updates `entity`'s layout to match its component.
