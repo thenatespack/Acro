@@ -177,6 +177,8 @@ private struct MeshBuildExpander {
         let welds = source.weldsMirror
         if welds { source.cageWeldAxes = source.mirror?.axes ?? [] }
         source.mirror = nil
+        // Its weld is used up here too, so the cage checks don't warn that it lacks a mirror.
+        if source.shape == .cage { source.weld = nil }
         source.repetition = nil
         let below = (children[i] ?? []).flatMap { subtree($0) }
         let repetition = build.parts[i].repetition
