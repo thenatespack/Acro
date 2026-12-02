@@ -345,7 +345,8 @@ public final class AccountService: @unchecked Sendable {
 
     /// Adds a realm, or changes the one with that name. Returns its id.
     @discardableResult
-    public func upsertRealm(name: String, addresses: [String], healthURL: String? = nil, capacity: Int = 0, open: Bool = true) throws -> Int {
+    public func upsertRealm(name: String, addresses: [String], healthURL: String? = nil, capacity: Int = 0, open: Bool = true,
+                            worldURL: String? = nil) throws -> Int {
         guard !name.isEmpty, name.count <= 64 else { throw AuthError(400, "invalid_realm", "A realm needs a name (up to 64 characters).") }
         guard (1...NetConnectToken.maxServerAddresses).contains(addresses.count),
               addresses.reduce(1, { $0 + 1 + $1.utf8.count }) <= NetConnectToken.maxServerAddressBytes,
@@ -355,8 +356,9 @@ public final class AccountService: @unchecked Sendable {
         let json = String(decoding: try JSONEncoder().encode(addresses), as: UTF8.self)
         return try pool.with { db in
             let id = try db.query("""
-                INSERT INTO acro_realms (name, addresses, health_url, capacity, open) VALUES (\(name), \(json)::jsonb, \(healthURL), \(Int32(capacity)), \(open))
-                ON CONFLICT (name) DO UPDATE SET addresses = EXCLUDED.addresses, health_url = EXCLUDED.health_url,
+                INSERT INTO acro_realms (name, addresses, health_url, capacity, open, world_url)
+                VALUES (\(name), \(json)::jsonb, \(healthURL), \(Int32(capacity)), \(open), \(worldURL))
+                ON CONFLICT (name) DO UPDATE SET addresses = EXCLUDED.addresses, health_url = EXCLUDED.health_url, world_url = EXCLUDED.world_url,
                     capacity = CASE WHEN EXCLUDED.capacity > 0 THEN EXCLUDED.capacity ELSE acro_realms.capacity END, open = EXCLUDED.open
                 RETURNING id
                 """).first?.decode(Int32.self) ?? 0
@@ -482,19 +484,27 @@ public final class AccountService: @unchecked Sendable {
         let row = try pool.with { db in
             try db.query("""
                 SELECT c.id, c.realm_id, r.name, c.name, c.race, c.class, c.appearance::text, c.owner_key, c.last_played_at,
-                       r.addresses::text, r.status, r.population, r.capacity, r.open
+                       r.addresses::text, r.status, r.population, r.capacity, r.open, r.world_url
                 FROM acro_account_characters c JOIN acro_realms r ON r.id = c.realm_id
                 WHERE c.id = \(Int64(characterID)) AND c.account_id = \(Int64(account.accountID)) AND c.deleted_at IS NULL
-                """).first.map { row -> (AcroCharacter, String, String, Int32, Int32, Bool) in
-                    let columns = try row.decode((Int64, Int32, String, String, String, String, String, String, Date?, String, String, Int32, Int32, Bool).self)
-                    return (try Self.character(row), columns.9, columns.10, columns.11, columns.12, columns.13)
+                """).first.map { row -> (AcroCharacter, String, String, Int32, Int32, Bool, String?) in
+                    let columns = try row.decode((Int64, Int32, String, String, String, String, String, String, Date?, String, String, Int32, Int32, Bool,
+                                                  String?).self)
+                    return (try Self.character(row), columns.9, columns.10, columns.11, columns.12, columns.13, columns.14)
                 }
         }
-        guard let (character, addressesJSON, status, population, capacity, open) = row else { throw AuthError.notFound }
+        guard let (character, addressesJSON, status, population, capacity, open, worldURL) = row else { throw AuthError.notFound }
         guard open else { throw AuthError(503, "realm_closed", "\(character.realm) is closed.") }
         guard status != "offline" else { throw AuthError(503, "realm_offline", "\(character.realm) is offline. Try again soon.", retryAfter: 30) }
         guard capacity <= 0 || population < capacity else { throw AuthError(503, "realm_full", "\(character.realm) is full. Try again soon.", retryAfter: 30) }
-        let addresses = (try? JSONDecoder().decode([String].self, from: Data(addressesJSON.utf8))) ?? []
+        var addresses = (try? JSONDecoder().decode([String].self, from: Data(addressesJSON.utf8))) ?? []
+        // A multi-zone realm: the token names the zone server that owns the character now.
+        if let worldURL, !worldURL.isEmpty {
+            guard let zone = locate(owner: character.ownerKey, worldURL: worldURL) else {
+                throw AuthError(503, "realm_offline", "\(character.realm)'s zone servers aren't answering. Try again soon.", retryAfter: 10)
+            }
+            addresses = zone
+        }
         let identity = NetTokenIdentity(accountID: account.accountID, characterID: character.id, realmID: UInt32(character.realmID),
                                         ownerKey: character.ownerKey, characterName: character.name)
         let token: NetConnectToken
@@ -510,6 +520,28 @@ public final class AccountService: @unchecked Sendable {
         }
         log.info("character.selected", ["account": .int(Int(account.accountID)), "character": .int(Int(character.id)), "realm": .int(character.realmID)])
         return AcroSelection(character: character, token: token.hex, servers: addresses, expiresAt: Int(token.expireTime))
+    }
+
+    /// The addresses of the zone server owning `owner`, from the realm's world service
+    /// (`GET /v1/locate`, signed with the token key; ACRO_NEEDS 16). Nil when it doesn't answer.
+    func locate(owner: String, worldURL: String) -> [String]? {
+        let time = String(Int(Date().timeIntervalSince1970))
+        let signature = NetServiceSignature.sign(key: configuration.tokenKey, context: "acro-world-locate", message: "\(owner)|\(time)")
+        let query = "owner=\(owner.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? owner)&time=\(time)&sig=\(signature)"
+        guard let url = URL(string: (worldURL.hasSuffix("/") ? String(worldURL.dropLast()) : worldURL) + "/v1/locate?" + query) else { return nil }
+        let box = LocateBox()
+        let done = DispatchSemaphore(value: 0)
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 3
+        URLSession.shared.dataTask(with: request) { data, response, _ in
+            if (response as? HTTPURLResponse)?.statusCode == 200, let data,
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let text = json["addresses"] as? String {
+                box.set(text.split(separator: ",").map(String.init))
+            }
+            done.signal()
+        }.resume()
+        _ = done.wait(timeout: .now() + 4)
+        return box.value
     }
 
     // MARK: Bans
@@ -777,4 +809,12 @@ final class RateLimiter: @unchecked Sendable {
             return nil
         }
     }
+}
+
+/// The world service's answer, across URLSession's thread.
+final class LocateBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [String]?
+    func set(_ value: [String]) { lock.lock(); stored = value; lock.unlock() }
+    var value: [String]? { lock.lock(); defer { lock.unlock() }; return stored }
 }

@@ -399,5 +399,34 @@ import Testing
         #expect(server.world.cooldownRemaining(Self.buff, of: arrived) > 100)
         #expect(alice.gameplay.player != nil)
     }
+
+    /// The world service's HTTP answers: a signed locate for the login service, a reconnect with an
+    /// old token, dev tokens only when allowed.
+    @Test func worldServiceLocatesAndReissues() throws {
+        let w = try World2()
+        try w.store.commit(CharacterRecord(owner: "character-9", revision: 1, position: [40, 0, 0]), expectedRevision: 0, reason: "seed")
+        let service = try WorldService(configPath: w.configPath, tokenKey: Self.key, log: ServerLog(format: .json, write: { _ in }))
+        service.use(store: w.store)
+        service.markUp("west")
+        service.markUp("east")
+        let time = String(Int(Date().timeIntervalSince1970))
+        let sig = NetServiceSignature.sign(key: Self.key, context: "acro-world-locate", message: "character-9|\(time)")
+        #expect(service.response(method: "GET", path: "/v1/locate?owner=character-9&time=\(time)&sig=\(sig)").body.contains("\"zone\":\"east\""))
+        #expect(service.response(method: "GET", path: "/v1/locate?owner=character-9&time=\(time)&sig=00").status == 401)
+        #expect(service.response(method: "GET", path: "/v1/dev/token?owner=character-9").status == 404)
+        // A reconnect with a token that expired a minute ago: a fresh one for the zone owning it.
+        let identity = NetTokenIdentity(accountID: 9, characterID: 9, realmID: 1, ownerKey: "character-9", characterName: "Nine")
+        let old = try NetConnectTokenIssuer(key: Self.key, protocolID: DedicatedServerOptions.defaultTokenProtocolID)
+            .issue(clientID: 9, serverAddresses: ["x:1"], userData: identity.encoded(), validFor: 1, now: NetClock.unixTime() - 60)
+        let answer = service.response(method: "GET", path: "/v1/reconnect?token=\(old.hex)")
+        #expect(answer.status == 200 && answer.body.contains("\"zone\":\"east\""))
+        let forged = try NetConnectTokenIssuer(key: .random(), protocolID: DedicatedServerOptions.defaultTokenProtocolID)
+            .issue(clientID: 9, serverAddresses: ["x:1"], userData: identity.encoded())
+        #expect(service.response(method: "GET", path: "/v1/reconnect?token=\(forged.hex)").status == 401)
+        // While its zone is active elsewhere, presence wins over the saved position.
+        try w.store.commit(GameplayTransaction(presence: [ZonePresenceCommit(presence: ZonePresence(owner: "character-9", zone: "west", state: .active, epoch: 1),
+                                                                            expectedEpoch: 0, reason: "test")]))
+        #expect(service.locate("character-9")?.id == "west")
+    }
 }
 #endif

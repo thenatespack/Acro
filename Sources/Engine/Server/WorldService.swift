@@ -113,6 +113,12 @@ public final class WorldService {
         }
     }
 
+    /// Uses `store` for presence and characters (tests; `open` opens the database's).
+    func use(store: any ZonePresenceStore & GameplayTransactionStore & CharacterStore) { self.store = store }
+
+    /// Marks a zone up without a health check (tests, `startsServers` off).
+    func markUp(_ id: String) { zones[id]?.status = "up" }
+
     /// Serves until SIGTERM / SIGINT: starts the zones, watches them, answers HTTP, runs the hub.
     public func run() throws -> Int32 {
         ServerSignals.install()
