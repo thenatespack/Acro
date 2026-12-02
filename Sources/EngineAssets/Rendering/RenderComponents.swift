@@ -359,7 +359,8 @@ public struct SceneEnvironment: Component, Codable, Equatable, Sendable {
          "environmentIntensity": FieldHints(range: 0...16, step: 0.05, tooltip: "Scales the sky and its lighting"),
          "environmentRotation": FieldHints(range: -6.2832...6.2832, step: 0.01,
                                            tooltip: "Turns the environment map about +Y, radians (not the procedural sky)"),
-         "imageBasedLighting": FieldHints(tooltip: "Light the scene with the sky (else the hemisphere ambient)")]
+         "imageBasedLighting": FieldHints(tooltip: "Light the scene with the sky (else the hemisphere ambient)"),
+         "skyProfile": FieldHints(tooltip: "The .sky profile of the atmosphere sky (path under Assets/, or preset:<name>); empty: Earth")]
     }
     /// Hemisphere ambient: surfaces facing up get `skyColor`, facing down `groundColor`,
     /// both scaled by `ambientIntensity`. Linear RGB. Used unless the sky lights the scene.
@@ -395,13 +396,17 @@ public struct SceneEnvironment: Component, Codable, Equatable, Sendable {
     public var proceduralSky: ProceduralSky
     /// The breeze that sways materials with wind (mesh build plants; see Wind.swift).
     public var wind: Wind
+    /// The `.sky` profile `SkyMode.atmosphere` draws (a path under `Assets/`, "asset:<id>" or
+    /// "preset:<name>", see `SkyPreset`); empty: Earth's air with fair-weather clouds. `SkyVolume`s
+    /// blend zone profiles over it.
+    public var skyProfile: String
 
     public init(skyColor: Vec3 = Vec3(0.55, 0.65, 0.85), groundColor: Vec3 = Vec3(0.12, 0.1, 0.09),
                 ambientIntensity: Float = 0.3, fogColor: Vec3 = Vec3(0.62, 0.7, 0.82), fogDensity: Float = 0,
                 sky: SkyMode = .color, environmentMap: TextureHandle? = nil, environmentIntensity: Float = 1,
                 environmentRotation: Float = 0, imageBasedLighting: Bool = true, proceduralSky: ProceduralSky = ProceduralSky(),
                 fogHeightFalloff: Float = 0, fogBaseHeight: Float = 0, volumetricFog: VolumetricFog = VolumetricFog(),
-                wind: Wind = Wind()) {
+                wind: Wind = Wind(), skyProfile: String = "") {
         self.skyColor = skyColor
         self.groundColor = groundColor
         self.ambientIntensity = ambientIntensity
@@ -417,6 +422,7 @@ public struct SceneEnvironment: Component, Codable, Equatable, Sendable {
         self.fogBaseHeight = fogBaseHeight
         self.volumetricFog = volumetricFog
         self.wind = wind
+        self.skyProfile = skyProfile
     }
 
     /// Missing fields (scene files written before skies existed) take their defaults.
@@ -438,7 +444,8 @@ public struct SceneEnvironment: Component, Codable, Equatable, Sendable {
             fogHeightFalloff: try c.decodeIfPresent(Float.self, forKey: .fogHeightFalloff) ?? d.fogHeightFalloff,
             fogBaseHeight: try c.decodeIfPresent(Float.self, forKey: .fogBaseHeight) ?? d.fogBaseHeight,
             volumetricFog: try c.decodeIfPresent(VolumetricFog.self, forKey: .volumetricFog) ?? d.volumetricFog,
-            wind: try c.decodeIfPresent(Wind.self, forKey: .wind) ?? d.wind)
+            wind: try c.decodeIfPresent(Wind.self, forKey: .wind) ?? d.wind,
+            skyProfile: try c.decodeIfPresent(String.self, forKey: .skyProfile) ?? d.skyProfile)
     }
 }
 
@@ -502,6 +509,11 @@ public enum SkyMode: String, Codable, CaseIterable, Sendable {
     /// `SceneEnvironment.environmentMap`, an equirectangular HDR image (`.color` applies until
     /// it is available).
     case map
+    /// A physically based atmosphere with volumetric clouds, sun, moon and stars
+    /// (`SceneEnvironment.skyProfile`, a `.sky` file; `TimeOfDay` moves the sun). Lights the scene
+    /// like the other skies, adds aerial perspective (haze) over distant surfaces, and its clouds
+    /// shadow the ground.
+    case atmosphere
 }
 
 /// An analytic sky (`SkyMode.procedural`): a gradient from `horizonColor` to `zenithColor`,

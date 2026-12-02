@@ -36,12 +36,14 @@ public struct NetGameplayServices: OptionSet, Sendable, Hashable, Codable {
     public static let quests = NetGameplayServices(rawValue: 1 << 5)
     /// Chat, friends, groups, guilds, channels, mail (ACRO_NEEDS 18).
     public static let social = NetGameplayServices(rawValue: 1 << 6)
-    public static let all: NetGameplayServices = [.abilities, .targeting, .inventory, .loot, .vendors, .quests, .social]
+    /// The world's clock: the server's `TimeOfDay` sent to every client (ACRO_NEEDS 23, TimeOfDayNet.swift).
+    public static let timeOfDay = NetGameplayServices(rawValue: 1 << 7)
+    public static let all: NetGameplayServices = [.abilities, .targeting, .inventory, .loot, .vendors, .quests, .social, .timeOfDay]
 
     /// The services by name ("abilities", "targeting", "inventory", "loot", "vendors", "quests", "social").
     public static let names: [(String, NetGameplayServices)] = [
         ("abilities", .abilities), ("targeting", .targeting), ("inventory", .inventory), ("loot", .loot), ("vendors", .vendors), ("quests", .quests),
-        ("social", .social),
+        ("social", .social), ("timeOfDay", .timeOfDay),
     ]
 
     /// The names of the services in this set.
@@ -158,6 +160,8 @@ public final class NetGameplayServer {
     public let vendors: NetVendorServer?
     public let quests: NetQuestServer?
     public let social: NetSocialServer?
+    /// Sends the world's clock (nil without the `.timeOfDay` service).
+    public let timeOfDay: NetTimeOfDayServer?
     /// The social hub this server made (nil when it joined another's bus, or runs no social service).
     public var socialHub: SocialHub? { social == nil ? nil : world.social.hub }
     /// The services running.
@@ -206,6 +210,7 @@ public final class NetGameplayServer {
         } else {
             social = nil
         }
+        timeOfDay = services.contains(.timeOfDay) ? NetTimeOfDayServer(messages: messages, world: world) : nil
         configuration.didCreate?(self)
     }
 
@@ -221,6 +226,7 @@ public final class NetGameplayServer {
         vendors?.update()
         quests?.update()
         social?.update()
+        timeOfDay?.update(time: Double(monotonicNanoseconds()) * 1e-9)
     }
 
     /// Faction languages from the world's faction table: friendly factions understand each other
@@ -316,6 +322,8 @@ public final class NetGameplayClient {
     public let vendors: NetVendorClient?
     public let quests: NetQuestClient?
     public let social: NetSocialClient?
+    /// Follows the server's clock (nil without the `.timeOfDay` service).
+    public let timeOfDay: NetTimeOfDayClient?
 
     /// The player entity the server assigned (nil: none yet).
     public private(set) var playerID: EntityID?
@@ -338,6 +346,7 @@ public final class NetGameplayClient {
         vendors = services.contains(.vendors) ? NetVendorClient(messages: messages, world: world) : nil
         quests = services.contains(.quests) ? NetQuestClient(messages: messages, world: world) : nil
         social = services.contains(.social) ? NetSocialClient(messages: messages, world: world) : nil
+        timeOfDay = services.contains(.timeOfDay) ? NetTimeOfDayClient(messages: messages, world: world) : nil
         messages.on(NetPlayerAssignment.self) { [unowned self] assignment in
             playerID = assignment.entity
             resolvePlayer()
@@ -357,6 +366,7 @@ public final class NetGameplayClient {
     public func update() {
         resolvePlayer()
         targets?.update()
+        timeOfDay?.update()
     }
 
     private func resolvePlayer() {

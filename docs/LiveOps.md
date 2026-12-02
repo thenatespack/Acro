@@ -99,7 +99,7 @@ targets are in `Scripts/liveops/prometheus/prometheus.yml` (the proof's ports; l
 `acro_accounts.role` (auth migration 3): `player` (default), `moderator`, `gm`, `admin`. Each can do
 what the ones below can. Set with `AcroLoginServer role set <email> <role>` (there is no API to change
 roles: an admin with shell access does it). The account service seals the role into every connect
-token's identity (`NetTokenIdentity.role`, an optional byte after the name, so older tokens read as
+token's identity (`NetTokenIdentity.role`, an optional trailing byte after the name or the appearance, so older tokens read as
 players), so a zone server knows a GM without asking anyone. The default wiring then:
 
 - tells the social services: `world.social.isGameMaster` is true for gm and admin characters (and

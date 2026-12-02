@@ -55,8 +55,12 @@ that test component names and demo scene names don't clash between tasks.
 
 Lane: rendering. Touches `EngineRendering` (sky, fog, shadows) and a new `.sky` tab.
 
-- A physically based sky with a time-of-day cycle and raymarched clouds that cast shadows. Works
-  with the existing `VolumetricFog`. Uses a `.sky` file and `sky.*` tools.
+Shipped (ACRO_NEEDS item 23): `SkyMode.atmosphere` (Hillaire 2020 LUTs, aerial perspective, sun,
+moon, stars), volumetric clouds with temporal reprojection and cloud shadows, `TimeOfDay` replicated from
+the server, `.sky` profiles with tints by hour and `SkyVolume` zone blending, `sky.*` tools and the Sky tab.
+Notes, measurements and gaps in Tools.md ("Sky Builder, time of day and volumetric clouds"); left to do:
+aerial perspective in editor views, clouds intersecting tall geometry, a better cloud upsample, weather
+(9A).
 
 ### 4B. Replication and network debugger
 
@@ -535,6 +539,13 @@ Lane: animation. Touches the Character Builder runtime and a default `.ui` layou
 - A customizer players use in game, with body and face sliders (blend shapes), outfits
   (equipment attachments), groom and color choices. Saved through `SaveGame` and replicated in
   multiplayer.
+- **Status (2026-12-02, ACRO_NEEDS 31):** done on the item 31 branch: `CharacterAppearance`
+  (replicated) built at run time by the "appearance" system from `.race` data (8 built-in races x 2
+  body types), body and face sliders as deformations of one cached body (about 7–10 ms a change, 43–55 ms in full plate,
+  release), region-covering equipment with skinned shells, helmets hiding hair, sheathed weapons, dye;
+  the `CharacterCreator` on the account create screen; `race.*` / `appearance.*` tools. Saved as the
+  account character's appearance and sent in the connect token (not `SaveGame`). Open: authored blend
+  shapes, armor authored on the skeleton, a barber.
 
 ### 18B. Split-screen and cinematic cameras
 

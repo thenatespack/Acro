@@ -61,6 +61,9 @@ public enum EditorComponentCatalog {
         register(SceneEnvironment.self) { SceneEnvironment() }
         register(PostProcessSettings.self) { PostProcessSettings() }
         register(PostFXVolume.self) { PostFXVolume() }
+        ComponentRegistry.register(SkyVolume.self, TimeOfDay.self)
+        register(SkyVolume.self) { SkyVolume(profile: "preset:pale") }
+        register(TimeOfDay.self) { TimeOfDay() }
         register(PlanarReflection.self) { PlanarReflection() }
         register(ReflectionProbe.self) { ReflectionProbe() }
         register(IrradianceVolume.self) { IrradianceVolume() }
@@ -134,6 +137,8 @@ public enum EditorComponentCatalog {
         // Items (Gameplay/Items): a character's bags and equipment, what others see of it, items to loot.
         register(Inventory.self) { Inventory() }
         register(EquipmentVisuals.self) { EquipmentVisuals() }
+        // Characters built at run time from a race and sliders (ACRO_NEEDS 31; the "appearance" system).
+        register(CharacterAppearance.self) { CharacterAppearance() }
         register(Loot.self) { Loot() }
         register(LootDropper.self) { LootDropper(table: "Loot/Wolf.loot") }
         register(Vendor.self) { Vendor(file: "Vendors/General Goods.vendor") }
