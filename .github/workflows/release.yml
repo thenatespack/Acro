@@ -1,11 +1,14 @@
 name: Release
 
-# Builds the Acro editor for macOS, Linux and Windows and publishes them as a GitHub Release.
+# Builds the Windows editor (MSI + zip) and publishes the GitHub Release. The macOS and Linux
+# archives are built locally by Scripts/release-local.sh, which also tags the release, pushes the
+# tag and creates a draft release holding those archives; this workflow (started by the tag push)
+# adds the Windows files and SHA256SUMS.txt, sets the notes from the changelog and publishes it.
 #
 # Release: move the CHANGELOG's Unreleased entries under "## [X.Y.Z] - date" (X.Y.Z being
-# `Scripts/version.sh`), commit, then `git tag vX.Y.Z && git push origin vX.Y.Z`. The tag must
-# match the engine version. Running the workflow by hand (Actions > Release > Run workflow)
-# builds the archives as workflow artifacts without publishing anything.
+# `Scripts/version.sh`), commit, then run Scripts/release-local.sh. The tag must match the engine
+# version. Running the workflow by hand (Actions > Release > Run workflow) builds the Windows
+# archives as workflow artifacts without publishing anything.
 on:
   push:
     tags: ['v*.*.*']
@@ -67,44 +70,6 @@ jobs:
         with:
           name: release-notes
           path: notes.md
-
-  macos:
-    needs: prepare
-    runs-on: xcode-27
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Package
-        run: Scripts/package-release.sh dist
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: acro-macos
-          path: dist/*.zip
-          if-no-files-found: error
-
-  linux:
-    needs: prepare
-    runs-on: ubuntu-24.04
-    container:
-      image: swift:6.4-noble
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install dependencies
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            libvulkan-dev libglfw3-dev zlib1g-dev pkg-config glslc libasound2-dev ca-certificates
-
-      - name: Package
-        run: Scripts/package-release.sh dist
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: acro-linux
-          path: dist/*.tar.gz
-          if-no-files-found: error
 
   windows:
     needs: prepare
@@ -169,7 +134,7 @@ jobs:
 
   publish:
     if: github.ref_type == 'tag'
-    needs: [prepare, macos, linux, windows]
+    needs: [prepare, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -178,18 +143,28 @@ jobs:
         with:
           path: artifacts
 
-      - name: Create the release
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           cd artifacts
-          sha256sum acro-*/* | sed 's|  acro-[^/]*/|  |' > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-          generate=
-          grep -q '^- ' release-notes/notes.md || generate=--generate-notes
-          gh release create "$GITHUB_REF_NAME" acro-*/* SHA256SUMS.txt \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Acro $VERSION" \
-            --notes-file release-notes/notes.md \
-            --verify-tag $generate
+          # Scripts/release-local.sh creates the draft (with the macOS and Linux archives) right
+          # after pushing the tag; give it a few minutes in case this job got here first.
+          for attempt in $(seq 1 20); do
+            gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft >/dev/null 2>&1 && break
+            [ "$attempt" = 20 ] && { echo "::error::No release $GITHUB_REF_NAME. Run Scripts/release-local.sh: it builds the macOS and Linux archives and creates the draft release this job publishes."; exit 1; }
+            sleep 30
+          done
+          mkdir local
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir local --pattern 'Acro-*'
+          if ! ls local/Acro-*-macos-* >/dev/null 2>&1 || ! ls local/Acro-*-linux-* >/dev/null 2>&1; then
+            echo "::error::The draft release is missing the macOS or Linux archive (Scripts/release-local.sh uploads both)."
+            exit 1
+          fi
+          cp acro-windows/* local/
+          (cd local && sha256sum Acro-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          gh release upload "$GITHUB_REF_NAME" acro-windows/* local/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "Acro $VERSION" --notes-file release-notes/notes.md --draft=false
