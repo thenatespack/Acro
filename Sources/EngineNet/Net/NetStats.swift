@@ -65,6 +65,12 @@ public struct NetStatsReport: Codable, Equatable, Sendable {
     /// changed entities it had no room for.
     public var lastSnapshotBytes: Int?
     public var deferredEntities: Int?
+    /// Server, interest management (the network debugger): entities in the client's view,
+    /// changed entities left out under the budget since connecting, and about how many
+    /// snapshot bytes per second each component takes (see `NetRelevanceStats`).
+    public var relevantEntities: Int?
+    public var droppedByBudget: Int?
+    public var bytesPerSecondByComponent: [String: Double]?
     /// Client: how far behind the newest snapshot the world is shown, how much of it is
     /// buffered now (newest snapshot time minus render time) and in how many snapshots, frames
     /// where the buffer ran dry, and snapshots whose baseline was gone.
@@ -89,6 +95,7 @@ public struct NetStatsReport: Codable, Equatable, Sendable {
         lines.append("in \(kb(bytesInPerSecond))  out \(kb(bytesOutPerSecond)) kbit/s")
         if let lastSnapshotBytes {
             lines.append("snapshots \(snapshots)  last \(lastSnapshotBytes) B" + ((deferredEntities ?? 0) > 0 ? "  deferred \(deferredEntities!)" : ""))
+            if let relevantEntities { lines.append("relevant \(relevantEntities)  budget drops \(droppedByBudget ?? 0)") }
         } else {
             lines.append("snapshots \(snapshots)" + (entities.map { "  entities \($0)" } ?? ""))
         }

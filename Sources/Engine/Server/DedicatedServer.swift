@@ -77,6 +77,12 @@ public struct DedicatedServerOptions: Equatable, Sendable {
     public var autosaveInterval: Double = 300
     /// Snapshot payload bytes per second per client (`NetServer.bandwidthLimit`).
     public var bandwidthLimit: Int?
+    /// Interest management (`NetServer.relevance`, docs/Networking.md "Interest management"):
+    /// `--relevance <radius m>` turns it on (each client gets the entities within the radius of
+    /// its player, 20 / 10 / 5 Hz by distance); `--relevance-cell <m>` sets the grid cell (32).
+    /// Off by default: every replicated entity goes to every client.
+    public var relevanceRadius: Float?
+    public var relevanceCellSize: Float?
     public var logFormat = ServerLogFormat.json
     /// Connect tokens (docs/Server.md "Connect tokens"): the key the login service shares with
     /// the game servers (`--token-key <64 hex digits>`, or the `ACRO_TOKEN_KEY` environment
@@ -125,7 +131,7 @@ public struct DedicatedServerOptions: Equatable, Sendable {
     public static let usage = """
         [--host ::] [--port 7777] [--ws-port 7778 | --no-ws] [--wt-port 7779] [--cert <chain.pem> --key <key.pem>] [--ws-ping 15] [--tick-rate 20] [--snapshot-rate <hz>] [--max-clients 16]
         [--health-port 8080 | --no-health] [--log json|text] [--avatars] [--replicate auto|all|marked]
-        [--save-slot <name>] [--autosave <seconds>] [--bandwidth <bytes/s>] [--stats-interval <seconds>] [--duration <seconds>]
+        [--save-slot <name>] [--autosave <seconds>] [--bandwidth <bytes/s>] [--relevance <m> [--relevance-cell <m>]] [--stats-interval <seconds>] [--duration <seconds>]
         [--token-key <hex> (or ACRO_TOKEN_KEY) | --insecure-dev] [--token-protocol <id>] [--token-address <host:port>]...
         """
 
@@ -162,6 +168,8 @@ public struct DedicatedServerOptions: Equatable, Sendable {
         case "--save-slot": saveSlot = try value()
         case "--autosave": autosaveInterval = try number(flag, 0...1e9)
         case "--bandwidth": bandwidthLimit = Int(try number(flag, 100...1e9))
+        case "--relevance": relevanceRadius = Float(try number(flag, 1...1e6))
+        case "--relevance-cell": relevanceCellSize = Float(try number(flag, 1...1e6))
         case "--token-key":
             let text = try value()
             guard let key = NetKey(hex: text) else { throw ServerError("--token-key needs 64 hex digits (a 32-byte key)") }
@@ -308,6 +316,12 @@ public final class DedicatedServer {
         net.maxClients = options.maxClients
         net.sendInterval = 1 / (options.snapshotRate ?? options.tickRate)
         net.bandwidthLimit = options.bandwidthLimit
+        if options.relevanceRadius != nil || options.relevanceCellSize != nil {
+            var settings = NetRelevanceSettings()
+            if let radius = options.relevanceRadius { settings.radius = radius }
+            if let cell = options.relevanceCellSize { settings.cellSize = cell }
+            net.relevance = settings
+        }
         messages = NetServerMessages(server: net, protocolVersion: protocolVersion)
         registerMessages?(messages)
         replicatesAll = options.replication == .all || (options.replication == .auto && world.count(of: Replicated.self) == 0)
@@ -667,6 +681,10 @@ public final class DedicatedServer {
         }
         if let health = healthEndpoint { fields.append(("healthPort", .int(Int(health.port)))) }
         if let slot = options.saveSlot { fields.append(("saveSlot", .string(slot))) }
+        if let relevance = net.relevance {
+            fields.append(("relevanceRadius", .double(Double(relevance.radius))))
+            fields.append(("relevanceCell", .double(Double(relevance.cellSize))))
+        }
         return fields
     }
 
@@ -684,7 +702,8 @@ public final class DedicatedServer {
             guard let report = net.statsReport(for: client) else { continue }
             log.info("client.stats", ["client": .int(Int(client.value)), "rttMs": .double(report.rttMs ?? -1), "lossPercent": .double(report.lossPercent),
                                       "kbitOut": .double(report.bytesOutPerSecond * 8 / 1000), "kbitIn": .double(report.bytesInPerSecond * 8 / 1000),
-                                      "lastSnapshotBytes": .int(report.lastSnapshotBytes ?? 0)])
+                                      "lastSnapshotBytes": .int(report.lastSnapshotBytes ?? 0), "relevant": .int(report.relevantEntities ?? 0),
+                                      "droppedByBudget": .int(report.droppedByBudget ?? 0)])
         }
     }
 

@@ -38,7 +38,7 @@ Exported (see "Building the server" below), in its folder:
 
 ```sh
 ./run.sh [--port 7777] [--ws-port 7778 | --no-ws] [--wt-port 7779] [--cert chain.pem --key key.pem] [--tick-rate 20] [--max-clients 16] [--health-port 8080 | --no-health]
-         [--log json|text] [--avatars] [--save-slot world] [--autosave 300]
+         [--log json|text] [--avatars] [--save-slot world] [--autosave 300] [--bandwidth 6000] [--relevance 100]
 ./SampleGameServer --check-health          # exit 0 when the local /healthz answers 200
 ```
 
@@ -59,7 +59,9 @@ Flags (`DedicatedServerOptions`, the same for GameRunner `--server` and an expor
 | `--avatars` | off | A character for every client (see below) |
 | `--replicate` | auto | `auto`: the marked `Replicated` entities, or every entity with a Transform when none is marked; `all`; `marked` |
 | `--save-slot`, `--autosave` | none, 300 s | Restore `Saveable` entities from the slot at start, save every interval and on shutdown |
-| `--bandwidth` | none | `NetServer.bandwidthLimit` (snapshot bytes per second per client) |
+| `--bandwidth` | none | `NetServer.bandwidthLimit` (snapshot bytes per second per client); the priority accumulator decides what fits. About 6000 keeps a busy hub under 64 kbit/s per client with `--relevance` |
+| `--relevance` | off | Interest management (`NetServer.relevance`, docs/Networking.md "Interest management"): each client gets the replicated entities within this many meters of its player (`messages.players`, set for `--avatars`), at 20 / 10 / 5 Hz by distance, plus `Replicated.alwaysRelevant` ones and those whose `relevanceRadius` reaches it. Off: everything to everyone. Owner-only components (`Attributes`, `Inventory`) go only to their owner either way |
+| `--relevance-cell` | 32 | The relevance grid's cell size (meters; implies `--relevance` 100 when given alone) |
 | `--stats-interval` | 60 s | How often `server.stats` is logged |
 | `--duration` | none | Stop after that many seconds (scripts, tests) |
 
@@ -163,6 +165,13 @@ A second SIGINT exits at once (status 130). Docker's default stop timeout (10 s)
   wrong protocol version, shutdown) a WebSocket client also gets a close frame with a code (4000
   timed out, 4001 kicked, 4002 update required, 1001 shutting down; docs/Networking.md "Closing")
   and its connection is closed and freed.
+- **Interest management** (`--relevance <m>`): a game sets each client's player entity
+  (`DedicatedServer.messages.players[client] = entity`, or `net.players`; `--avatars` does it) so
+  the server knows where the client is and which entities it owns, and marks big or zone-wide
+  entities with `Replicated.relevanceRadius` / `alwaysRelevant`. Typed events of the ability and
+  target servers then go only to clients near the unit (`messages.send(_:toClientsRelevantTo:)`
+  for the game's own). `client.stats` log lines carry `relevant` (entities in the client's view)
+  and `droppedByBudget`; the start line `relevanceRadius` and `relevanceCell`.
 - **Avatars** (`--avatars`): each client gets an entity with Transform, CharacterController,
   Name ("Player N") and MeshRenderer (a cube), replicated with an exact Transform, at the entity
   named `PlayerSpawn` / `SpawnPoint` / `Spawn` (else the origin), 1.5 m apart. Its client learns
