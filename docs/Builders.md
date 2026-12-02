@@ -29,6 +29,7 @@ Builder tools let people and AI agents author game content inside the Acro edito
 | [Visual Script Builder](#visual-script-builder) | `.vscript` | Game logic as node graphs, run without a game module |
 | [Ability Builder](#ability-builder) | `.ability`, `.aura` | Spells and skills: costs, cooldowns, casting, targeting, effects, auras, ranks |
 | [Loot tables and vendors](#loot-tables-and-vendors) | `.loot`, `.vendor` | What mobs drop (chances, weights, counts, conditions, nesting, money) and what NPCs sell |
+| [Quests](#quests) | `.quest` | Quests: givers, objectives, prerequisites, chains, repeatables, rewards; phased NPCs |
 
 Planned builders are tracked in [Tools.md](../Tools.md).
 
@@ -747,3 +748,21 @@ There is no tab: the Inspector shows a `.loot` file's summary, its entries (nest
 Problems are warnings at import, in the Inspector and in tool results: chances outside 0-100, negative weights, counts or prices, backwards ranges, an entry giving two things, a chance inside a pick group (only weights count there), formulas that don't parse, a table that refers to itself or isn't in the project, items missing from the file's `itemTable`, free or self-costing vendor offers, restock without stock.
 
 A `LootDropper {table}` makes a mob roll its table when it dies; a `Vendor {file}` makes an NPC sell. MCP clients use `loot.new`, `loot.get`, `loot.set`, `loot.edit` (entries by path, "1.2" inside a group), `loot.preview`, `loot.examples`, `vendor.new`, `vendor.get`, `vendor.set`, `vendor.edit`, `vendor.examples`, and while playing `loot.group`, `loot.state` and `vendor.trade`; see [MCPTools.md](MCPTools.md).
+
+## Quests
+
+A quest file (`.quest`) is one quest: its `id` (what loot entries, `Phase` components, dialogues and other quests call it; the file name when empty), texts, the NPC who gives it and the one it is turned in to (by `Name` or `Tag`), the `.dialogue` that offers it, objectives (kill, collect, gather, interact, deliver, escort, reach, use item, custom event), prerequisites (quests done, level, classes, factions, flags, a stat formula), the next quest of a chain, repeatable / daily, and rewards (experience, money, items, a choice of items, reputation, a `.loot` roll, flags). Every key is optional and files list only what differs from the defaults:
+
+```json
+{"id": "peltsForIlsa", "title": "Pelts for Ilsa", "giver": "Ranger Ilsa", "prerequisites": ["wolfCull"], "next": "brannsDelivery",
+ "objectives": [{"type": "collect", "item": "wolfPelt", "count": 4, "keep": true}],
+ "rewards": {"xp": 300, "choices": [{"item": "copperSword"}, {"item": "buckler"}]}}
+```
+
+The format, per-player state, phasing, dialogue links and networking are in [Gameplay.md](Gameplay.md#quests-objectives-and-per-player-phasing-acro_needs-12).
+
+There is no tab: `quest.open` selects the file and the Inspector shows its summary, objectives, requirements and rewards, warnings and a **Preview** button (the chain through prerequisites and next with its total experience and money, each collect objective's quest drops with the kills expected, and where every NPC, creature and area name it uses is in the open scene, phased ones marked). Edit it with the tools or as JSON.
+
+Problems are warnings at import, in the Inspector and in tool results: no objectives, counts below 1, an objective missing its target, item or area, items missing from its `itemTable`, a formula that doesn't parse, next or prerequisite quests no file defines, two files with one id, a reward choice of one item, a dialogue without `quest.accept` / `quest.turnIn` nodes for it; `quest.preview` adds names not found in the open scene and collect objectives no `.loot` table drops for the quest.
+
+MCP clients use `quest.new`, `quest.get`, `quest.set`, `quest.edit` (fields, rewards, objectives by index), `quest.open`, `quest.preview`, `quest.examples` (a three-step chain, errands, an escort, a daily) and while playing `quest.state` (a player's log, statuses and events; accept, abandon, turn in, share, fire an event, set a flag, interact); see [MCPTools.md](MCPTools.md).

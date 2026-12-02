@@ -327,7 +327,7 @@ extension World {
         switch definition.targeting.type {
         case .unit, .friendlyUnit:
             guard let target else { return (.noTarget, "") }
-            guard isAlive(target) else { return (.invalidTarget, "the target doesn't exist") }
+            guard isAlive(target), isVisible(target, toPlayer: caster) else { return (.invalidTarget, "the target doesn't exist") }
             guard isLivingUnit(target) else { return (damageable(target) == nil ? .invalidTarget : .targetDead, "") }
             if definition.targeting.type == .unit, !isHostile(caster, target) { return (.invalidTarget, "not an enemy") }
             if definition.targeting.type == .friendlyUnit, !isFriendly(caster, target) { return (.invalidTarget, "not a friend") }

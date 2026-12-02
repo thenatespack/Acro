@@ -397,6 +397,7 @@ public final class AssetInspectorView {
                 if let widgets = module.inspector?(inspection) { content.addChildren(widgets) }
             }
             if let widgets = lootInspectorWidgets(session: session, asset: id, note: { [unowned self] in note($0) }) { content.addChildren(widgets) }
+            if let widgets = questInspectorWidgets(session: session, asset: id, note: { [unowned self] in note($0) }) { content.addChildren(widgets) }
             if let module = EditorBuilderRegistry.module(forFile: id, in: session) {
                 let popOut = Button("Open in Pop-Out", name: "assetOpenPopOut") { [unowned session] in
                     session.run(AssetOpenPopOutCommand.self, .init(asset: AssetReference(id)))

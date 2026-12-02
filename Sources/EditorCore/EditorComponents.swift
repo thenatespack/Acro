@@ -141,6 +141,8 @@ public enum EditorComponentCatalog {
         register(MobBehavior.self) { MobBehavior() }
         register(Spawner.self) { Spawner(SpawnerDefinition(count: 3)) }
         register(EncounterArea.self) { EncounterArea() }
+        // Quests (Gameplay/Quests): an entity only some players see (per-player phasing).
+        register(Phase.self) { Phase(quest: "wolfCull", state: .turnedIn) }
         ComponentRegistry.register(VisualScript.self)
         register(VisualScript.self) { VisualScript() }
         // Visual scripts list component fields from the same defaults Add Component uses.
