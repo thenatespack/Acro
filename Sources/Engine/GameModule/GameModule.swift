@@ -64,7 +64,8 @@ import EngineUI
 // editor (`icon(_:for:)`; modules without them get the editor's fallback icon); 1.3 the world
 // for networked runs (`networkedWorld(_:)`, `GameRunner --server` / `--connect`); 1.4 scene
 // switching from game code (`GameContext.loadScene(_:)`); 1.5 the scripts entry point
-// (`GameModuleABI.scriptsEntryPoint`, below).
+// (`GameModuleABI.scriptsEntryPoint`, below); 1.6 typed network messages for networked runs and
+// dedicated servers (`netMessages(protocolVersion:server:client:)`).
 //
 // ## Scripts without registration
 //
@@ -112,7 +113,7 @@ public enum GameModuleABI {
     @inlinable public static var version: Int32 { 1 }
     /// Optional additions within the major version (see "Versions" above); recorded in
     /// `GameModule.abiMinorVersion` by `register`, compiled into the module like `version`.
-    @inlinable public static var minorVersion: Int32 { 5 }
+    @inlinable public static var minorVersion: Int32 { 6 }
     /// The generated entry point that registers the target's `Script` types (ABI 1.5, see
     /// "Scripts without registration" above). Optional, called after `entryPoint`.
     public static let scriptsEntryPoint = "acro_scripts_v1"
@@ -168,6 +169,14 @@ public final class GameModule {
     public private(set) var restoreState: (@MainActor (Data?) -> Void)?
     /// Fills the world a networked run starts from. Set with `networkedWorld(_:)`.
     public private(set) var populateNetworkedWorld: (@MainActor (World) -> Void)?
+    /// The protocol version of the module's typed network messages (`netMessages`); clients
+    /// with another one are told to update. nil: the module declared none (hosts use 1).
+    public private(set) var netProtocolVersion: UInt32?
+    /// Registers the module's typed message handlers on a server (`NetServerMessages.on`,
+    /// `.register`). Set with `netMessages(protocolVersion:server:client:)`.
+    public private(set) var registerServerMessages: (@MainActor (NetServerMessages) -> Void)?
+    /// The same on a client (`NetClientMessages.on`).
+    public private(set) var registerClientMessages: (@MainActor (NetClientMessages) -> Void)?
 
     public init() {}
 
@@ -196,6 +205,21 @@ public final class GameModule {
     /// (without any, every entity with a Transform is replicated). Used when no scene file is given.
     public func networkedWorld(_ populate: @escaping @MainActor (World) -> Void) {
         populateNetworkedWorld = populate
+    }
+
+    /// The module's typed network messages (NetMessages.swift; ABI 1.6). A dedicated server
+    /// (`GameRunner --server`, an exported server) makes one `NetServerMessages` with
+    /// `protocolVersion` and passes it to `server` to register handlers (`on(_:)`,
+    /// `register(_:)` for `NetRequest`s); clients (`GameRunner --connect`) make a
+    /// `NetClientMessages` with the same version and pass it to `client`. Bump the version
+    /// whenever a message type changes shape: clients with another one are told to update.
+    /// Handlers can reach the server's world through `context.server.world`, and a running
+    /// `DedicatedServer` through `DedicatedServer.current`.
+    public func netMessages(protocolVersion: UInt32 = 1, server: (@MainActor (NetServerMessages) -> Void)? = nil,
+                            client: (@MainActor (NetClientMessages) -> Void)? = nil) {
+        netProtocolVersion = protocolVersion
+        registerServerMessages = server
+        registerClientMessages = client
     }
 
     /// Registers a component type, created with `make` by the editor's Add Component. Give it

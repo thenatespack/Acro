@@ -138,6 +138,8 @@ extension GameExporter {
         var environment: [String: String] = ["PLAYER": player, "PRODUCT": playerTarget, "NAME": options.name,
                                              "FLAGS": buildFlags.joined(separator: " "),
                                              "STRIP": options.configuration == .release ? "1" : "0"]
+        // A server builds the engine headless (no Vulkan or GLFW: the null graphics backend).
+        if options.server { environment["ENGINE_HEADLESS"] = "1" }
         #if !os(Windows)
         // Output files get the host user's ids instead of root's (no POSIX ids on Windows).
         environment["HOST_IDS"] = "\(getuid()):\(getgid())"

@@ -13,9 +13,11 @@ import Foundation
 // fails; `--mcp` serves the scene headless to an MCP client for agent playtesting (Playtest.swift).
 
 let usage = """
-    Usage: GameRunner <target | module.dylib> [scene.json] [--package <folder>] [--no-build] [--backend metal|vulkan]
-           GameRunner <target | module.dylib> [scene.json] --server [--port 7777] [--host ::]
-           GameRunner <target | module.dylib> [scene.json] --connect <host:port> [--headless]
+    Usage: GameRunner <target | module.dylib> [scene.json] [--package <folder>] [--no-build] [--backend metal|vulkan|null]
+           GameRunner <target | module.dylib> [scene.json] --server [--port 7777] [--host ::] [--tick-rate 20] [--health-port 8080 | --no-health]
+                      [--log text|json] [--avatars] [--max-clients 16] [--snapshot-rate <hz>] [--save-slot <name>] [--autosave <s>]
+                      [--stats-interval <s>] [--bandwidth <bytes/s>]   (a dedicated server: docs/Server.md)
+           GameRunner <target | module.dylib> [scene.json] --connect <host:port> [--headless [--bot]]
            GameRunner <target | module.dylib> --check
            GameRunner <target | module.dylib | none> [scene.json] --playtest <file.playtest.json | folder> [--playtest …] [--report <out.json>]
            GameRunner <target | module.dylib | none> <scene.json> --mcp
@@ -37,7 +39,7 @@ var build = true
 var server = false
 var connect: (host: String, port: UInt16)?
 var port: UInt16 = 7777
-var host = "0.0.0.0"
+var host = "::"
 var headless = false
 var check = false
 var duration: Double?
@@ -45,6 +47,10 @@ var replication = "auto"
 var playtests: [String] = []
 var reportPath: String?
 var mcp = false
+var bot = false
+// The dedicated server's options (DedicatedServerOptions); GameRunner logs text unless --log json.
+var serverOptions = DedicatedServerOptions()
+serverOptions.logFormat = .text
 var arguments = Array(CommandLine.arguments.dropFirst())
 @MainActor func value(_ option: String) -> String {
     guard !arguments.isEmpty else { fail("\(option) needs a value") }
@@ -59,7 +65,7 @@ while !arguments.isEmpty {
     case "--no-build":
         build = false
     case "--backend":
-        guard let name = arguments.first, let backend = GraphicsBackend(rawValue: name) else { fail("--backend needs metal or vulkan") }
+        guard let name = arguments.first, let backend = GraphicsBackend(rawValue: name) else { fail("--backend needs metal, vulkan or null") }
         arguments.removeFirst()
         config.backend = backend
     case "--server":
@@ -69,6 +75,15 @@ while !arguments.isEmpty {
         port = number
     case "--host":
         host = value("--host")
+    case "--bot":
+        bot = true
+    case "--tick-rate", "--snapshot-rate", "--max-clients", "--health-port", "--health-host", "--no-health", "--log", "--avatars",
+         "--stats-interval", "--save-slot", "--autosave", "--bandwidth":
+        do {
+            _ = try serverOptions.apply(flag: argument) { value(argument) }
+        } catch {
+            fail("\(error)")
+        }
     case "--connect":
         let address = value("--connect")
         guard let colon = address.lastIndex(of: ":"), let number = UInt16(address[address.index(after: colon)...]) else {
@@ -106,6 +121,7 @@ guard let moduleArgument = positional.first else { fail(usage) }
 let scenePath = positional.dropFirst().first
 if server && connect != nil { fail("--server and --connect exclude each other") }
 if headless && connect == nil { fail("--headless goes with --connect (--server is always headless)") }
+if bot && !headless { fail("--bot goes with --connect … --headless") }
 if (mcp || !playtests.isEmpty) && (server || connect != nil || check) { fail("--playtest and --mcp run alone (not with --server, --connect or --check)") }
 if mcp && !playtests.isEmpty { fail("--mcp and --playtest exclude each other") }
 if mcp && scenePath == nil { fail("--mcp needs a scene file") }
@@ -204,6 +220,7 @@ MainActor.assumeIsolated {
         ComponentRegistry.register(Spin.self, FieldAnimator.self, LightFlicker.self, CameraPath.self, TimelinePlayer.self, TilemapMotion.self, PathFollower.self, UILayoutPlayer.self,
                                    VisualScript.self)
         SkeletalAnimation.registerComponents()  // MeshRenderer, Skin, Animator: placed models and characters
+        PhysicsWorld.registerComponents()  // Collider, RigidBody, CharacterController (a dedicated server's avatars)
         GameplayComponents.register()  // Health, Hitbox, Hurtbox, Interactable, Door…
         CameraRig.register()
         print("Loaded \(module.name): \(module.componentNames.joined(separator: ", "))")
@@ -244,9 +261,12 @@ MainActor.assumeIsolated {
             options.headless = headless
             options.duration = duration
             options.replication = NetRunOptions.Replication(rawValue: replication) ?? .auto
+            options.bot = bot
+            serverOptions.port = port
+            serverOptions.host = host
+            options.server = serverOptions
             if server {
-                try NetRun.runServer(module: module, sceneURL: sceneURL, options: options)
-                exit(0)
+                exit(try NetRun.runServer(module: module, sceneURL: sceneURL, options: options))
             }
             if let connect, headless {
                 try NetRun.runHeadlessClient(module: module, sceneURL: sceneURL, host: connect.host, port: connect.port, options: options)

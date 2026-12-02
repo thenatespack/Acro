@@ -428,6 +428,10 @@ Card 671 (phases 4 and 6) added:
   the toolbar's Network menu. Clients only display (game input and systems run on the server).
 - **`GameRunner --server` / `--connect`** (`Sources/GameRunner/NetRun.swift`, GameModule ABI 1.3
   `networkedWorld`): a game module headless as a UDP server, and clients with a window (or `--headless`).
+  Since ACRO_NEEDS item 1 the server side is a `DedicatedServer` (docs/Server.md): a fixed 20 Hz
+  tick, `GET /healthz`, JSON logs, graceful shutdown on SIGTERM, `--avatars`, the module's typed
+  messages (`GameModule.netMessages`, ABI 1.6), and an exported Linux server with a Docker image
+  (`Editor --build-server`, `game.buildServer`).
 
 Measured (phase 6):
 
@@ -543,9 +547,11 @@ registered with `messages.register(Chat.self)`.
   random payloads, mutated and truncated valid messages, random chunk frames) plus 50,000 random
   decodes: no trap, 4,021 accepted by chance, 72,651 malformed / 18,415 unknown / 8 oversized on the
   server, and the connection still works after (1.4 s in a debug build).
-- Not done: the game module ABI has no hook for message handlers, so `GameRunner --server` and
-  editor network play don't create a `NetServerMessages` (a game builds its own server loop or
-  waits for the headless-server work); no Visual Script nodes for sending or handling messages;
+- Game modules register handlers with `GameModule.netMessages(protocolVersion:server:client:)`
+  (ABI 1.6): the dedicated server (`GameRunner --server`, exported servers; docs/Server.md) and
+  GameRunner clients create `NetServerMessages` / `NetClientMessages` with that version and pass
+  them to the module (`DedicatedServerTests.moduleRegisteredRequestIsHandledByTheHeadlessServer`).
+- Not done: editor network play doesn't create a `NetServerMessages` for the module; no Visual Script nodes for sending or handling messages;
   no auto-registration by scanning the game target (registration is one line per type); no
   per-message priority or a separate channel, so a big chunked message delays later messages
   (head-of-line blocking on the one reliable channel); no unreliable typed messages; no
