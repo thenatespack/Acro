@@ -3,7 +3,7 @@
 Gameplay building blocks that live in `EngineScene/Gameplay` (components and world API) and
 `Engine/Gameplay` (the play-mode systems `world.addGameplay` installs). Damage, hitboxes and
 interaction are described in [Tools.md](../Tools.md) ("Combat and interaction"); this page covers
-stats.
+stats and abilities.
 
 ## Stats, attributes and modifiers (ACRO_NEEDS 7)
 
@@ -186,3 +186,223 @@ breakdowns and warnings), `attributes.set` (base values, table, in combat, pool 
 (by source and/or stat), `attributes.spend` / `attributes.gain` and `attributes.newTable`. In
 edit mode the changes are undo steps; while playing they change the live world, so an agent can
 equip, buff and check numbers in a playtest. See [MCPTools.md](MCPTools.md).
+
+## Abilities, casting and auras (ACRO_NEEDS 8)
+
+Abilities are data: an `.ability` file says what casting costs, how long it takes, what it hits
+and what it does; auras (buffs and debuffs) live in the ability's file or in `.aura` files. The
+runtime casts them with cast bars, global cooldowns, cooldowns and charges, pushback, interrupts
+with school lockouts and movement cancelling casts, flies projectiles, ticks damage and healing
+over time, stacks and refreshes auras, applies diminishing returns to crowd control, runs pets,
+and writes a combat log line for everything. A server runs it authoritatively; clients predict the
+cast start and the global cooldown (see Networking below). Sources: `EngineScene/Gameplay/Abilities/`
+(`AbilityDefinition.swift` the format, `AbilityRuntime.swift` casting, `AbilityEffects.swift`,
+`Auras.swift`, `Pets.swift`, `AbilityComponents.swift`, `CombatLogText.swift`),
+`EngineAssets/Assets/AbilityImporter.swift`, `EngineNet/Net/AbilityNet.swift`, the tab and tools in
+`EditorBuildersLogic/` (`AbilityWorkspace.swift`, `EditorAbilityCommands.swift`,
+`AbilityExamples.swift`), Visual Script nodes in `Engine/VisualScript/VisualScriptAbilityNodes.swift`.
+Tests: `AbilitiesTests`, `AbilityNetTests`, `AbilityToolsTests`.
+
+### The `.ability` file
+
+Every key is optional; files list only what differs from the defaults. Frost Bolt:
+
+```json
+{
+  "name": "Frost Bolt",
+  "school": "frost",
+  "cost": [{"pool": "mana", "amount": 20}],
+  "castTime": 1.5,
+  "range": 30,
+  "targeting": {"type": "unit"},
+  "projectile": {"speed": 20},
+  "effects": [
+    {"type": "damage", "amount": 30, "formula": "amount + spellPower * 0.8"},
+    {"type": "applyAura", "aura": "chilled"}
+  ],
+  "auras": [
+    {"id": "chilled", "name": "Chilled", "duration": 8, "harmful": true, "dispelType": "magic",
+     "crowdControl": "slow", "modifiers": [{"stat": "moveSpeed", "kind": "percent", "value": -50}]}
+  ],
+  "ranks": [{"level": 10, "cost": [{"pool": "mana", "amount": 30}], "amounts": [45]}]
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `name`, `description`, `icon` | | Shown in tools, logs and UI |
+| `school` | `physical` | Damage school of its damage effects (a `Health` resistance / damage type), what an interrupt locks out, and what silence blocks (every school but physical) |
+| `cost` | none | `[{pool, amount, percentOfMax}]`: any resource pool of the caster's `Attributes` (mana, rage, energy, comboPoints…). One object instead of a list is accepted |
+| `cooldown` | 0 | Seconds before it can be cast again; with `charges` > 1 the time to regain one charge |
+| `charges` | 1 | Uses that recharge one at a time |
+| `gcdCategory`, `gcd` | `global`, the caster's | The global cooldown it starts and waits for; `none` (or empty) is off the GCD. `gcd` overrides the length (`Caster.globalCooldown`, 1.5 s) |
+| `castTime` | 0 | Seconds of casting (a cast bar); 0 is instant |
+| `channel`, `ticks` | 0, 1 | A channel: the effects land `ticks` times, evenly over `channel` seconds |
+| `range`, `minRange` | 30, 0 | Meters to the target or aimed point (0 range: no limit) |
+| `targeting` | `{type: unit}` | `type`: `self`, `unit` (an enemy), `friendlyUnit` (yourself when none is given), `ground` (an aimed point, `radius`), `cone` (`angle` degrees, `range` long), `line` (`width`, `range` long); `radius` on a unit ability splashes around the target; `maxTargets` (nearest first); `affects` enemies / allies / all |
+| `requirements` | none | Conditions; every set field must hold: `pool` or `stat` with `min` / `max` (on `caster` or `target`), `behindTarget`, `aura` (+ `missing`, `on`), `stance`, `form`, `flag` (the caster's `Caster.stance` / `.form` / `.flags`), `targetHealthBelow` (%), `message` |
+| `interruptible` | true | Interrupts can stop it |
+| `pushback` | 0.5 | Seconds each hit takes back from a cast (a channel loses that much), at most 2 per cast |
+| `castWhileMoving` | false | Moving doesn't cancel it |
+| `projectile` | none | `{speed, prefab}`: the effects fly to the target at `speed` m/s first (homing), drawn with `prefab` |
+| `effects` | none | What it does, in order (below) |
+| `auras` | none | Auras its effects (and other files) apply by `id` (below) |
+| `ranks` | none | Ranks 2, 3…: `level` needed (the `level` stat), and `cost`, `castTime`, `cooldown`, `range`, `amounts` (per effect) overrides; rank n applies ranks 2…n in order. Formulas can read `rank` |
+
+Effects (`type` plus the keys it uses; `on: caster` targets the caster instead, `chance` is a
+percentage, rolled from a seeded generator):
+
+| Type | Keys | Does |
+|---|---|---|
+| `damage` | `amount`, `formula`, `school` | Damage through `World.applyDamage` (team rules, invulnerability, `Health.resistances` of the school) |
+| `heal` | `amount`, `formula` | Heals up to max (overhealing logged) |
+| `applyAura` | `aura`, `stacks` | An aura id in this file, or a `.aura` path |
+| `resource` | `pool`, `amount`, `formula` | Gives (or with a negative amount takes) a pool's resource |
+| `knockback` | `distance` | Pushes the unit away from the caster (moves its `Transform`) |
+| `teleport` | `to`, `distance` | Moves the caster: `aim` (the ground point), `forward`, `behindTarget`, `target` |
+| `interrupt` | `lockout` (4) | Stops the target's interruptible cast and locks its school out |
+| `dispel` | `dispelType`, `count` | Removes debuffs from friends, buffs from enemies, of that dispel type (empty: any dispellable) |
+| `taunt` | `duration` | Logs a taunt and records it (`World.tauntedBy`); threat tables are item 9 |
+| `summon` | `prefab`, `duration`, `pet` | Spawns the prefab (or a plain unit) next to the caster on its team; with `pet` or a duration a `Pet` |
+| `triggerAbility` | `ability`, `rank` | Runs another ability's effects on the same target at once (no cost, cast time or cooldown; at most 8 deep) |
+
+`formula` uses the stat formula language (see Formulas above) over the caster's stats and pools'
+current amounts, plus `amount`, `rank` and `stacks`: `"comboPoints * 12"`,
+`"amount + spellPower * 0.8"`. Amounts of aura ticks are taken when the aura lands.
+
+### Auras
+
+An aura in an ability's `auras` (with an `id`) or a `.aura` file (the same keys) is a buff or
+debuff:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `duration` | 10 | Seconds (0: until removed or dispelled) |
+| `period`, `tick` | 0, none | Every `period` seconds the `tick` effects (damage, heal, resource) run, times the stacks: damage and healing over time |
+| `harmful` | true | A debuff (dispelled from friends) or a buff (dispelled from enemies) |
+| `dispelType` | none | magic, curse, poison, disease… (empty: can't be dispelled) |
+| `maxStacks` | 1 | Reapplying adds stacks up to this |
+| `refresh` | `duration` | Reapplying resets the duration (`duration`), adds it up to 130% (`pandemic`), adds it (`add`) or leaves it (`none`) |
+| `stacking` | `perCaster` | One copy per caster, or one `shared` copy whoever casts it |
+| `modifiers` | none | `[{stat, kind, value, perStack}]`: stat modifiers on the unit's `Attributes` while it is on, with the aura as their source (`aura:<key>@<id>`, labelled with its name in breakdowns); add and percent values multiply by the stacks unless `perStack` is false |
+| `crowdControl` | none | `stun` (no moving, casting or acting), `root` (no moving), `silence` (no non-physical abilities), `fear` (no acting; breaks on damage by default), `slow` (its modifiers slow) |
+| `breakOnDamage` | fear: true | Removed when the unit takes damage |
+
+Stuns, fears and silences (of spells) stop the unit's cast. Crowd control on players
+(`Caster.player`; `abilities.diminishingReturnsOnAll` for every unit) has **diminishing returns**
+per category: the 1st lasts its full duration, the 2nd half, the 3rd a quarter, the 4th is
+immune (logged as `auraImmune`), until the category's window resets 18 s after the last one ends
+(`abilities.diminishingWindow`). `world.crowdControl(on:)` lists what is on a unit, and
+`world.movementMultiplier(of:)` is what movement code should multiply speed by: 0 when stunned,
+rooted or feared, else the percent and multiply modifiers of auras on the speed stat
+(`abilities.speedStat`, `moveSpeed`): Chilled gives 0.5.
+
+### Casting
+
+```swift
+let mage = world.spawn(Transform(), Health(max: 100, team: "players"),
+                       Caster(abilities: [KnownAbility("Spells/FrostBolt.ability", rank: 2)], player: true),
+                       Attributes(table: "Data/stats.table", pools: [ResourcePool(name: "mana", maxStat: "maxMana")]))
+
+let result = world.cast("Spells/FrostBolt.ability", by: mage, target: mob)   // or aim: point for ground abilities
+if let failure = result.failure { showError(failure.message) }               // .onCooldown, .outOfRange, .notEnoughResource…
+if let bar = world.castState(of: mage) { castBar.fill = bar.progress }      // cast bars, channel bars (1 - progress)
+world.cooldownRemaining("Spells/FrostBolt.ability", of: mage)
+world.globalCooldownRemaining(of: mage)
+world.interruptCast(of: mob, by: mage, lockout: 4)
+world.cancelCast(of: mage)                                                   // escape
+world.applyAura("Spells/Chill.aura", from: mage, to: mob)                    // or "<ability path>#<aura id>"
+for aura in world.auras(on: mob) { print(aura.name, aura.remaining, aura.stacks) }
+for line in world.abilities.entries(after: lastSeen) { print(world.combatLogText(line)) }
+```
+
+`world.cast` checks, in order: the caster is alive and knows the ability at that rank (its
+`Caster.abilities`; an empty list or no `Caster` knows everything), the rank's level, crowd
+control, an active cast, the school's lockout, the GCD category, cooldown or charges, the cost,
+the target (exists, alive, enemy or friend as the targeting says, in range) and the requirements.
+On failure nothing changes. Then:
+
+- The GCD starts at once. A cast-time ability shows a cast bar (`ActiveCast`: elapsed, duration,
+  `progress`) and pays its cost and starts its cooldown when it finishes, after checking again
+  that it can pay and the target is alive and in range (plus `rangeLeeway`, 2 m). Instants and
+  channels pay and start their cooldown when they start.
+- Each hit on the caster (a `combat` hit with damage) pushes the cast back `pushback` seconds
+  (twice at most); a channel loses that much instead.
+- Moving more than `movementTolerance` (2 cm) in a frame cancels a cast unless it can be cast while
+  moving.
+- An interrupt (an `interrupt` effect or `interruptCast`) stops an interruptible cast and locks its
+  school for the lockout; stuns, fears and silences stop casts too.
+- With a `projectile` the effects land when it reaches the target (it follows a moving target).
+
+Units without a `Caster` cast with rank 1 and any ability; units without `Health` can't be targeted.
+Hostility: `Health.team` (an empty team is everyone's enemy), a pet is never hostile to its owner
+or the owner's other pets (`world.isHostile`). Units face +Z in their own space
+(`abilities.forward`, used by behind-target checks, cones, lines and knockbacks without a direction).
+
+### Pets and summons
+
+A `summon` effect with `pet` settings spawns a unit owned by the caster (`Pet`: `owner`,
+`settings` {mode assist / passive / stay, followDistance, attackRange, speed, attackAbility,
+attackDamage, attackInterval, attackSchool}, `remaining`). In assist mode it follows its owner and
+attacks the owner's target (`world.abilityTarget(of:)`: the unit the owner last cast a hostile
+unit ability at, or `setAbilityTarget`), with `attackAbility` when it has one (cast like any other)
+or a plain attack of `attackDamage` every `attackInterval` seconds. A taunt makes it attack the
+taunter. It walks straight there (no pathfinding) unless it has a `BehaviorTreeRunner`: then the
+"abilities" system points the runner's `target` at what it should attack (else its owner) and
+the tree's `chase` / `attack` / `moveTo` nodes (with navmesh) drive it. It disappears when its time
+runs out or its owner dies or is gone (`unsummon` in the log). `world.pets(of:)`, `world.petTarget(_:)`.
+
+### Combat log
+
+Every cast start and end (success, failed, interrupted, cancelled), channel tick, projectile,
+effect (damage, periodic damage, heal, periodic heal, resource, miss with a reason, knockback,
+teleport, interrupt, dispel, taunt, summon, triggered ability), aura change (applied, refreshed,
+removed, expired, dispelled, immune), cooldown, unsummon and death is a `CombatLogEntry`
+(`world.abilities.log`, 1024 kept, numbered: `entries(after:)`): kind, time, source, target,
+ability and aura (keys and names), amount, overkill / overhealing, school, stacks, duration, cast
+id, reason, killed. `world.combatLogText(_:)` writes it as a line: "Mage's Frost Bolt hits Mob for
+30 frost.", "Mob gains Chilled.".
+
+### Networking
+
+Execution is server-authoritative. `NetAbilityServer` (on a `NetServerMessages`) handles
+`CastRequest {request, ability, rank, target, aim}` from a client's player entity
+(`messages.players`) by casting with `world.cast`, and replies `CastReply` (accepted with the cast
+id, cast time and GCD, or refused with the `CastFailure`). After each world update its `update()`
+turns new log lines into events: `CastBarEvent` (start / success / failed / interrupted with the
+lockout / cancelled) and `AuraEvent` (applied / refreshed / removed, with stacks, durations, crowd
+control) to everyone, `CooldownEvent` to the caster's client, and every log line batched in one
+`CombatLogEvent`. An aura's stat modifiers reach clients with the replicated `Attributes`, health
+with `Health`.
+
+`NetAbilityClient` makes the client world a mirror (`abilities.isAuthority = false`: timers count
+down, nothing is applied). `cast(_:target:aim:)` checks the cast against the mirror (refusing at
+once what the server would refuse, without a round trip), then **predicts**: the GCD and the cast
+bar start in the same frame as the press, and the request goes out. An accepted reply keeps the
+prediction; a refused one rolls the GCD and cast bar back. The server's cast bar, interrupt,
+lockout, cooldown, aura and log events update the mirror; a predicted cast the player cancels by
+moving is cancelled on the server too.
+
+`AbilityNetTests` runs a server and a client in process with 150 ms latency each way (300 ms round
+trip): the GCD and cast bar start on the client at the press (0 ms); the server starts the cast
+183 ms later and the reply arrives after 366 ms; Frost Bolt lands 2.2 s after the press (1.5 s
+cast, 0.5 s flight) with 30 frost damage and Chilled, which the client sees with its slowed
+`moveSpeed`; a Counterspell from the mob stops the next cast on the client 199 ms after the
+server interrupted it, frost is locked out (the client refuses a new Frost Bolt locally), and a
+cast the server refuses (mana drained a moment before) is rolled back 333 ms after the press.
+
+### Tools, tab and Visual Script
+
+`ability.new` (from `ability.examples`: Frost Bolt, Corruption, Arcane Missiles, Blizzard, Cone of
+Cold, Counterspell, Hammer of Justice, Renew, Cleanse, Eviscerate, Shadowstep, Summon Water
+Elemental, Taunt), `ability.get`, `ability.set`, `ability.edit` (fields, effects, auras and
+requirements by index or id, ranks), `ability.open`, `ability.preview` (simulates casting at a target
+dummy: the combat log as a timeline, damage, healing, DPS, auras, resources spent), and `aura.new`,
+`aura.get`, `aura.set`, `aura.edit`, `aura.open` for `.aura` files. While playing: `ability.cast`,
+`ability.state` (cast bar, cooldowns, charges, GCDs, lockouts, auras, crowd control, diminishing
+returns, movement multiplier, pets) and `ability.log`. See [Builders.md](Builders.md#ability-builder)
+for the tab and [MCPTools.md](MCPTools.md).
+
+Visual Script nodes: Cast Ability, Cancel Cast, Interrupt Cast, Apply Aura, Remove Aura, Get Cast
+Bar, Get Cooldown, Has Aura, Get Crowd Control, and the events On Cast Start, On Cast End, On Aura
+Applied, On Aura Removed, On Combat Log.

@@ -27,6 +27,7 @@ Builder tools let people and AI agents author game content inside the Acro edito
 | [Timeline Builder](#timeline-builder) | `.timeline` | Cutscenes: camera moves, animation, sound, effects, fades, events |
 | [Material Builder](#material-builder) | `.material` | Node-graph surface shaders compiled for Metal and Vulkan |
 | [Visual Script Builder](#visual-script-builder) | `.vscript` | Game logic as node graphs, run without a game module |
+| [Ability Builder](#ability-builder) | `.ability`, `.aura` | Spells and skills: costs, cooldowns, casting, targeting, effects, auras, ranks |
 
 Planned builders are tracked in [Tools.md](../Tools.md).
 
@@ -713,3 +714,21 @@ Other modules register nodes with `VisualScriptNodes.register(_:)` (or `addProvi
 Editor MCP clients can use `vscript.new {template, target}` (templates: empty, spinner, mover, pickup, timer), `vscript.edit {addNodes, updateNodes, connect, disconnect, removeNodes, variables, functions, signatures, comments, actions}`, `vscript.nodes {search, pinType}` (every node type with its pins), `vscript.validate`, `vscript.get`, `vscript.set`, `vscript.attach`, `vscript.open` and `vscript.step {mode: into|over|out|continue}`. See [MCPTools.md](MCPTools.md) for schemas and parameters.
 
 Not yet: groups inside functions, and `ui.show` in built games (they have no game UI layer yet, so game code adds layouts with `world.scriptUI`).
+
+## Ability Builder
+
+Abilities (`.ability`, JSON under `Assets/`) are spells and skills as data: cost (any resource pool), cooldown and charges, global cooldown category, cast time or channel, range, targeting (self, unit, friendly unit, ground, cone, line), requirements (a pool or stat, behind the target, an aura, stance, form, flags, target health), effects (damage by school, heal, apply aura, resource change, knockback, teleport, interrupt, dispel, taunt, summon, trigger another ability), the auras it applies (duration, damage or healing over time, stacking and refresh rules, dispel type, stat modifiers, crowd control with diminishing returns) and ranks. Auras shared by several abilities can be `.aura` files of their own. Every key is optional and files list only what differs from the defaults. The format, the runtime and networking are described in [Gameplay.md](Gameplay.md#abilities-casting-and-auras-acro_needs-8).
+
+```json
+{"name": "Frost Bolt", "school": "frost", "cost": [{"pool": "mana", "amount": 20}], "castTime": 1.5, "range": 30,
+ "projectile": {"speed": 20},
+ "effects": [{"type": "damage", "amount": 30, "formula": "amount + spellPower * 0.8"}, {"type": "applyAura", "aura": "chilled"}],
+ "auras": [{"id": "chilled", "name": "Chilled", "duration": 8, "dispelType": "magic", "crowdControl": "slow",
+            "modifiers": [{"stat": "moveSpeed", "kind": "percent", "value": -50}]}]}
+```
+
+In the editor, use **New Ability** in the asset browser and double-click the file (or **Open in Ability Builder** in the inspector) to open the **Ability** tab; `.aura` files open there too. The sidebar is a form: a property grid of the ability's settings (every field, defaults included, with dropdowns for targeting, effect types, refresh and stacking rules, crowd control and modifier kinds), a **Projectile** switch with its speed and prefab, and a grid per cost, effect, requirement and aura (with its modifiers and tick effects), each with **Remove** and an **Add** button per list. Ranks are listed (edit them with `ability.edit {ranks}`). The main area is a preview: the ability cast at a target dummy 10 m away (`ability.preview`), as a combat log timeline with the damage, healing, DPS and auras it applied, plus the file's warnings. Every change is one undo step and runs the preview again.
+
+Problems are warnings at import, in the tab and in tool results: negative times, charges without a cooldown, both a cast time and a channel, an aura or ability that isn't in the file or the project, a formula that doesn't parse, an effect missing what it needs (a resource effect without a pool, a teleport behind a target on a ground ability) or setting keys its type ignores, a cone wider than 360°, a period longer than the aura, a slow without modifiers.
+
+Units cast abilities with `world.cast(path, by:target:aim:)`, the Cast Ability visual script node or `ability.cast` in play mode; the "abilities" system (`addGameplay`) runs them and reads the files again when they are reimported. Cooked games ship the files as written. MCP clients use `ability.new`, `ability.get`, `ability.set`, `ability.edit`, `ability.open`, `ability.preview`, `ability.examples`, `aura.new`, `aura.get`, `aura.set`, `aura.edit`, `aura.open`, and while playing `ability.cast`, `ability.state` and `ability.log`; see [MCPTools.md](MCPTools.md).

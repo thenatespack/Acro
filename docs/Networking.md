@@ -553,6 +553,11 @@ registered with `messages.register(Chat.self)`.
   schema hash, so forgetting to bump it after changing a message shows up as malformed
   messages); typed messages aren't in `net.stats` or the stats overlay.
 
+Abilities use them (EngineNet/Net/AbilityNet.swift, [Gameplay.md](Gameplay.md#networking)):
+`NetAbilityServer` handles `CastRequest` / `CastCancelRequest` and sends `CastReply`,
+`CastBarEvent`, `AuraEvent`, `CooldownEvent` and `CombatLogEvent`; `NetAbilityClient` predicts
+the cast start and global cooldown at the press and rolls back casts the server refuses.
+
 
 ## Phased plan (suggested cards)
 
