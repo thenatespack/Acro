@@ -17,10 +17,8 @@ import EngineAssets
 //
 // - Skin presets: `realistic` (subsurface 1, 8 mm, pores, two lobes) and `stylized` (subsurface
 //   0.35, no pores: soft, not waxy), each for skin and lips (smoother, glossier, finer creases, a
-//   rose tint of the tone). Transmission is off unless `skin.transmission` sets it: the skin
-//   shader's thickness from shadow-map comparisons (skin.glsl) lights hard-edged patches on lit
-//   skin near the terminator (seen at 0.05 already, in the studio preview and under a sun), so a
-//   preset can't turn it on until that estimate is smooth.
+//   rose tint of the tone). Realistic skin has transmission 0.25 (ears and fingers glow when lit
+//   from behind; 0.5 makes a backlit nose glow strongly red); lips and stylized skin have none.
 // - The eye look on a sphere part replaces its mesh with `MeshGeometry.eyeball`'s layout (the
 //   eye shader reads its frame from the UVs and tangents) gazing down the part's -Z, +Y up. Mirror
 //   copies are laid out again in their own right-handed frame instead of reflected, so the shader's
@@ -57,7 +55,7 @@ public struct MeshBuildSkinPreset: Equatable, Sendable {
 
     public static func of(lips: Bool, stylized: Bool) -> MeshBuildSkinPreset {
         switch (lips, stylized) {
-        case (false, false): MeshBuildSkinPreset(subsurface: 1, radius: 0.008, transmission: 0, roughness: 0.5, pores: 0.1,
+        case (false, false): MeshBuildSkinPreset(subsurface: 1, radius: 0.008, transmission: 0.25, roughness: 0.5, pores: 0.1,
                                                  poreScale: 700, sheen: 0.15)
         case (true, false): MeshBuildSkinPreset(subsurface: 1, radius: 0.006, transmission: 0, roughness: 0.4, pores: 0.06,
                                                 poreScale: 1400, sheen: 0.25)
