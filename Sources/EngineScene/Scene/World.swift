@@ -108,6 +108,30 @@ public final class World {
 
     // Systems and timing (see World+Systems.swift).
     var systems: [[SystemEntry]] = Array(repeating: [], count: SystemStage.allCases.count)
+    /// Times every system run (`run(_:)`) when set: the server profiler's per-system numbers
+    /// (ServerProfiler, MCP `server.profile`). nil (the default) costs nothing.
+    public var systemTimer: WorldSystemTimer?
+    /// The units (entities with `Health`) on a uniform XZ grid, rebuilt at most once per stage
+    /// run: aggro, social aggro, tab targeting, area abilities, dynamic respawns and encounter
+    /// areas ask it instead of scanning every unit (UnitGrid.swift).
+    public let unitGrid = UnitGrid()
+    /// Behavior tree LOD and sleep zones (BehaviorLOD.swift): trees far from players tick
+    /// less often or sleep. nil (the default): every tree ticks at its own rate.
+    public var behaviorLOD: BehaviorLODSettings?
+    /// Whether `hitStop` freezes game time. Hit stop is presentation: on a server, where one
+    /// world runs everyone's fights, every hit froze the whole zone (a server with 150 fights
+    /// ran its game time at a fraction of real time). Dedicated servers (`GameServer`, GameRunner
+    /// `--server`) turn it off; clients show it.
+    public var allowsHitStop = true
+    /// What the behavior tree LOD did on the last run of the behavior tree system.
+    public var behaviorLODStats = BehaviorLODStats()
+    /// Which animators the scene animation system poses (`AnimationPosePolicy`): `.all` (the
+    /// default), or `.gameplay` on a headless server.
+    public var animationPoses: AnimationPosePolicy = .all
+    /// The stage run in progress (0: none): `run(_:)` numbers each one, so the unit grid knows
+    /// when to rebuild.
+    package var stageRun: UInt64 = 0
+    package var stageRuns: UInt64 = 0
     var fixedAccumulator: Double = 0
     /// Timing for the frame and stage being run.
     public package(set) var time = WorldTime()

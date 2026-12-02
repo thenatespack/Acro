@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 391 tools.
+named by its id (see README › Use the editor › AI control). 392 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -66,6 +66,7 @@ optional arguments.
 | `scene` | [`scene.discardRecovery`](#scenediscardrecovery), [`scene.hierarchy`](#scenehierarchy), [`scene.listRecovery`](#scenelistrecovery), [`scene.new`](#scenenew), [`scene.open`](#sceneopen), [`scene.raycast`](#sceneraycast), [`scene.recover`](#scenerecover), [`scene.save`](#scenesave), [`scene.saveAs`](#scenesaveas) |
 | `script` | [`script.list`](#scriptlist), [`script.new`](#scriptnew), [`script.open`](#scriptopen), [`script.save`](#scriptsave) |
 | `selection` | [`selection.clear`](#selectionclear), [`selection.get`](#selectionget), [`selection.set`](#selectionset) |
+| `server` | [`server.profile`](#serverprofile) |
 | `settings` | [`settings.get`](#settingsget), [`settings.setEditor`](#settingsseteditor), [`settings.setProject`](#settingssetproject) |
 | `sfx` | [`sfx.edit`](#sfxedit), [`sfx.exportWav`](#sfxexportwav), [`sfx.get`](#sfxget), [`sfx.new`](#sfxnew), [`sfx.open`](#sfxopen), [`sfx.play`](#sfxplay), [`sfx.set`](#sfxset) |
 | `spawner` | [`spawner.get`](#spawnerget), [`spawner.new`](#spawnernew), [`spawner.preview`](#spawnerpreview), [`spawner.set`](#spawnerset) |
@@ -5949,6 +5950,28 @@ Arguments:
 
 - `entities`: [entity id]
 - `primary?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+## server
+
+### `server.profile`
+
+**Server Profile**
+
+The server profiler during network play (the same report a dedicated server serves at /profile): over the last 200 frames, the server tick's mean / p95 / max milliseconds, its phases ("simulation": the world's systems; the network's "receive", "capture", "relevance", "encode" (deltas, bandwidth budget, encoding on the job system) and "send") and every system's time per tick, slowest first; the job system's threads, clients and entities. `reset` starts a fresh window. Start network play with net.start.
+
+Arguments:
+
+- `reset?`: boolean
+
+Result:
+
+- `clients`: integer
+- `entities`: integer
+- `phases`: [{maxMs: number, meanMs: number, name: string, p95Ms: number}]
+- `systems`: [{maxMs: number, meanMs: number, name: string, p95Ms: number}]
+- `threads`: integer
+- `tick`: {maxMs: number, meanMs: number, name: string, p95Ms: number}
+- `ticks`: integer
 
 ## settings
 

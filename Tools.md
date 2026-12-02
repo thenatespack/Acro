@@ -2175,8 +2175,8 @@ Dedicated server: `--relevance <m>`, `--relevance-cell <m>`. Benchmark: `NetZone
 `NetRelevanceTests`, `EditorNetPlayTests.relevanceToolShowsWhatAClientGets`.
 Measured: 300 clients and 2,000 NPCs in one process: 46.4 kbit/s mean, 52.2 max per client (worst 1 s window 58.2) under a 6,000 B/s budget, no owner-only leak.
 Not done: distance only (no line of sight, frustum or team visibility); a 2D grid rebuilt every
-snapshot; per-client snapshot work on one thread (about 1.3 µs per client-entity pair: 67 ms per tick on a quiet Apple silicon core, up to ~165 ms with other builds running,
-for 300 clients and 2,000 NPCs, over a 20 Hz tick; item 6's job system is where it goes parallel);
+snapshot; per-client snapshot work runs on the job system since item 6 (29 ms per tick on 2 threads,
+15 ms on 10, for 300 clients and 2,000 NPCs; 64 ms on one core before), but the capture is serial;
 filtering is per component, not per field; distance bands are global (no per-entity rate);
 clients with a copy of the scene lose scene entities the server doesn't send them and get them
 back with only their replicated components, so streamed worlds need prefabs (item 19); nothing
@@ -2188,6 +2188,53 @@ its ack), so a combat log line in that window is lost to it; loot, vendor and qu
 send only to the clients concerned already (windows to the requester, roll events to the group,
 quest offers to their target), so nothing there needed scoping; the editor's network play has no players, so its clients see from
 the scene camera (or `net.relevance {viewpoint}`); no playtest covers it.
+
+### Server-scale simulation (ACRO_NEEDS item 6)
+
+Engine code, no builder. EngineNet: `NetServer.jobs` (snapshots built on the job system,
+sent in client order), `NetServer.lastTimings` (`NetServerTimings`), `ServerProfiler`
+(`ServerProfileReport`, `ServerProfileSummary`). EngineScene: `World.unitGrid` / `unitsNear`
+(`UnitGrid`), `World.behaviorLOD` (`BehaviorLODSettings`, `BehaviorLODStats`, `PlayerProximity`),
+`World.animationPoses` (`AnimationPosePolicy`), `World.allowsHitStop`, `World.systemTimer`
+(`WorldSystemTimer`), `World.asStageRun`; `EntityID._rawHashValue(seed:)`. Engine: `ZoneBenchmark`,
+`GameRunner --zone-benchmark`; `DedicatedServer.profiler`, `/healthz` `profile`, `GET /profile`.
+MCP: `server.profile {reset?}` (editor network play). See docs/Server.md "Profiling" and "Zone
+scale", docs/Networking.md "On the job system", docs/Gameplay.md "At server scale". Tests:
+`ServerScaleTests`, `EditorNetPlayTests.serverProfileToolReportsSystemsAndPhases`.
+Measured: see docs/Server.md "Zone scale" (150 players, 800 mobs, ~140 in combat: about 11 ms per
+tick on 2 threads, under 15 ms pinned to 2 CPUs in a Linux container; the 300 / 2,000 relevance run
+29 ms on 2 threads, 64 ms before).
+
+Gaps:
+- The state capture is serial (2 ms in the zone, 6 ms in the 300 / 2,000 run): on 2 threads it is
+  a third of the network's time. Gameplay systems run on the main thread one after another (the
+  staged scheduler is 7A proper); behavior trees (2.5 ms) and the mobs system (1.4 ms) lead.
+- Per-pair replication cost is lower but still dictionary-based (`[EntityID: …]` per client:
+  views, baselines, versions, priorities); a dense-index rewrite of `NetVersionedState` and the
+  client state would cut the encode phase further. Two threads gain 1.5×, not 2× (the main
+  thread waits for the slowest batch; hub clients cost most).
+- `NetAbilityServer.update` encodes the combat log once per distinct set of relevant lines:
+  15-20 ms in a tick where 100 casts land at once (the benchmark's synchronized novas); a
+  per-line encoding cache would fix it. Instant casts' events now go at `update()` instead of
+  with each request.
+- The unit grid is 2D and rebuilt per stage run (not incremental); units moved or spawned during
+  a stage are found from the next one (queries reach 2 m further to cover movement).
+- Behavior tree LOD only helps where mobs are far from players: in the benchmark's 800 m zone
+  only ~5% sleep and it saves little; on a 2 km map 19% sleep and 17% run at 2 Hz, and the
+  behavior tree system costs 15% less (2.3 vs 2.7 ms): most of its cost is per-frame steering and
+  crowd avoidance of awake mobs, not the trees. Sleeping mobs don't move at all (no "simulate in
+  bulk" catch-up).
+- Animation LOD poses only animators with `Hitbox` / `Hurtbox` targets; there is no marker for
+  other gameplay that reads bones (attachments, IK targets). No physics LOD: every character
+  controller steps every fixed step (1.4 ms for 950 in the benchmark).
+- Navigation: path replans are time-sliced (`pathRequestsPerFrame`, 48), but the benchmark's
+  flat navmesh needs ~7 queries per tick (0.06 ms), so batching and caching paths weren't
+  needed and aren't done; a dense dungeon may differ.
+- The benchmark's bots run in the server's process (and CPU quota in the container); a run with
+  150 separate client machines over real sockets hasn't been done. Its ~140 mobs in combat are
+  more than the done-when's 100 (`--map 2000` gives ~100).
+- `NetRelevanceBenchmark` ids are seeded now; with random ids, runs differed by a few tenths of
+  a kbit/s (ties sorted differently), which is still true of real servers.
 
 ### Dedicated server (`DedicatedServer`, `game.buildServer`, ACRO_NEEDS item 1)
 
