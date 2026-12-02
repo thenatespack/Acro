@@ -72,10 +72,10 @@ layout(set = 0, binding = 0, std140) uniform Frame {
     vec4 cascadeBiases;           // depth units
     vec4 shadowDepthRow;          // view depth of p: dot(xyz, p) + w
     vec4 shadowInfo;              // x: cascades, z: shadowed spots, w: shadowed points
-    vec4 shadowAtlas;             // xy: 1 / atlas size, z: PCF radius, w: tint cascades
+    vec4 shadowAtlas;             // xy: 1 / atlas size, z: tent PCF radius, w: tint cascades
     vec4 shadowTiles;             // xy: cascade tile size, zw: spot tile size (atlas coordinates)
     vec4 shadowFaces;             // xy: point face size (atlas coordinates), z: face tangent scale
-    vec4 shadowLocal;             // x: normal offset, y: depth bias (texels at the receiver)
+    vec4 shadowLocal;             // x: normal offset, y: depth bias (texels at the receiver), z: disk PCF taps, w: disk radius
     vec4 spotShadowParams[8];     // xy: tile origin, z: texel size per unit distance
     vec4 pointShadowPositions[4]; // xyz: position, w: texel size per unit distance
     vec4 pointShadowParams[4];    // xy: face block origin, depth = z + w / axis distance
