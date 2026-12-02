@@ -23,14 +23,31 @@ import Foundation
 // headless (CI).
 
 extension EditorSession {
+    /// Whether a successful call of tool `id` with `arguments` is recorded as a playtest `tool`
+    /// step: network play (net.start, net.stop, net.setConditions) and the in-play tools acting
+    /// as a network play client (`client` set).
+    static func recordsAsPlaytestTool(_ id: CommandID, _ arguments: JSON) -> Bool {
+        if [NetStartCommand.id, NetStopCommand.id, NetSetConditionsCommand.id].contains(id) { return true }
+        let clientTools: Set<String> = ["quest.state", "inventory.move", "inventory.equip", "target.set", "ability.cast", "vendor.trade"]
+        guard clientTools.contains(id.rawValue), case .object(let members) = arguments, let client = members["client"] else { return false }
+        return client != .null
+    }
+
     /// A playtest driver for this session's play mode.
     func makePlaytestDriver(name: String?, record: Bool, actions: [String: [String]] = [:]) -> PlaytestDriver {
         let target = PlaytestTarget(world: { [unowned self] in world }, input: { [unowned self] in gameInput },
                                     inputPlayer: { [unowned self] in inputPlayer }, frame: { [unowned self] in playFrame },
                                     time: { [unowned self] in playTime }, fixedStep: { [unowned self] in world.fixedTimestep },
                                     runFrames: { [unowned self] frames, dt in step(frames: frames, dt: dt) })
+        var tools = target
+        // `tool` steps: network play (net.*) and the in-play tools acting as a client.
+        tools.runTool = { [unowned self] name, arguments in
+            guard !name.hasPrefix("playtest.") else { throw CommandError.failed("a playtest step can't run \(name)") }
+            let data = try commands.run(CommandID(name), json: arguments.data())
+            return data.isEmpty ? .null : try JSONDecoder().decode(JSON.self, from: data)
+        }
         let scene = document.url.map { project?.assetPath(for: $0) ?? $0.path }
-        return PlaytestDriver(target: target, name: name, scene: scene, actions: actions, record: record)
+        return PlaytestDriver(target: tools, name: name, scene: scene, actions: actions, record: record)
     }
 
     /// The playtest session, made (not recording) when there is none.

@@ -67,6 +67,10 @@ public struct DedicatedServerOptions: Equatable, Sendable {
     public var replication = Replication.auto
     /// Give every client a character to move (`--avatars`): see `DedicatedServer.avatars`.
     public var avatars = false
+    /// Make the networked gameplay services (`NetGameplayServer`: abilities, targeting,
+    /// inventories, loot, vendors, quests) after the module's message handlers; `--no-gameplay`
+    /// turns them off (a module can also opt out or change them: `GameModule.netGameplay`).
+    public var gameplay = true
     /// Seconds between `server.stats` log lines.
     public var statsInterval: Double = 60
     /// A save slot (`--save-slot`): the world's `Saveable` entities are restored from it at
@@ -124,7 +128,7 @@ public struct DedicatedServerOptions: Equatable, Sendable {
     /// The flags `apply` understands, for usage lines.
     public static let usage = """
         [--host ::] [--port 7777] [--ws-port 7778 | --no-ws] [--wt-port 7779] [--cert <chain.pem> --key <key.pem>] [--ws-ping 15] [--tick-rate 20] [--snapshot-rate <hz>] [--max-clients 16]
-        [--health-port 8080 | --no-health] [--log json|text] [--avatars] [--replicate auto|all|marked]
+        [--health-port 8080 | --no-health] [--log json|text] [--avatars] [--no-gameplay] [--replicate auto|all|marked]
         [--save-slot <name>] [--autosave <seconds>] [--bandwidth <bytes/s>] [--stats-interval <seconds>] [--duration <seconds>]
         [--token-key <hex> (or ACRO_TOKEN_KEY) | --insecure-dev] [--token-protocol <id>] [--token-address <host:port>]...
         """
@@ -158,6 +162,7 @@ public struct DedicatedServerOptions: Equatable, Sendable {
         case "--no-health": healthPort = nil
         case "--duration": duration = try number(flag, 0.001...1e9)
         case "--avatars": avatars = true
+        case "--no-gameplay": gameplay = false
         case "--stats-interval": statsInterval = try number(flag, 0.1...1e6)
         case "--save-slot": saveSlot = try value()
         case "--autosave": autosaveInterval = try number(flag, 0...1e9)
@@ -246,6 +251,12 @@ public final class DedicatedServer {
     /// handlers here (`GameModule.netMessages`). Clients must send the same protocol version
     /// (`NetClientMessages`) or are told to update; `.connected` comes after that check.
     public let messages: NetServerMessages
+    /// The networked gameplay services (abilities, targeting, inventories, loot, vendors, quests:
+    /// EngineNet/Net/GameplayNet.swift), made after the module's handlers unless
+    /// `options.gameplay` is off or the module's configuration has no services. Updated every
+    /// tick after the messages. Its stores are save game slots `<slot>.inventories` / `<slot>.quests`
+    /// with `--save-slot`, else memory.
+    public private(set) var gameplay: NetGameplayServer?
     public let log: ServerLog
     /// The game's name (the module's) and start scene, for the log and `/healthz`.
     public let name: String
@@ -293,9 +304,13 @@ public final class DedicatedServer {
 
     /// A server for `world` (its systems already added: the module's, physics…) on `transport`.
     /// `protocolVersion` and `registerMessages` are the game's typed messages
-    /// (`GameModule.netProtocolVersion`, `registerServerMessages`).
+    /// (`GameModule.netProtocolVersion`, `registerServerMessages`); `gameplay` the networked
+    /// gameplay services it makes after them (`GameModule.gameplayServerConfiguration()`). A world
+    /// without the gameplay systems (`addGameplay`) gets them, reading tables from `assets`.
     public init(world: World, transport: any NetTransport, options: DedicatedServerOptions, name: String, scene: String? = nil,
-                log: ServerLog? = nil, protocolVersion: UInt32 = 1, registerMessages: (@MainActor (NetServerMessages) -> Void)? = nil) {
+                log: ServerLog? = nil, protocolVersion: UInt32 = 1, registerMessages: (@MainActor (NetServerMessages) -> Void)? = nil,
+                gameplay: NetGameplayServer.Configuration = NetGameplayServer.Configuration(),
+                assets: @escaping () -> AssetDatabase? = { nil }) {
         self.options = options
         self.world = world
         self.name = name
@@ -310,6 +325,23 @@ public final class DedicatedServer {
         net.bandwidthLimit = options.bandwidthLimit
         messages = NetServerMessages(server: net, protocolVersion: protocolVersion)
         registerMessages?(messages)
+        if options.gameplay && !gameplay.services.isEmpty {
+            if !world.systemNames(in: .update).contains(GameplaySystems.abilitiesSystemName) {
+                world.addGameplay(input: nil, assets: assets)
+            }
+            var stores = NetGameplayStores.memory()
+            if let slot = options.saveSlot {
+                do {
+                    stores = try .saveGames(SaveGames(app: options.saveApp), slot: slot)
+                } catch {
+                    self.log.error("gameplay.storeFailed", ["slot": .string(slot), "error": .string("\(error)"),
+                                                            "message": .string("inventories and quests are kept in memory only")])
+                }
+            }
+            if world.items.store != nil { stores.inventory = nil }
+            if world.quests.store != nil { stores.quests = nil }
+            self.gameplay = NetGameplayServer(messages: messages, world: world, stores: stores, configuration: gameplay)
+        }
         replicatesAll = options.replication == .all || (options.replication == .auto && world.count(of: Replicated.self) == 0)
         hasGround = world.count(of: Collider.self) > 0
         nextStats = options.statsInterval
@@ -416,6 +448,7 @@ public final class DedicatedServer {
         tick += 1
         net.update(time: time)
         handleEvents()
+        gameplay?.update()
         let busy = Self.monotonic() - started
         window.ticks += 1
         window.busy += busy
@@ -440,7 +473,10 @@ public final class DedicatedServer {
                 log.info("client.connected", ["client": .int(Int(client.value)), "peer": .string(address), "transport": .string(transportName(of: client)),
                                               "clients": .int(net.clients.count)])
                 if options.avatars { spawnAvatar(for: client) }
-                if let avatar = avatars[client] { messages.players[client] = avatar }
+                if let avatar = avatars[client] {
+                    messages.players[client] = avatar
+                    gameplay?.preparePlayer(avatar, owner: NetGameplayServer.ownerName(client: client, tokenClientID: net.connectToken(of: client)?.clientID))
+                }
                 for hook in onClientConnected { hook(client) }
             case .disconnected(let client, let reason):
                 clientLeft(client, reason: "\(reason)")
@@ -453,7 +489,10 @@ public final class DedicatedServer {
 
     private func clientLeft(_ client: NetClientID, reason: String) {
         let seconds = connectedAt.removeValue(forKey: client).map { time - $0 } ?? 0
-        if let avatar = avatars.removeValue(forKey: client) { world.despawn(avatar) }
+        if let avatar = avatars.removeValue(forKey: client) {
+            gameplay?.playerLeft(avatar)
+            world.despawn(avatar)
+        }
         messages.players[client] = nil
         avatarInputTime[client] = nil
         log.info("client.disconnected", ["client": .int(Int(client.value)), "reason": .string(reason), "seconds": .double(seconds),
@@ -475,7 +514,8 @@ public final class DedicatedServer {
         if !hasGround { controller.gravityScale = 0 }
         let entity = world.spawn(
             Transform(position: position), controller, Name("Player \(client.value)"), MeshRenderer(mesh: .cube),
-            Replicated(components: [Transform.componentName, CharacterController.componentName, Name.componentName, MeshRenderer.componentName],
+            Replicated(components: [Transform.componentName, CharacterController.componentName, Name.componentName, MeshRenderer.componentName]
+                           + (gameplay == nil ? [] : [Health.componentName, Target.componentName]),
                        transform: .exact))
         avatars[client] = entity
         avatarInputTime[client] = time

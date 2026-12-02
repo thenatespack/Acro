@@ -93,16 +93,19 @@ public enum TargetSetCommand: EditorCommand {
         public var target: EntityID?
         /// Set the focus target instead.
         public var focus: Bool?
-        public init(entity: EntityID, target: EntityID? = nil, focus: Bool? = nil) {
+        /// Network play: select it as this client (its player is `entity`) and wait for the server.
+        public var client: Int?
+        public init(entity: EntityID, target: EntityID? = nil, focus: Bool? = nil, client: Int? = nil) {
             self.entity = entity
             self.target = target
             self.focus = focus
+            self.client = client
         }
     }
 
     public static let id: CommandID = "target.set"
     public static let title = "Set Target"
-    public static let doc = "While playing: selects `target` (null clears) as the entity's target, or its focus target with `focus: true`, with the checks a server makes (a unit with Health, within 100 m). A hit on a child selects the unit it belongs to. Returns what target.get does."
+    public static let doc = "While playing: selects `target` (null clears) as the entity's target, or its focus target with `focus: true`, with the checks a server makes (a unit with Health, within 100 m). A hit on a child selects the unit it belongs to. Returns what target.get does (the server's). " + EditorNetPlay.clientToolDoc
     public static func isAvailable(in session: EditorSession) -> Bool { session.isPlaying }
     public static func unavailableReason(in session: EditorSession) -> String? { session.isPlaying ? nil : "Targeting runs in play mode (play.start first)" }
     public static func run(_ arguments: Arguments, in session: EditorSession) throws -> TargetResult {
@@ -110,6 +113,27 @@ public enum TargetSetCommand: EditorCommand {
         let world = session.world
         let entity = try world.require(arguments.entity)
         let unit = try arguments.target.map { try world.require($0) }
+        if let index = arguments.client {
+            let gameplay = try session.netGameplay(client: index, player: arguments.entity, title)
+            guard let targets = gameplay.targets else { throw CommandError.failed("\(title): client \(index) runs no targeting service") }
+            let clientWorld = targets.world
+            let replica = try arguments.target.map { id in
+                try clientWorld.entity(for: id).orThrow("\(title): client \(index) doesn't see \(id)")
+            }
+            var reply: TargetReply?
+            let previous = targets.onReply
+            targets.onReply = { answer in
+                previous?(answer)
+                reply = answer
+            }
+            defer { targets.onReply = previous }
+            if let failure = targets.setTarget(replica, focus: arguments.focus == true) { throw CommandError.failed("\(title): \(failure.message)") }
+            try session.awaitNetAnswer(title) { reply != nil }
+            if let reply, !reply.accepted {
+                throw CommandError.failed("\(title): the server refused it (\(reply.failure))")
+            }
+            return session.targetResult(entity)
+        }
         if let failure = world.setTarget(unit, for: entity, focus: arguments.focus == true) {
             throw CommandError.failed("\(title): \(failure.message)")
         }

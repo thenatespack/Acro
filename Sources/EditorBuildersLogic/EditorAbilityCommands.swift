@@ -751,12 +751,15 @@ public enum AbilityCastCommand: EditorCommand {
         /// The aimed point (ground abilities; the direction of cones and lines).
         public var aim: Vec3?
         public var rank: Int?
-        public init(caster: EntityID, ability: String, target: EntityID? = nil, aim: Vec3? = nil, rank: Int? = nil) {
+        /// Network play: cast as this client (its player is `caster`): a CastRequest the server checks.
+        public var client: Int?
+        public init(caster: EntityID, ability: String, target: EntityID? = nil, aim: Vec3? = nil, rank: Int? = nil, client: Int? = nil) {
             self.caster = caster
             self.ability = ability
             self.target = target
             self.aim = aim
             self.rank = rank
+            self.client = client
         }
     }
 
@@ -772,7 +775,7 @@ public enum AbilityCastCommand: EditorCommand {
 
     public static let id: CommandID = "ability.cast"
     public static let title = "Cast Ability"
-    public static let doc = "While playing: `caster` casts `ability` at `target` / `aim` through the same checks as game code (cost, cooldown, GCD, range, requirements, crowd control). Returns whether it started and why not. Step frames (play.step) to let casts finish; read the result with ability.state and ability.log."
+    public static let doc = "While playing: `caster` casts `ability` at `target` / `aim` through the same checks as game code (cost, cooldown, GCD, range, requirements, crowd control). Returns whether it started and why not. Step frames (play.step) to let casts finish; read the result with ability.state and ability.log. " + EditorNetPlay.clientToolDoc.replacingOccurrences(of: "`entity`", with: "`caster`")
     public static func isAvailable(in session: EditorSession) -> Bool { session.isPlaying }
     public static func unavailableReason(in session: EditorSession) -> String? { session.isPlaying ? nil : "Abilities run in play mode (play.start first)" }
     public static func run(_ arguments: Arguments, in session: EditorSession) throws -> Result {
@@ -780,6 +783,30 @@ public enum AbilityCastCommand: EditorCommand {
         let world = session.world
         let caster = try world.require(arguments.caster)
         let target = try arguments.target.map { try world.require($0) }
+        if let index = arguments.client {
+            let gameplay = try session.netGameplay(client: index, player: arguments.caster, title)
+            guard let abilities = gameplay.abilities else { throw CommandError.failed("\(title): client \(index) runs no ability service") }
+            let replica = try arguments.target.map { id in
+                guard let entity = abilities.world.entity(for: id) else { throw CommandError.failed("\(title): client \(index) doesn't see \(id)") }
+                return entity
+            }
+            var reply: CastReply?
+            let previous = abilities.onReply
+            abilities.onReply = { answer, ability in
+                previous?(answer, ability)
+                reply = answer
+            }
+            defer { abilities.onReply = previous }
+            let pending = abilities.pendingRequests
+            let local = abilities.cast(arguments.ability, target: replica, aim: arguments.aim, rank: arguments.rank)
+            guard abilities.pendingRequests > pending else {
+                return Result(succeeded: false, failure: local.failure?.rawValue, message: local.message, castID: 0, castTime: 0, gcd: 0)
+            }
+            try session.awaitNetAnswer(title) { reply != nil }
+            let answer = reply!
+            return Result(succeeded: answer.accepted, failure: answer.failure.isEmpty ? nil : answer.failure, message: answer.message,
+                          castID: Int(answer.castID), castTime: answer.castTime, gcd: answer.gcd)
+        }
         let result = world.cast(arguments.ability, by: caster, target: target, aim: arguments.aim, rank: arguments.rank)
         return Result(succeeded: result.succeeded, failure: result.failure?.rawValue, message: result.message, castID: result.castID,
                       castTime: result.castTime, gcd: result.gcd)

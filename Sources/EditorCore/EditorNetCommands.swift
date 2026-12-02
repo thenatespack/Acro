@@ -71,6 +71,10 @@ public struct NetPlayClientState: Codable, Equatable, Sendable {
     /// Server to client, and client to server.
     public var down: NetLinkConditions
     public var up: NetLinkConditions
+    /// Its player entity on the server (and, by the same id, in its world), once connected.
+    public var player: EntityID?
+    /// The networked gameplay services it runs ("abilities", "targeting", "inventory", "loot", "vendors", "quests").
+    public var services: [String]
 }
 
 /// Network play's state, which the net commands return.
@@ -127,14 +131,21 @@ public enum NetStartCommand: EditorCommand {
         public var duplicate: Double?
         /// "auto" (default), "all" or "marked"; see the doc.
         public var replicate: EditorNetPlay.Replication?
+        /// The server-side player entity of each client, in client order (default: the scene's
+        /// entities with an Inventory, in order, then spawned "Player N" cubes).
+        public var players: [EntityID]?
+        /// Spawn a "Player N" cube for a client that no entity is left for (default false: it has no player).
+        public var avatars: Bool?
         public init(clients: Int? = nil, latencyMs: Double? = nil, jitterMs: Double? = nil, loss: Double? = nil, duplicate: Double? = nil,
-                    replicate: EditorNetPlay.Replication? = nil) {
+                    replicate: EditorNetPlay.Replication? = nil, players: [EntityID]? = nil, avatars: Bool? = nil) {
+            self.avatars = avatars
             self.clients = clients
             self.latencyMs = latencyMs
             self.jitterMs = jitterMs
             self.loss = loss
             self.duplicate = duplicate
             self.replicate = replicate
+            self.players = players
         }
     }
 
@@ -148,6 +159,13 @@ public enum NetStartCommand: EditorCommand {
         input run on the server. `replicate`: "marked" sends entities with a Replicated component; "all" gives every \
         entity with a Transform one (Transform, MeshRenderer, Name), also ones spawned later; "auto" (default) is \
         "marked" when the scene has Replicated components, else "all". Restarts network play when it runs. \
+        Typed messages and the networked gameplay services (abilities, targeting, inventory, loot, vendors, quests) \
+        run on both sides as on a dedicated server (the game module's protocol, handlers and `netGameplay` \
+        configuration). Each client gets a player entity on the server as it connects: `players` (entity ids, in \
+        client order), else the scene's entities with an Inventory in order, else with `avatars: true` a spawned \
+        "Player N" cube (else it has none); the \
+        server adds the Inventory, Attributes, Caster, Target and Health it lacks. Tools act as a client with their \
+        `client` argument (quest.state, inventory.move, inventory.equip, target.set, ability.cast, vendor.trade). \
         Then: net.view, net.setConditions, net.stats; play.stop ends it.
         """
     public static func unavailableReason(in session: EditorSession) -> String? { nil }
@@ -156,7 +174,9 @@ public enum NetStartCommand: EditorCommand {
         guard (1...8).contains(count) else { throw CommandError.failed("`clients` must be between 1 and 8") }
         let conditions = try NetLinkConditions.validated(latencyMs: arguments.latencyMs, jitterMs: arguments.jitterMs,
                                                          loss: arguments.loss, duplicate: arguments.duplicate)
-        session.startNetPlay(clients: count, conditions: conditions, replication: arguments.replicate ?? .auto)
+        let players = try (arguments.players ?? []).map { try session.world.require($0) }
+        session.startNetPlay(clients: count, conditions: conditions, replication: arguments.replicate ?? .auto, players: players,
+                             avatars: arguments.avatars ?? false)
         return session.netPlayState
     }
 }
