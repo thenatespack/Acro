@@ -425,6 +425,57 @@ studio) and has a fixed orientation; textures are 512 px (up close below ~0.3 m 
 soft); textures are duplicated per .meshbuild file in Library (≈1 MB per texture); vertex AO only
 darkens ambient light, not direct light; AO is baked at rest pose (moving parts keep it);
 debug-build editors spend ~0.5 s per new look on first import.
+Preview light and close-ups (2026-12-01). Diagnosis of the "soft light blotches" on smooth skin
+(Realistic Human): they were the hard directional key's terminator, not image-based lighting. The preview
+and tab key was `Transform(rotation: Quat(eulerDegrees: (-55, 35, 0)))`, which points the light along
+(-0.33, -0.82, -0.47): it shone from +Z, the model's back (right, 55 degrees up). A face was lit only at
+grazing angles (N.L near 0 over the cheeks and forehead), so every few-degree undulation of the limit
+surface flipped between lit and unlit, and the ears' cast shadows ran forward down the jaw (the "strap").
+Evidence (front view at 1024 px, 3x nearest crops of the face): the patches are the same with
+`environment` studio, outdoor and flat (flat has no image-based lighting at all), the same with the key's
+shadows off, and gone with the key off (the studio map alone shades the face smoothly). A CPU model of the
+IBL pipeline (SH9 from the 64x32 reduction, the progressive 256-sample GGX prefilter into 512 → 16 px
+levels, bilinear lookups as in mesh_surface.glsl) rendering spheres with roughness 0.55, specular-only
+and diffuse-only, showed no blotches either: the only structure is a faint grid of bilinear texel
+boundaries in the second derivative, far below visibility (its highlight is a little lower than a
+2048-sample direct prefilter: the progressive lobes add like Gaussians, GGX's tails don't). So nothing
+changed in EnvironmentLighting or the shaders; the softbox edges, map resolution, half floats and normal
+precision weren't the cause. Production preview rigs avoid this the same way: model-viewer's neutral
+environment is evenly lit from all sides so nothing is lit only at grazing angles; Marmoset and Blender
+lookdev scenes use a three-point rig (key, fill, rim) around the model's front; Blender's "shadow
+terminator" settings exist because a hard light grazing a smooth-shaded surface shows its facets, and
+its documented workarounds are more geometry or larger (softer) lights; hot spots in an HDR's
+prefiltered levels (TouchDesigner, XLE) give speckles, not soft patches, and the studio map has none (its
+brightest texel is 2.8 against walls of 0.1-0.3). Fix: `MeshBuildPreviewEnvironment.keyAngles` puts the
+directional key in front on the right and high (azimuth 35, elevation 50 degrees, `towardKey`), at the
+center of the studio's key softbox (now 48 x 36 degrees, radiance 2.8), with intensity 0.9 in the studio
+(the softbox carries most of the key, as soft light; 2.2 outdoors, 1.8 flat); fill front left; the rim
+strips moved up (elevation 35 +- 20) so they light the head from behind without showing in a close-up's
+background. `spawnLights(in:)` is shared by meshBuild.preview, meshBuild.compare's scene and the Mesh
+Builder tab, and `fitShadows(in:lo:hi:)` gives the key one shadow map around the model (center, radius
+x 1.05, `cascadeCount` 1) instead of cascades over 60 m of view. Metals still reflect the softboxes
+(gold, chrome and the Gear Train's brass and steel checked); the board behind the gears now shows their
+shadows. No shared rendering code changed, so no demo scene changes.
+Sources: https://modelviewer.dev/examples/lightingandenv/ ;
+https://google.github.io/filament/Filament.html (IBL, prefiltered importance sampling) ;
+https://xlgames-inc.github.io/posts/improvedibl ;
+https://forum.derivative.ca/t/fixed-brights-dots-in-environment-light-pbr-specular/220326 ;
+https://developer.blender.org/T68920 and https://developer.blender.org/rB9c6a382 (shadow terminator) ;
+https://polycount.com/discussion/207889/marmoset-toolbag-3-i-need-suggestions-for-a-realistic-light-setup .
+Close-ups: meshBuild.preview takes `focus` (a part name or a point [x, y, z]; a point frames a 30 cm box),
+`zoom` (every view), `parts` (only those parts and their children keep their meshes: not drawn, no
+shadows, not framed), and `yaw` / `pitch` / `distance` for the perspective view (yaw 0 = from the front
+at -Z, 90 = from +X; with any of them and no `views`, the picture is that one view; its caption gives the
+angles). The near plane follows the distance, so a camera inside the model's box still sees the rest.
+`meshBuild.viewCamera {path?, yaw, pitch, distance, focus}` sets the Mesh Builder tab's camera absolutely
+in the same terms and returns it (no arguments: just returns it); each file keeps its own camera, so
+reopening a file (after another one or after Close) brings back its view, and only a file's first open
+frames it. Gaps: the tab still has no part filter or zoom-to-part button (the tool's `focus` does it); a
+`parts` filter hides the other parts' shadows too (a face close-up loses the hair's shadow on the
+forehead); the key has no area-light softness of its own (the engine's directional light is hard, so the
+softness comes from the map), and the faint band across the Realistic Human's cheek at the nose base and
+the cheek undulations under the eyes look like geometry (cage rows; not checked with the light moved); `environment` and the
+light can't be turned in the tab.
 Triplanar looks (importer version 14): look parts whose UVs were box projected (boxes, bevels,
 extrusions, wedges, sculpts and their look pieces and blend layers, sweeps, lofts, deformed
 parts) and the round shapes whose caps met the sides on a curve (spheres, hemispheres, capsules,
@@ -567,11 +618,11 @@ and an example can't ship one, so skin is plain PBR (roughness 0.5); one color p
 are separate parts sunk into the head (no per-point color or painting on cages); still no cage helpers (grid
 with holes, rings along a path, caps, or a fit that makes the limit surface pass through given points: all in
 an outside script); a grid cage's dense face rows run round the whole head (no per-region levels), hence the
-48k-triangle head; meshBuild.preview has no camera / zoom / part filter for close-ups; the Mesh Builder view
+48k-triangle head; meshBuild.preview has no camera / zoom / part filter for close-ups (added since: `focus`, `zoom`, `parts`, `yaw`, `pitch`, `distance`, and meshBuild.viewCamera for the tab); the Mesh Builder view
 resets its camera when a file is opened, Frame keeps the angles, and orbit / pan through ui.drag are relative
 with no way to set yaw, pitch and distance; camera shots of the scene show shadow-map stair steps under the
 chin and the sun can leave the face backlit; smooth skin in the studio preview shows soft light blotches that
-change with the environment (also with ao and the fit off, so not geometry; not investigated); the cage tests
+change with the environment (also with ao and the fit off; fixed 2026-12-01: the key light shone from behind, see "Preview light and close-ups"); the cage tests
 cap an example at 60k triangles, which a figure with a dense face only meets at levels 1 (fine on these dense
 cages; the fingers needed 10-point rings not to look faceted).
 Fix pass after review (hands and face not good enough): each arm is now one cage with its hand (arm rays
