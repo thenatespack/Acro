@@ -48,10 +48,17 @@ import Testing
         #expect(WebInputMapping.preventsDefault(.space, modifiers: []))
         #expect(WebInputMapping.preventsDefault(.tab, modifiers: .shift))
         #expect(WebInputMapping.preventsDefault(.down, modifiers: []))
-        #expect(!WebInputMapping.preventsDefault(.r, modifiers: .control))
-        #expect(!WebInputMapping.preventsDefault(.c, modifiers: .command))
-        #expect(!WebInputMapping.preventsDefault(.f5, modifiers: []))
-        #expect(!WebInputMapping.preventsDefault(.f12, modifiers: []))
+        #expect(!WebInputMapping.preventsDefault(.r, modifiers: .control, claimed: []))
+        #expect(!WebInputMapping.preventsDefault(.c, modifiers: .command, claimed: []))
+        #expect(!WebInputMapping.preventsDefault(.f5, modifiers: [], claimed: []))
+        #expect(!WebInputMapping.preventsDefault(.f12, modifiers: [], claimed: []))
+        // Shortcuts and F-keys the game binds (Keybinds) are the game's, unless the browser keeps them.
+        let claimed: Set<String> = ["ctrl+key.f", "key.f5", "ctrl+key.w", "key.f12"]
+        #expect(WebInputMapping.preventsDefault(.f, modifiers: .control, claimed: claimed))
+        #expect(WebInputMapping.preventsDefault(.f5, modifiers: [], claimed: claimed))
+        #expect(!WebInputMapping.preventsDefault(.w, modifiers: .control, claimed: claimed), "Ctrl+W stays the browser's")
+        #expect(!WebInputMapping.preventsDefault(.f12, modifiers: [], claimed: claimed))
+        #expect(!WebInputMapping.preventsDefault(.f, modifiers: [.control, .shift], claimed: claimed), "only the exact shortcut")
     }
 
     @Test func typedTextIsSingleCharactersWithoutShortcutModifiers() {
@@ -75,7 +82,11 @@ import Testing
         #expect(WebInputMapping.mouseButton(0) == .left)
         #expect(WebInputMapping.mouseButton(1) == .middle)
         #expect(WebInputMapping.mouseButton(2) == .right)
-        #expect(WebInputMapping.mouseButton(3) == nil)
+        #expect(WebInputMapping.mouseButton(3) == .back)
+        #expect(WebInputMapping.mouseButton(4) == .forward)
+        #expect(WebInputMapping.mouseButton(5) == nil)
+        #expect(WebInputMapping.preventsDefault(mouseButton: 3) && WebInputMapping.preventsDefault(mouseButton: 4))
+        #expect(!WebInputMapping.preventsDefault(mouseButton: 0))
         #expect(WebInputMapping.cssCursor(.hidden) == "none")
         #expect(WebInputMapping.cssCursor(.resizeHorizontal) == "ew-resize")
     }

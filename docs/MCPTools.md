@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 391 tools.
+named by its id (see README › Use the editor › AI control). 394 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -37,7 +37,7 @@ optional arguments.
 | `game` | [`game.build`](#gamebuild), [`game.buildServer`](#gamebuildserver), [`game.info`](#gameinfo), [`game.load`](#gameload), [`game.reload`](#gamereload), [`game.unload`](#gameunload) |
 | `gridMap` | [`gridMap.edit`](#gridmapedit), [`gridMap.erase`](#gridmaperase), [`gridMap.fill`](#gridmapfill), [`gridMap.get`](#gridmapget), [`gridMap.new`](#gridmapnew), [`gridMap.open`](#gridmapopen), [`gridMap.paint`](#gridmappaint), [`gridMap.set`](#gridmapset) |
 | `groom` | [`groom.apply`](#groomapply), [`groom.edit`](#groomedit), [`groom.examples`](#groomexamples), [`groom.get`](#groomget), [`groom.new`](#groomnew), [`groom.open`](#groomopen), [`groom.presets`](#groompresets), [`groom.preview`](#groompreview), [`groom.set`](#groomset) |
-| `input` | [`input.action`](#inputaction), [`input.actions`](#inputactions), [`input.clear`](#inputclear), [`input.gamepad`](#inputgamepad), [`input.inject`](#inputinject), [`input.state`](#inputstate) |
+| `input` | [`input.action`](#inputaction), [`input.actions`](#inputactions), [`input.bindings.get`](#inputbindingsget), [`input.bindings.reset`](#inputbindingsreset), [`input.bindings.set`](#inputbindingsset), [`input.clear`](#inputclear), [`input.gamepad`](#inputgamepad), [`input.inject`](#inputinject), [`input.state`](#inputstate) |
 | `interaction` | [`interaction.list`](#interactionlist), [`interaction.use`](#interactionuse) |
 | `inventory` | [`inventory.equip`](#inventoryequip), [`inventory.get`](#inventoryget), [`inventory.give`](#inventorygive), [`inventory.move`](#inventorymove), [`inventory.remove`](#inventoryremove) |
 | `item` | [`item.newTable`](#itemnewtable) |
@@ -2908,7 +2908,7 @@ Arguments:
 Result:
 
 - `actionInputPending`: integer
-- `state`: {buttons: ["left" \| "right" \| "middle"], frame: integer, gameCamera: boolean, inputPending: integer, inputSeconds: number, keys: [string (97 cases)], paused: boolean, physics: boolean, playing: boolean, reason?: string, stepped?: integer, time: number, timeScale: number}
+- `state`: {buttons: ["left" \| "right" \| "middle" \| "back" \| "forward"], frame: integer, gameCamera: boolean, inputPending: integer, inputSeconds: number, keys: [string (97 cases)], paused: boolean, physics: boolean, playing: boolean, reason?: string, stepped?: integer, time: number, timeScale: number}
 
 ### `input.actions`
 
@@ -2922,6 +2922,86 @@ Result:
 
 - `actions`: [{name: string, origin: string, sources: [string]}]
 
+### `input.bindings.get`
+
+**Get Input Bindings** · _read-only_, _idempotent_
+
+Reads the keymap: contexts, categories, every action's four bindings with its HUD label, click-to-move, conflicts (an input bound twice in one context) and warnings (bindings a browser keeps, keyboard keys in gamepad slots). scope "player" reads the running game's map and the player's overrides. The project's keymap is a .input file (default Assets/Input/default.input; without one games use the built-in "mmo" map): `contexts` [{id, name, exclusive}] (gameplay, ui (menus, exclusive: only its actions fire while a menu is open), vehicle), `categories` [{id, name}], `actions` [{id, name, category, context, primary, secondary, gamepad, gamepadSecondary, keywords}] and `clickToMove`. A binding is text: modifiers (shift, ctrl, alt, cmd), chord parts and the trigger joined with "+": "key.w", "shift+key.num1", "ctrl+key.f", "mouse.left+mouse.right", "mouse.back", "shift+wheel.down", "pad.south", "pad.leftShoulder+pad.west", "axis.leftStickY+", "axis.rightTrigger+". Keys: a…z, num0…num9, f1…f12, space, enter, escape, tab, grave, minus, equal, numpad0…numpad9, home, end, pageUp, pageDown, up, down, left, right, leftShift…; mouse: left, right, middle, back, forward; pad: south, east, west, north, leftShoulder, rightShoulder, leftStickClick, rightStickClick, dpadUp/Down/Left/Right, start, back, guide. Action bar buttons are "actionBar<1-5>.slot<1-12>": the gameplay HUD labels and casts them from these bindings. Game code: world.gameUI?.keybinds.wasPressed("jump"); the keybind screen is uiLayout.new {preset: "keybinds"} (world.gameUI?.showKeybinds() in code), the settings screen {preset: "settings"}.
+
+Arguments:
+
+- `path?`: string
+- `scope?`: string
+
+Result:
+
+- `actions`: [{category: string, context: string, gamepad?: string, gamepadSecondary?: string, id: string, label: string, longLabel: string, name: string, primary?: string, secondary?: string}]
+- `categories`: [{id: string, name: string}]
+- `changes`: [string]
+- `clickToMove`: boolean
+- `conflicts`: [string]
+- `contexts`: [{exclusive?: boolean, id: string, name?: string}]
+- `overrides?`: {bindings: object, clickToMove?: boolean}
+- `path`: string
+- `scope`: string
+- `warnings`: [string]
+
+### `input.bindings.reset`
+
+**Reset Input Bindings**
+
+Resets the keymap. scope "project" (default) writes the .input file from `preset` (mmo: the World of Doug style map with about 60 actions; empty), or puts one `action` back to the preset's bindings. scope "player" drops the running game's player overrides (all, or one `action`), like the keybind screen's Reset All / Reset Action. The project's keymap is a .input file (default Assets/Input/default.input; without one games use the built-in "mmo" map): `contexts` [{id, name, exclusive}] (gameplay, ui (menus, exclusive: only its actions fire while a menu is open), vehicle), `categories` [{id, name}], `actions` [{id, name, category, context, primary, secondary, gamepad, gamepadSecondary, keywords}] and `clickToMove`. A binding is text: modifiers (shift, ctrl, alt, cmd), chord parts and the trigger joined with "+": "key.w", "shift+key.num1", "ctrl+key.f", "mouse.left+mouse.right", "mouse.back", "shift+wheel.down", "pad.south", "pad.leftShoulder+pad.west", "axis.leftStickY+", "axis.rightTrigger+". Keys: a…z, num0…num9, f1…f12, space, enter, escape, tab, grave, minus, equal, numpad0…numpad9, home, end, pageUp, pageDown, up, down, left, right, leftShift…; mouse: left, right, middle, back, forward; pad: south, east, west, north, leftShoulder, rightShoulder, leftStickClick, rightStickClick, dpadUp/Down/Left/Right, start, back, guide. Action bar buttons are "actionBar<1-5>.slot<1-12>": the gameplay HUD labels and casts them from these bindings. Game code: world.gameUI?.keybinds.wasPressed("jump"); the keybind screen is uiLayout.new {preset: "keybinds"} (world.gameUI?.showKeybinds() in code), the settings screen {preset: "settings"}.
+
+Arguments:
+
+- `action?`: string
+- `path?`: string
+- `preset?`: string
+- `scope?`: string
+
+Result:
+
+- `actions`: [{category: string, context: string, gamepad?: string, gamepadSecondary?: string, id: string, label: string, longLabel: string, name: string, primary?: string, secondary?: string}]
+- `categories`: [{id: string, name: string}]
+- `changes`: [string]
+- `clickToMove`: boolean
+- `conflicts`: [string]
+- `contexts`: [{exclusive?: boolean, id: string, name?: string}]
+- `overrides?`: {bindings: object, clickToMove?: boolean}
+- `path`: string
+- `scope`: string
+- `warnings`: [string]
+
+### `input.bindings.set`
+
+**Set Input Bindings**
+
+Changes the keymap: `bindings` [{action, slot: primary|secondary|gamepad|gamepadSecondary, binding ("" unbinds)}] with `resolution` for inputs already bound in the same context (unbindOther, swap, keepBoth, cancel), `actions` to add or replace, `removeActions`, `categories`, `clickToMove`. scope "project" (default) writes the .input file (Input/default.input from the mmo map when the project has none) and a running game follows it; scope "player" changes the running game's map as the keybind screen would (saved as the player's overrides). Returns the map, the changes, conflicts and warnings. The project's keymap is a .input file (default Assets/Input/default.input; without one games use the built-in "mmo" map): `contexts` [{id, name, exclusive}] (gameplay, ui (menus, exclusive: only its actions fire while a menu is open), vehicle), `categories` [{id, name}], `actions` [{id, name, category, context, primary, secondary, gamepad, gamepadSecondary, keywords}] and `clickToMove`. A binding is text: modifiers (shift, ctrl, alt, cmd), chord parts and the trigger joined with "+": "key.w", "shift+key.num1", "ctrl+key.f", "mouse.left+mouse.right", "mouse.back", "shift+wheel.down", "pad.south", "pad.leftShoulder+pad.west", "axis.leftStickY+", "axis.rightTrigger+". Keys: a…z, num0…num9, f1…f12, space, enter, escape, tab, grave, minus, equal, numpad0…numpad9, home, end, pageUp, pageDown, up, down, left, right, leftShift…; mouse: left, right, middle, back, forward; pad: south, east, west, north, leftShoulder, rightShoulder, leftStickClick, rightStickClick, dpadUp/Down/Left/Right, start, back, guide. Action bar buttons are "actionBar<1-5>.slot<1-12>": the gameplay HUD labels and casts them from these bindings. Game code: world.gameUI?.keybinds.wasPressed("jump"); the keybind screen is uiLayout.new {preset: "keybinds"} (world.gameUI?.showKeybinds() in code), the settings screen {preset: "settings"}.
+
+Arguments:
+
+- `actions?`: [{category?: string, context?: string, gamepad?: string, gamepadSecondary?: string, id: string, keywords?: string, name?: string, primary?: string, secondary?: string}]
+- `bindings?`: [{action: string, binding?: string, slot?: "primary" \| "secondary" \| "gamepad" \| "gamepadSecondary"}]
+- `categories?`: [{id: string, name: string}]
+- `clickToMove?`: boolean
+- `path?`: string
+- `removeActions?`: [string]
+- `resolution?`: "unbindOther" \| "swap" \| "keepBoth" \| "cancel"
+- `scope?`: string
+
+Result:
+
+- `actions`: [{category: string, context: string, gamepad?: string, gamepadSecondary?: string, id: string, label: string, longLabel: string, name: string, primary?: string, secondary?: string}]
+- `categories`: [{id: string, name: string}]
+- `changes`: [string]
+- `clickToMove`: boolean
+- `conflicts`: [string]
+- `contexts`: [{exclusive?: boolean, id: string, name?: string}]
+- `overrides?`: {bindings: object, clickToMove?: boolean}
+- `path`: string
+- `scope`: string
+- `warnings`: [string]
+
 ### `input.clear`
 
 **Clear Input** · _idempotent_
@@ -2932,7 +3012,7 @@ Arguments: none.
 
 Result:
 
-- `buttons`: ["left" \| "right" \| "middle"]
+- `buttons`: ["left" \| "right" \| "middle" \| "back" \| "forward"]
 - `frame`: integer
 - `gameCamera`: boolean
 - `inputPending`: integer
@@ -2963,7 +3043,7 @@ Arguments:
 Result:
 
 - `actionInputPending`: integer
-- `state`: {buttons: ["left" \| "right" \| "middle"], frame: integer, gameCamera: boolean, inputPending: integer, inputSeconds: number, keys: [string (97 cases)], paused: boolean, physics: boolean, playing: boolean, reason?: string, stepped?: integer, time: number, timeScale: number}
+- `state`: {buttons: ["left" \| "right" \| "middle" \| "back" \| "forward"], frame: integer, gameCamera: boolean, inputPending: integer, inputSeconds: number, keys: [string (97 cases)], paused: boolean, physics: boolean, playing: boolean, reason?: string, stepped?: integer, time: number, timeScale: number}
 
 ### `input.inject`
 
@@ -2974,12 +3054,12 @@ Plays input into the game (play mode) over game time, after what is already sche
 Arguments:
 
 - `replace?`: boolean
-- `steps`: [{button?: "left" \| "right" \| "middle", down?: boolean, duration?: number, key?: string (97 cases), keys?: [string (97 cases)], mouseBy?: number[2], mouseTo?: number[2], scroll?: number[2], text?: string, wait?: number}]
+- `steps`: [{button?: "left" \| "right" \| "middle" \| "back" \| "forward", down?: boolean, duration?: number, key?: string (97 cases), keys?: [string (97 cases)], mouseBy?: number[2], mouseTo?: number[2], scroll?: number[2], text?: string, wait?: number}]
 
 Result:
 
 - `seconds`: number
-- `state`: {buttons: ["left" \| "right" \| "middle"], frame: integer, gameCamera: boolean, inputPending: integer, inputSeconds: number, keys: [string (97 cases)], paused: boolean, physics: boolean, playing: boolean, reason?: string, stepped?: integer, time: number, timeScale: number}
+- `state`: {buttons: ["left" \| "right" \| "middle" \| "back" \| "forward"], frame: integer, gameCamera: boolean, inputPending: integer, inputSeconds: number, keys: [string (97 cases)], paused: boolean, physics: boolean, playing: boolean, reason?: string, stepped?: integer, time: number, timeScale: number}
 
 ### `input.state`
 
@@ -2991,7 +3071,7 @@ Arguments: none.
 
 Result:
 
-- `buttons`: ["left" \| "right" \| "middle"]
+- `buttons`: ["left" \| "right" \| "middle" \| "back" \| "forward"]
 - `injectedKeys`: [string (97 cases)]
 - `keys`: [string (97 cases)]
 - `mouse`: number[2] — [x, y]
@@ -4904,7 +4984,7 @@ Arguments:
 
 Result:
 
-- `buttons`: ["left" \| "right" \| "middle"]
+- `buttons`: ["left" \| "right" \| "middle" \| "back" \| "forward"]
 - `frame`: integer
 - `gameCamera`: boolean
 - `inputPending`: integer
@@ -4930,7 +5010,7 @@ Arguments:
 
 Result:
 
-- `buttons`: ["left" \| "right" \| "middle"]
+- `buttons`: ["left" \| "right" \| "middle" \| "back" \| "forward"]
 - `frame`: integer
 - `gameCamera`: boolean
 - `inputPending`: integer
@@ -4956,7 +5036,7 @@ Arguments:
 
 Result:
 
-- `buttons`: ["left" \| "right" \| "middle"]
+- `buttons`: ["left" \| "right" \| "middle" \| "back" \| "forward"]
 - `frame`: integer
 - `gameCamera`: boolean
 - `inputPending`: integer
@@ -4980,7 +5060,7 @@ Arguments: none.
 
 Result:
 
-- `buttons`: ["left" \| "right" \| "middle"]
+- `buttons`: ["left" \| "right" \| "middle" \| "back" \| "forward"]
 - `frame`: integer
 - `gameCamera`: boolean
 - `inputPending`: integer
@@ -5009,7 +5089,7 @@ Arguments:
 
 Result:
 
-- `buttons`: ["left" \| "right" \| "middle"]
+- `buttons`: ["left" \| "right" \| "middle" \| "back" \| "forward"]
 - `frame`: integer
 - `gameCamera`: boolean
 - `inputPending`: integer
@@ -5149,7 +5229,7 @@ Arguments:
 
 Result:
 
-- `buttons`: ["left" \| "right" \| "middle"]
+- `buttons`: ["left" \| "right" \| "middle" \| "back" \| "forward"]
 - `frame`: integer
 - `gameCamera`: boolean
 - `inputPending`: integer
@@ -7582,7 +7662,7 @@ Clicks a UI element (by `path`, `label` with optional `role` / `index`, or a `po
 
 Arguments:
 
-- `button?`: "left" \| "right" \| "middle"
+- `button?`: "left" \| "right" \| "middle" \| "back" \| "forward"
 - `count?`: integer
 - `index?`: integer
 - `label?`: string
@@ -7611,7 +7691,7 @@ Drags from one UI element or point to another: press at `from`, move in `steps`,
 
 Arguments:
 
-- `button?`: "left" \| "right" \| "middle"
+- `button?`: "left" \| "right" \| "middle" \| "back" \| "forward"
 - `from`: {index?: integer, label?: string, path?: string, point?: number[2], role?: string (27 cases), viewport?: string}
 - `modifiers?`: [string]
 - `release?`: boolean
@@ -7780,7 +7860,7 @@ Changes part of a .ui file in one undoable step, in this order: removeWidgets, a
 
 Arguments:
 
-- `addWidgets?`: [{align?: "auto" \| "start" \| "center" \| "end" \| "stretch", anchor?: string (10 cases), background?: string, bind?: string, borderColor?: string, cellSize?: number, color?: string, columns?: integer, cornerRadius?: number, event?: string, filter?: string, fit?: "fit" \| "fill" \| "stretch", follow?: boolean, fontSize?: number, grow?: number, height?: number, hidden?: boolean, hide?: object, id?: string, image?: string, justify?: "start" \| "center" \| "end" \| "spaceBetween", keybinds?: string, kind?: "progress" \| "health", max?: number, maxBind?: string, maxLength?: integer, min?: number, navDown?: string, navLeft?: string, navRight?: string, navUp?: string, offset?: number[2], on?: boolean, opacity?: number, padding?: number, parent?: string, placeholder?: string, primary?: boolean, segments?: integer, shadow?: boolean, show?: object, slots?: integer, spacing?: number, step?: number, tableColumns?: [object], text?: string, textAlign?: "left" \| "center" \| "right", toggleStyle?: "checkbox" \| "switch", trail?: boolean, tween?: number, type?: string (22 cases), value?: number, variant?: string, visibleWhen?: string, width?: number, wrap?: boolean}]
+- `addWidgets?`: [{align?: "auto" \| "start" \| "center" \| "end" \| "stretch", anchor?: string (10 cases), background?: string, bind?: string, borderColor?: string, cellSize?: number, color?: string, columns?: integer, cornerRadius?: number, event?: string, filter?: string, fit?: "fit" \| "fill" \| "stretch", follow?: boolean, fontSize?: number, grow?: number, height?: number, hidden?: boolean, hide?: object, id?: string, image?: string, justify?: "start" \| "center" \| "end" \| "spaceBetween", keybinds?: string, kind?: "progress" \| "health", max?: number, maxBind?: string, maxLength?: integer, min?: number, navDown?: string, navLeft?: string, navRight?: string, navUp?: string, offset?: number[2], on?: boolean, opacity?: number, padding?: number, parent?: string, placeholder?: string, primary?: boolean, segments?: integer, shadow?: boolean, show?: object, slots?: integer, spacing?: number, step?: number, tableColumns?: [object], text?: string, textAlign?: "left" \| "center" \| "right", toggleStyle?: "checkbox" \| "switch", trail?: boolean, tween?: number, type?: string (23 cases), value?: number, variant?: string, visibleWhen?: string, width?: number, wrap?: boolean}]
 - `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
 - `bindings?`: object
 - `colors?`: object
@@ -7832,7 +7912,7 @@ Result:
 
 **New UI Layout**
 
-Writes a .ui file (a game menu or HUD) in `folder` (default: the Assets root) from a `preset` (hud, menu, dialogue, empty; the MMO HUD: mmoHud, mmoBags, mmoCharacter, mmoQuestLog, mmoVendor, mmoLoot, mmoCombatLog, mmoSpellbook) plus optional `widgets`, and imports it. Returns the widget ids, value keys, events and warnings. Change it with uiLayout.edit (add/update/move/remove widgets, bindings, sample values) or uiLayout.set. A .ui file is a game menu or HUD: `theme` (game|dark|light|highContrast), `colors` (theme color name → "#RRGGBB[AA]"; names: text, secondaryText, accent, accentText, panel, panelBorder, control, controlHover, barBackground, health, warning, danger, hudText, hudShadow), `fontSize`, `safeArea` (points kept clear of the screen edges), `size` (design screen size [w, h]), `scaleMode` (none|fit|fill|width|height: how the whole layout scales with the screen from `size`; default none), `values` (sample values by key for the preview) and `widgets`, a flat list. Each widget: `id` (unique), `type` (panel|vstack|hstack|label|image|button|bar|spacer|slider|toggle|textField, or an MMO HUD widget: actionBar|castBar|unitFrame|unitGrid|auraRow|itemGrid|list|combatText|nameplates|dialog|rollFrame), `parent` (a container id; "" is the screen). The screen and panels place children by `anchor` (topLeft|top|topRight|left|center|right|bottomLeft|bottom|bottomRight|fill) and `offset` [x, y] points in from the anchored edges; stacks line them up (`spacing`, `align` auto|start|center|end|stretch, `justify` start|center|end|spaceBetween, children's `grow`). Also: width/height (omit to fit content), padding, background/borderColor/color ("#hex" or a theme color name), cornerRadius, opacity, hidden; label/button `text` with `{key}` placeholders, fontSize, textAlign, wrap, shadow; image `image` (path under Assets/), fit fit|fill|stretch; bar value, max, kind progress|health, segments, trail; button primary, event (default: the id); slider value, min, max, step; toggle text, on, toggleStyle checkbox|switch; textField text, placeholder, maxLength. Animation: the layout's and any widget's `show` / `hide` transitions ({kind: none|fade|slide|scale, duration, delay, easing, from: left|right|top|bottom, distance, scale}; a widget's play when visibleWhen / hidden change, the layout's when the game shows or hides it) and a bar's, label's or button's `tween` (seconds its numbers take to move to a new value). Gamepad / arrow-key focus: the layout's `navigation` (widget ids that Down / Right step through, Up / Left back, wrapping) and `focus` (focused first); a button's or input's navUp / navDown / navLeft / navRight override it. Sliders and toggles send their event when the player changes them, text fields on Enter, with the new value. `bind` ties a widget to a value key (bar fill = value / max; label/button text; image path; slider / toggle / text field value, written back as the player changes it) and `visibleWhen` shows it only while a key is truthy ("!key": falsy). In a game, a UILayoutPlayer component (uiLayout.place) shows a layout with no code; game code uses world.gameUI: set("health", 64), on("pause") { event, entity in ... }. MMO HUD widgets show structured gameplay values their `bind` names (dotted paths reach inside: target.cast, loot.items), which the gameplay HUD fills every frame from the world (offline or as a network client): units player, target, targetTarget, focus, pet; party, raid (lists of units); actionBar1…actionBar5; spellbook, bags, equipment, stats, quests, questTracker, combatLog, combatText, nameplates, rolls (lists); loot, vendor, dialog, questSelected (objects); money, moneyText, uiScale, errorText. Their fields: slots, columns, cellSize (icon / cell / row size), variant (unit looks: player|target|small|party|raid), filter (aura rows: buffs|debuffs|mine|all; lists: "field:a,b" tokens and words, {key} placeholders), keybinds (action bar labels, space separated; S1 = Shift+1), tableColumns ([{key, title, width, align}], key "icon" draws the row's icon), follow (a list keeps its newest row in view), and a bar's maxBind (a key for its max). They send their event with an object value {action: use|alternate|drop|dropOutside|confirm|cancel|need|greed|pass, bind, index, …the cell's fields}. Presets mmoHud (the whole HUD), mmoBags, mmoCharacter, mmoQuestLog, mmoVendor, mmoLoot, mmoCombatLog, mmoSpellbook are the default layout and its windows. Warnings flag HUD widgets with no binding, bindings the gameplay HUD doesn't set and that have no sample value, and sample values of the wrong shape.
+Writes a .ui file (a game menu or HUD) in `folder` (default: the Assets root) from a `preset` (hud, menu, dialogue, empty; the MMO HUD: mmoHud, mmoBags, mmoCharacter, mmoQuestLog, mmoVendor, mmoLoot, mmoCombatLog, mmoSpellbook; the settings screens: settings, keybinds) plus optional `widgets`, and imports it. Returns the widget ids, value keys, events and warnings. Change it with uiLayout.edit (add/update/move/remove widgets, bindings, sample values) or uiLayout.set. A .ui file is a game menu or HUD: `theme` (game|dark|light|highContrast), `colors` (theme color name → "#RRGGBB[AA]"; names: text, secondaryText, accent, accentText, panel, panelBorder, control, controlHover, barBackground, health, warning, danger, hudText, hudShadow), `fontSize`, `safeArea` (points kept clear of the screen edges), `size` (design screen size [w, h]), `scaleMode` (none|fit|fill|width|height: how the whole layout scales with the screen from `size`; default none), `values` (sample values by key for the preview) and `widgets`, a flat list. Each widget: `id` (unique), `type` (panel|vstack|hstack|label|image|button|bar|spacer|slider|toggle|textField, or an MMO HUD widget: actionBar|castBar|unitFrame|unitGrid|auraRow|itemGrid|list|combatText|nameplates|dialog|rollFrame, or the keybind screen's keybindList), `parent` (a container id; "" is the screen). The screen and panels place children by `anchor` (topLeft|top|topRight|left|center|right|bottomLeft|bottom|bottomRight|fill) and `offset` [x, y] points in from the anchored edges; stacks line them up (`spacing`, `align` auto|start|center|end|stretch, `justify` start|center|end|spaceBetween, children's `grow`). Also: width/height (omit to fit content), padding, background/borderColor/color ("#hex" or a theme color name), cornerRadius, opacity, hidden; label/button `text` with `{key}` placeholders, fontSize, textAlign, wrap, shadow; image `image` (path under Assets/), fit fit|fill|stretch; bar value, max, kind progress|health, segments, trail; button primary, event (default: the id); slider value, min, max, step; toggle text, on, toggleStyle checkbox|switch; textField text, placeholder, maxLength. Animation: the layout's and any widget's `show` / `hide` transitions ({kind: none|fade|slide|scale, duration, delay, easing, from: left|right|top|bottom, distance, scale}; a widget's play when visibleWhen / hidden change, the layout's when the game shows or hides it) and a bar's, label's or button's `tween` (seconds its numbers take to move to a new value). Gamepad / arrow-key focus: the layout's `navigation` (widget ids that Down / Right step through, Up / Left back, wrapping) and `focus` (focused first); a button's or input's navUp / navDown / navLeft / navRight override it. Sliders and toggles send their event when the player changes them, text fields on Enter, with the new value. `bind` ties a widget to a value key (bar fill = value / max; label/button text; image path; slider / toggle / text field value, written back as the player changes it) and `visibleWhen` shows it only while a key is truthy ("!key": falsy). In a game, a UILayoutPlayer component (uiLayout.place) shows a layout with no code; game code uses world.gameUI: set("health", 64), on("pause") { event, entity in ... }. MMO HUD widgets show structured gameplay values their `bind` names (dotted paths reach inside: target.cast, loot.items), which the gameplay HUD fills every frame from the world (offline or as a network client): units player, target, targetTarget, focus, pet; party, raid (lists of units); actionBar1…actionBar5; spellbook, bags, equipment, stats, quests, questTracker, combatLog, combatText, nameplates, rolls (lists); loot, vendor, dialog, questSelected (objects); money, moneyText, uiScale, errorText. Their fields: slots, columns, cellSize (icon / cell / row size), variant (unit looks: player|target|small|party|raid), filter (aura rows: buffs|debuffs|mine|all; lists: "field:a,b" tokens and words, {key} placeholders), keybinds (preview labels of an action bar, space separated; in a game the labels and key presses come from the keymap: input.bindings.*), tableColumns ([{key, title, width, align}], key "icon" draws the row's icon), follow (a list keeps its newest row in view), and a bar's maxBind (a key for its max). They send their event with an object value {action: use|alternate|drop|dropOutside|confirm|cancel|need|greed|pass, bind, index, …the cell's fields}. Presets mmoHud (the whole HUD), mmoBags, mmoCharacter, mmoQuestLog, mmoVendor, mmoLoot, mmoCombatLog, mmoSpellbook are the default layout and its windows; settings (UI scale, volumes, quality, mouse, invert Y, click-to-move, subtitles) and keybinds (categories, search, conflicts, keyboard and gamepad tabs) are the settings screens (world.gameUI?.showSettings() / showKeybinds() in code). Warnings flag HUD widgets with no binding, bindings the gameplay HUD doesn't set and that have no sample value, and sample values of the wrong shape.
 
 Arguments:
 
@@ -7840,7 +7920,7 @@ Arguments:
 - `name?`: string
 - `preset?`: string
 - `theme?`: string
-- `widgets?`: [{align?: "auto" \| "start" \| "center" \| "end" \| "stretch", anchor?: string (10 cases), background?: string, bind?: string, borderColor?: string, cellSize?: number, color?: string, columns?: integer, cornerRadius?: number, event?: string, filter?: string, fit?: "fit" \| "fill" \| "stretch", follow?: boolean, fontSize?: number, grow?: number, height?: number, hidden?: boolean, hide?: object, id?: string, image?: string, justify?: "start" \| "center" \| "end" \| "spaceBetween", keybinds?: string, kind?: "progress" \| "health", max?: number, maxBind?: string, maxLength?: integer, min?: number, navDown?: string, navLeft?: string, navRight?: string, navUp?: string, offset?: number[2], on?: boolean, opacity?: number, padding?: number, parent?: string, placeholder?: string, primary?: boolean, segments?: integer, shadow?: boolean, show?: object, slots?: integer, spacing?: number, step?: number, tableColumns?: [object], text?: string, textAlign?: "left" \| "center" \| "right", toggleStyle?: "checkbox" \| "switch", trail?: boolean, tween?: number, type?: string (22 cases), value?: number, variant?: string, visibleWhen?: string, width?: number, wrap?: boolean}]
+- `widgets?`: [{align?: "auto" \| "start" \| "center" \| "end" \| "stretch", anchor?: string (10 cases), background?: string, bind?: string, borderColor?: string, cellSize?: number, color?: string, columns?: integer, cornerRadius?: number, event?: string, filter?: string, fit?: "fit" \| "fill" \| "stretch", follow?: boolean, fontSize?: number, grow?: number, height?: number, hidden?: boolean, hide?: object, id?: string, image?: string, justify?: "start" \| "center" \| "end" \| "spaceBetween", keybinds?: string, kind?: "progress" \| "health", max?: number, maxBind?: string, maxLength?: integer, min?: number, navDown?: string, navLeft?: string, navRight?: string, navUp?: string, offset?: number[2], on?: boolean, opacity?: number, padding?: number, parent?: string, placeholder?: string, primary?: boolean, segments?: integer, shadow?: boolean, show?: object, slots?: integer, spacing?: number, step?: number, tableColumns?: [object], text?: string, textAlign?: "left" \| "center" \| "right", toggleStyle?: "checkbox" \| "switch", trail?: boolean, tween?: number, type?: string (23 cases), value?: number, variant?: string, visibleWhen?: string, width?: number, wrap?: boolean}]
 
 Result:
 

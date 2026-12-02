@@ -270,6 +270,7 @@ package final class GLFWWindow: PlatformWindow, VulkanSurfaceProvider {
 
     private static let buttonMap: [(MouseButton, Int32)] = [
         (.left, GLFW_MOUSE_BUTTON_LEFT), (.right, GLFW_MOUSE_BUTTON_RIGHT), (.middle, GLFW_MOUSE_BUTTON_MIDDLE),
+        (.back, GLFW_MOUSE_BUTTON_4), (.forward, GLFW_MOUSE_BUTTON_5),
     ]
 
     package static let keyMap: [(Key, Int32)] = [

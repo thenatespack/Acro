@@ -268,6 +268,7 @@ public final class UIBuilderWorkspace {
         case .itemGrid: "Item Grid"
         case .combatText: "Combat Text"
         case .rollFrame: "Roll Popups"
+        case .keybindList: "Keybind List"
         default: type.rawValue.capitalized
         }
     }
@@ -298,6 +299,9 @@ public final class UIBuilderWorkspace {
         case .nameplates: UIBuildWidget(type: .nameplates, anchor: .fill, bind: "nameplates", cellSize: 120)
         case .dialog: UIBuildWidget(type: .dialog, anchor: .fill, bind: "dialog", visibleWhen: "dialog")
         case .rollFrame: UIBuildWidget(type: .rollFrame, anchor: .top, offset: Vec2(0, 150), bind: "rolls", cellSize: 40)
+        case .keybindList: UIBuildWidget(type: .keybindList, width: 640, height: 360, event: "keybind", bind: "keybinds.rows", cellSize: 30,
+                                         tableColumns: [UIBuildColumn(key: "name", title: "Action"), UIBuildColumn(key: "slot1", title: "Primary", width: 170),
+                                                        UIBuildColumn(key: "slot2", title: "Secondary", width: 170)])
         }
     }
 
@@ -503,6 +507,7 @@ public final class UIBuilderWorkspace {
         case .nameplates: EditorIcons.named("hud-nameplate")
         case .dialog: EditorIcons.named("hud-dialog")
         case .rollFrame: EditorIcons.named("dices")
+        case .keybindList: EditorIcons.named("keyboard")
         }
     }
 
@@ -719,6 +724,11 @@ public final class UIBuilderWorkspace {
             break
         case .actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list, .combatText, .nameplates, .dialog, .rollFrame:
             addHUDForm(w)
+        case .keybindList:
+            textRow("Bind", w.bind, placeholder: "keybinds.rows", name: "bind",
+                    tooltip: "keybinds.rows (actions) or keybinds.categories; KeybindSettings fills them") { field("bind", .string($0)) }
+            textRow("Event", w.event, placeholder: w.id, name: "event") { field("event", .string($0.trimmingCharacters(in: .whitespaces))) }
+            numberRow("Row height", w.cellSize, name: "cellSize", range: 0...200) { field("cellSize", .double($0)) }
         }
         if w.type.isInput {
             let when = w.type == .textField ? "on Enter" : "when the player changes it"

@@ -2724,8 +2724,8 @@ Not done:
   player's own action bars fill from a replicated `Caster`, else the layout's sample slots that
   name loadable abilities, else `setActionBar`. Action bar contents are in memory (not saved per
   character).
-- **Keybinds** are labels parsed into keys (`1`…`0`, `-`, `=`, letters, `S` for Shift) and polled
-  from the layer's `Input`; there is no remapping (item 29) and no modifier other than Shift.
+- **Keybinds** come from the layer's keymap since item 29 (below): labels and presses follow the
+  player's bindings; the layout's `keybinds` text is only the editor preview.
 - **Icons:** without an `icon` image a slot shows a colored tile with initials (the showcase has no
   icon textures). No icon atlas or batching across textures.
 - **Layering:** a tooltip and a drag's ghost are drawn by the layout that owns the widget, so a
@@ -2741,11 +2741,62 @@ Not done:
 - **Quest log** abandons and shares; accepting and turning in (with reward choices) stay in
   dialogues. No quest markers over NPCs. The tracker is a plain list.
 - **Combat log** lines are plain text: no colored spans, links or timestamps (item 28).
-- **UI scale** is the `uiScale` value / `GameplayHUD.uiScale`; there is no settings screen yet
-  (5C menu kit). The default layout fits 1280x720 points at scale 1; at 1.25 on a 720p screen its
+- **UI scale** is the `uiScale` value / `GameplayHUD.uiScale`, and the `settings` preset's slider
+  since item 29. The default layout fits 1280x720 points at scale 1; at 1.25 on a 720p screen its
   pieces collide (the buffs reach the target-of-target frame, the bags and buttons the action bars),
   because anchored widgets don't reflow. The editor edits `tableColumns` as `key:Title:width>` text.
 - The minimap (item 30) and chat (item 28) are placeholder panels in the default layout.
+
+### Input remapping and keybinds (`KeybindMap`, `Keybinds`, `.input`, ACRO_NEEDS item 29)
+
+Bindable actions with a primary and secondary keyboard / mouse binding and two gamepad bindings,
+in contexts (gameplay, menus exclusive, vehicle overriding gameplay) and categories. Bindings are
+text: Shift / Ctrl / Alt / Cmd, keys, mouse buttons (new `MouseButton.back` / `forward`: AppKit,
+GLFW and the web map the side buttons), the wheel, pad buttons and stick / trigger directions, and
+order-independent chords (Left + Right Mouse, LB+X). Matching picks the most specific binding of
+the highest active context and latches it until released. Conflicts (same input, same context) with
+unbind-other / swap / keep-both; per-player overrides over the project's `.input` defaults saved per
+device (`KeybindStore`), reset all or one; runtime rebinding (`listen`: the opening key ignored,
+Esc / pad Menu / plain click cancel, timeout, conflict prompt, chord and lone-modifier capture);
+short and long labels with localizable names and Xbox / PlayStation / Nintendo button names. The
+`mmo` default map (67 actions, World of Doug style). The game UI layer owns a keymap
+(`GameUILayer.keybinds`, persisted by `ScenePlayback`), the gameplay HUD labels and casts the action
+bars from it (label parsing removed), `GameKeybindActions` answers targeting, HUD windows, toggle
+UI and the game menu. Screens: the `keybinds` preset (`keybindList` widget, `KeybindSettings`) and
+the `settings` preset (`GameSettings`, `GameSettingsScreen`). MCP `input.bindings.get/set/reset`,
+`uiLayout.new {preset: keybinds | settings}`. Web: browser-reserved shortcuts rejected and warned;
+bound Ctrl/Cmd shortcuts and F-keys get `preventDefault`; side buttons don't navigate. Docs:
+docs/Gameplay.md "Keybinds", docs/Builders.md "Settings and keybind screens". Tests
+`KeybindTests` (16), `KeybindToolsTests`, `WebInputMappingTests`; screenshots (Metal, `Demo --scene
+mmohud MMOHUD_KEYBINDS=… / MMOHUD_SETTINGS=1`) in docs/images/keybinds-screen.png and
+settings-screen.png.
+
+Not done:
+- **Movement, chat, camera, screenshot and the map are the game's:** the keymap reports them
+  (`keybinds.isDown("moveForward")`, `GameKeybindActions.onAction`) but no engine system moves a
+  character, opens chat (item 28), zooms a camera rig or takes a screenshot from them yet; the
+  `CameraRigSystem`, `InteractionSystem`, visual scripts' `actions` and `UINavigationInput` still use
+  their own `InputActions` maps. `clickToMove` is a stored flag (no click-to-move system exists);
+  `targetNearestFriend` and `actionBarNextPage` / `PreviousPage` have no built-in handler (no bar
+  paging in the HUD).
+- **No hold-or-toggle options, one-handed presets or timing settings** (Roadmap 5C), no
+  double-tap or sequence chords (Ctrl+K then S), and no axis remapping (sticks bound as directions
+  only; `InputActions` keeps the analog vectors).
+- **Account sync:** overrides are per device (`keybinds.json`); nothing uploads them.
+- **Settings screen:** quality, mouse sensitivity, invert Y and subtitles are stored and reported
+  (`onChange`) but the engine has no quality levels or subtitle system to apply them to; no
+  colorblind filter (no such post effect exists yet), no high-contrast toggle, no resolution /
+  window mode. The dims and panels are drawn with linear blending, so they look lighter than their
+  alpha suggests (the presets use near-opaque colors).
+- **Gamepad glyphs are text** ("A", "LB+X", "Cross"), not button images; PlayStation shapes aren't
+  drawn as symbols.
+- **Web:** which shortcuts a browser keeps varies (Chrome, Firefox, Safari); the reserved list is
+  the common set and wasn't checked in each browser. Keyboard Lock (full screen) isn't used.
+- **`KeybindPlatform.claimed`** is process-global (the last `Keybinds` whose map changed), fine for
+  one game per page.
+- The editor has no keymap tab (agents use `input.bindings.*`; people edit the `.input` JSON); the
+  keybind screen isn't shown in the editor's Game view unless the game opens it.
+- Screenshots come from the Demo app over the MMO HUD showcase, not GameRunner.
 
 ## Follow-ups
 
