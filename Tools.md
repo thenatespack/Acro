@@ -3306,6 +3306,39 @@ Gaps (honest):
   e-mail verification; Argon2 per login); only UDP bots (no WebSocket or WebTransport).
 - Guild founding mostly works but few members joined in the runs (5); guild chat is rare.
 
+### Live operations: metrics, GM tools, crash reports, telemetry (ACRO_NEEDS item 35)
+
+docs/LiveOps.md. Prometheus `/metrics` on zone servers, the world service and the login service
+(players, tick histogram, phases, systems, bandwidth, RTT, errors by event, security drops, the
+database, handoffs, chat, items, GM actions; login routes, latency, DB histogram) and a Docker
+Compose stack (PostgreSQL, Prometheus, Grafana with the "Acro realm" dashboard). Account roles
+(player, moderator, gm, admin) sealed into connect tokens; GM API keys. 22 GM tools (`GMTools`, run by
+`GMService` on a zone server, routed by the world service) as a remote MCP endpoint (`--gm-port`,
+TLS off loopback, keys checked by the account service, rate limits) and as staff chat commands
+(".tele", ".kick"…), each change written to an append-only audit log (`acro_gm_audit`) with before
+and after; item history and restores. Crash reports (the engine's handler, uploaded at the next start;
+`window.onerror` on the web) and opt-in telemetry (`TelemetryClient`, consent, caps, retention) to
+the login service. Tests: `LiveOpsTests`, `MCPRemoteAccessTests`, `LiveOpsAuthTests`,
+`PostgresLiveOpsTests`. Proof: `Scripts/liveops-proof.sh` (50 bots, a GM session over MCP, a crash,
+Grafana screenshots in docs/reports/liveops-2026-12-02/).
+
+Gaps (honest):
+- GM tools change online characters only (offline: inspect from the stores); chat commands reach
+  only the GM's own zone server; a ban is enforced by the account service and the zone hosting the
+  player, not pushed to other zones.
+- Restores keep item, count and properties, not durability.
+- The proof ran a debug build on a busy Mac (zone ticks 60-95 ms mean); no release or VPS run of it.
+- No alerting rules; `acro_network_bytes_total` is integrated at scrape time; the login service's
+  `/metrics` shares the API port (private addresses or `ACRO_METRICS_TOKEN`).
+- Crash uploads happen at the next start (never from the signal handler); Windows clients write
+  reports but the uploader wasn't run on Windows; no symbolication or de-duplication.
+- Telemetry: no Scene view heatmaps, no `telemetry.*` MCP tools, no positions (the rest of 14B);
+  web pages send session and frame-rate events only; the windowed GameRunner `--connect` client
+  doesn't record frame rates.
+- No admin web page: Grafana tables and the `gm.audit` / `gm.crashes` tools are the views; roles change
+  only from the `AcroLoginServer` command line.
+- The WebAssembly build wasn't rebuilt to check the new guarded files (they are `#if !os(WASI)`).
+
 ## Follow-ups
 
 Connections between builders: all of the 0.15.0 list is done in 0.16.0 (`.sprite` tile sets,

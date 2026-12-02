@@ -17,6 +17,7 @@ What there is:
 | Running a module as a server without exporting | `GameRunner <module> [scene] --server` |
 | Test clients | `GameRunner <module> [scene] --connect host:port \| ws://host:7778 \| https://host:7779 --headless --bot` |
 | Bot clients by the hundred and load tests with a report | `AcroBots load \| swarm \| run`, `Scripts/load-test.sh` (see "Load testing") |
+| Prometheus metrics, GM tools over MCP with an audit log, crash reports, telemetry | `GET /metrics`, `--gm-port`, docs/LiveOps.md |
 | Game clients: exported players and web builds | `--connect`, the web page's `?server=wss://host:7778` or `?server=https://host:7779` (WebTransport), or the project's `runtime.network.serverURL` (`NetPlayerGame`) |
 
 ## Running one
@@ -67,6 +68,7 @@ Flags (`DedicatedServerOptions`, the same for GameRunner `--server` and an expor
 | `--relevance` | off | Interest management (`NetServer.relevance`, docs/Networking.md "Interest management"): each client gets the replicated entities within this many meters of its player (`messages.players`, set for `--avatars`), at 20 / 10 / 5 Hz by distance, plus `Replicated.alwaysRelevant` ones and those whose `relevanceRadius` reaches it. Off: everything to everyone. Owner-only components (`Attributes`, `Inventory`) go only to their owner either way |
 | `--relevance-cell` | 32 | The relevance grid's cell size (meters; implies `--relevance` 100 when given alone) |
 | `--stats-interval` | 60 s | How often `server.stats` is logged |
+| `--gm-port`, `--gm-host`, `--gm-cert` / `--gm-key`, `--gm-login`, `--gm-allowed-host` | off, 127.0.0.1 | The GM tools' remote MCP endpoint (docs/LiveOps.md "The GM endpoint"): off unless a port is given; any address but loopback needs TLS; keys checked by the account service at `--gm-login` (or the `ACRO_GM_KEY` console key) |
 | `--duration` | none | Stop after that many seconds (scripts, tests) |
 
 Environment: `ENGINE_PACK` (the pack), `ENGINE_USER_DATA_DIR` (where saves go; `/data` in the
@@ -123,7 +125,9 @@ of the tick's time, its phases and every system's, as mean / p95 / max milliseco
 
 `/healthz` carries a summary as `profile` (`tickMsMean`, `tickMsP95`, `tickMsMax`, `phasesMs`,
 the five slowest systems in `slowestSystemsMs`, `threads`); `GET /profile` answers the whole
-report (`ServerProfileReport`). In the editor, network play has the same profiler: MCP
+report (`ServerProfileReport`). `GET /metrics` answers Prometheus metrics (players, the tick-time
+histogram, per-phase and per-system time, bandwidth, errors, security drops, the database, handoffs,
+chat volume, GM actions; docs/LiveOps.md "Metrics"), and the world service answers its own. In the editor, network play has the same profiler: MCP
 `server.profile {reset?}`.
 
 ```sh
@@ -790,6 +794,10 @@ GameRunner world run --world world.json [--database <url>] [--log-dir logs] [--d
   character now; 503 while that zone restarts), `/v1/dev/token?owner=&name=&account=` (only with
   `--dev-tokens`: bots and local tests without a login service).
 - Sends realm heartbeats (population) to `loginURL` every 10 s, signed like a game server's.
+- `GET /metrics` (Prometheus: zones up, players per zone, restarts, crashes, the hub's online count,
+  GM actions) and, with `--gm-port` (and `--gm-host`, `--gm-cert` / `--gm-key`, `--gm-login`), the
+  realm's GM tools as a remote MCP endpoint that routes each call to the zone server hosting the player
+  (docs/LiveOps.md).
 
 Which zone owns a character: its presence row (active → that zone, transferring → the target),
 else the zone containing its saved position. A client that arrives at the wrong zone server gets a
@@ -1058,8 +1066,9 @@ world service hands out). `vps-300/report.html` has the tick time, bandwidth and
 - Scene switching on a server: `context.loadScene` isn't applied (clients would need to follow).
 - Textures are still cooked into the server's pack (as imported, not compressed); the server
   just never loads them. A cook mode that leaves them out would make packs smaller.
-- No metrics endpoint beyond `/healthz` (no Prometheus format), no log rotation (Docker's or
-  journald's), no TLS on the health endpoint.
+- No log rotation (Docker's or journald's), no TLS on the health endpoint (which now also serves
+  `/metrics` and the world service's signed GM calls: keep it on a private network). Metrics, the GM
+  tools, crash reports and telemetry: docs/LiveOps.md.
 - Avatars are a stock character (a cube with a `CharacterController`): no prediction on
   GameRunner clients (they show the server's replicated position), no game-defined avatar prefab.
 - The stock clients (`NetPlayerGame`, GameRunner `--connect`) make the gameplay clients but have no

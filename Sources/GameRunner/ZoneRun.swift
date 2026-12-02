@@ -41,10 +41,15 @@ enum ZoneWorldCommand {
         var at: (Float, Float)?
         var items = 5
         var money = 100
+        var gm = GMEndpointOptions()
         while let flag = rest.popFirst() {
             func value() -> String {
                 guard let v = rest.popFirst() else { fail("\(flag) needs a value") }
                 return v
+            }
+            if GMEndpointOptions.flags.contains(flag) {
+                do { _ = try gm.apply(flag: flag, value: value) } catch { fail("\(error)") }
+                continue
             }
             switch flag {
             case "--world": worldPath = value()
@@ -72,6 +77,7 @@ enum ZoneWorldCommand {
                 service.devTokens = devTokens
                 service.logDirectory = logDir
                 service.startsServers = start
+                service.gmOptions = gm
                 try service.open(databaseURL: database)
                 return try service.run()
             case "seed":

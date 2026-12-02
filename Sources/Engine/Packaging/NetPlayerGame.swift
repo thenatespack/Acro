@@ -77,6 +77,9 @@ public final class NetPlayerGame: Game {
     public private(set) var messages: NetClientMessages!
     /// The networked gameplay clients (nil when the module opts out with `netGameplay`).
     public private(set) var gameplay: NetGameplayClient?
+    #if !os(WASI)
+    private let telemetryWatcher = TelemetryWorldWatcher()
+    #endif
     /// The character the server gave this client (`--avatars`), once known.
     public private(set) var avatar: EntityID?
     /// How far the avatar has moved, as replicated back (meters along its path).
@@ -193,6 +196,13 @@ public final class NetPlayerGame: Game {
             }
         }
         gameplay?.update()
+        #if !os(WASI)
+        // Opt-in telemetry (docs/LiveOps.md): frame rates, deaths, quest completions.
+        if let telemetry = TelemetryClient.shared {
+            telemetry.frame(dt: Double(dt))
+            telemetryWatcher.update(world: world, player: gameplay?.player, client: telemetry)
+        }
+        #endif
         world.propagateTransforms()
         if let position = avatarPosition {
             if let last = lastAvatarPosition {
