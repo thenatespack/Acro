@@ -269,6 +269,8 @@ public final class SceneRenderer {
     var vanishedMesh: GPUMesh?
     /// The mesh built for each `LineRenderer` entity and the spec it was built from.
     var lineMeshes: [Entity: LineRenderer.Spec] = [:]
+    /// Runtime meshes uploaded: the registry, the revision seen and the mesh keys (`syncRuntimeMeshes`).
+    var runtimeSync: (registry: ObjectIdentifier?, revision: Int, keys: Set<String>) = (nil, 0, [])
     /// Asset keys registered from `assets`, with the asset revision they were uploaded at.
     var assetKeys: [String: Int] = [:]
     /// Uploaded asset textures by reference text, with their revision.
@@ -749,6 +751,7 @@ public final class SceneRenderer {
                           wind: RenderPrep.findEnvironment(in: world).wind)
         syncAssets()
         syncLineMeshes(world)
+        syncRuntimeMeshes(world)
         syncGroomMeshes(world)
         prep.furTime = windState.time
         if world.existingStore(MeshLOD.self) != nil || world.existingStore(GroomRenderer.self) != nil {

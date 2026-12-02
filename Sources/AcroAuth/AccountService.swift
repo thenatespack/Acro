@@ -496,7 +496,8 @@ public final class AccountService: @unchecked Sendable {
         guard capacity <= 0 || population < capacity else { throw AuthError(503, "realm_full", "\(character.realm) is full. Try again soon.", retryAfter: 30) }
         let addresses = (try? JSONDecoder().decode([String].self, from: Data(addressesJSON.utf8))) ?? []
         let identity = NetTokenIdentity(accountID: account.accountID, characterID: character.id, realmID: UInt32(character.realmID),
-                                        ownerKey: character.ownerKey, characterName: character.name)
+                                        ownerKey: character.ownerKey, characterName: character.name,
+                                        appearance: Self.compactAppearance(character))
         let token: NetConnectToken
         do {
             token = try issuer.issue(clientID: account.accountID, serverAddresses: addresses, userData: identity.encoded(),
@@ -510,6 +511,17 @@ public final class AccountService: @unchecked Sendable {
         }
         log.info("character.selected", ["account": .int(Int(account.accountID)), "character": .int(Int(character.id)), "realm": .int(character.realmID)])
         return AcroSelection(character: character, token: token.hex, servers: addresses, expiresAt: Int(token.expireTime))
+    }
+
+    /// The character's stored appearance JSON as a `CharacterAppearance` in its compact form for
+    /// the connect token (the race from the character when the JSON has none); empty when the JSON
+    /// isn't an appearance. The game server validates it against its races.
+    static func compactAppearance(_ character: AcroCharacter) -> [UInt8] {
+        guard case .object(var fields) = character.appearance, !fields.isEmpty else { return [] }
+        if fields["race"] == nil { fields["race"] = .string(character.race) }
+        guard let data = try? JSONEncoder().encode(JSONValue.object(fields)),
+              let appearance = try? JSONDecoder().decode(CharacterAppearance.self, from: data) else { return [] }
+        return appearance.compactBytes
     }
 
     // MARK: Bans
