@@ -28,9 +28,12 @@ public struct ItemResult: Equatable, Sendable {
     public var entity: Entity?
     /// The inventory's revision after.
     public var revision: UInt64
+    /// Money that changed hands (loot, vendors): positive gained, negative paid.
+    public var money: Int
 
     public init(failure: ItemFailure? = nil, message: String = "", placed: [ItemLocation] = [], removed: Int = 0, instance: UInt64 = 0,
-                item: String = "", entity: Entity? = nil, revision: UInt64 = 0) {
+                item: String = "", entity: Entity? = nil, revision: UInt64 = 0, money: Int = 0) {
+        self.money = money
         self.item = item
         self.failure = failure
         self.message = message
@@ -242,7 +245,7 @@ extension World {
         return (new, edit)
     }
 
-    private func run(_ entity: Entity, _ action: String, item: String = "", count: Int = 0,
+    func run(_ entity: Entity, _ action: String, item: String = "", count: Int = 0,
                      _ body: (inout InventoryEdit) throws -> ItemResult) -> ItemResult {
         var result = ItemResult()
         let committed = commitInventory(entity, reason: action) { edit in result = try body(&edit) }
@@ -413,26 +416,38 @@ extension World {
         return result
     }
 
-    /// Why `entity` can't loot `source` now (no loot, not dead, too far, not its loot), or nil.
+    /// Why `entity` can't loot `source` now (no loot, not dead, too far, nothing of it is theirs), or nil.
     public func lootProblem(_ source: Entity, for entity: Entity) -> ItemError? {
         guard isAlive(source), let loot = get(Loot.self, for: source) else { return ItemError(.cannotLoot, "nothing to loot there") }
         if let health = get(Health.self, for: source), !health.dead { return ItemError(.cannotLoot, "it isn't dead") }
-        if !loot.looter.isEmpty, loot.looter != get(Inventory.self, for: entity)?.owner { return ItemError(.cannotLoot, "not yours to loot") }
+        let owner = get(Inventory.self, for: entity)?.owner ?? ""
+        if !loot.mayTakeShared(owner), loot.personal[owner]?.isEmpty ?? true { return ItemError(.cannotLoot, "not yours to loot") }
         if items.lootRange > 0, length(abilityPosition(source) - abilityPosition(entity)) > items.lootRange {
             return ItemError(.tooFar, "too far away to loot")
         }
         return nil
     }
 
-    /// Takes item `index` of `source`'s `Loot` (a corpse, a dropped item, a chest) into
-    /// `entity`'s bags. `expect`: the instance id the looter saw there (0: any).
+    /// Takes item `index` of what `entity` sees in `source`'s `Loot` (a corpse, a dropped item,
+    /// a chest: the shared items, then its own personal ones, `Loot.view(for:)`) into its bags.
+    /// `expect`: the instance id the looter saw there (0: any). Locked items (being rolled for,
+    /// waiting for the master looter) can't be taken.
     @discardableResult
     public func lootItem(from source: Entity, index: Int = 0, expect: UInt64? = nil, by entity: Entity) -> ItemResult {
         if let problem = lootProblem(source, for: entity) { return refuse(entity, "loot", problem) }
         let loot = get(Loot.self, for: source)!
-        guard loot.items.indices.contains(index) else { return refuse(entity, "loot", ItemError(.noItem, "no loot item \(index)")) }
-        var item = loot.items[index]
+        let owner = get(Inventory.self, for: entity)?.owner ?? ""
+        let own = loot.personal[owner] ?? []
+        let personalIndex = index - loot.items.count
+        guard index >= 0, index < loot.items.count + own.count else { return refuse(entity, "loot", ItemError(.noItem, "no loot item \(index)")) }
+        var item = personalIndex >= 0 ? own[personalIndex] : loot.items[index]
         if let expect, expect != 0, item.id != expect { return refuse(entity, "loot", ItemError(.staleItem, "that item is gone")) }
+        if personalIndex < 0 {
+            guard loot.mayTakeShared(owner) else { return refuse(entity, "loot", ItemError(.cannotLoot, "not yours to loot")) }
+            if item.id != 0, loot.locked.contains(item.id) {
+                return refuse(entity, "loot", ItemError(.cannotLoot, "it is being rolled for or waits for the master looter"))
+            }
+        }
         if item.id == 0 {
             guard let id = items.newInstanceID() else { return refuse(entity, "loot", ItemError(.storeFailed, "no new item ids")) }
             item.id = id
@@ -444,8 +459,13 @@ extension World {
         guard result.succeeded else { return result }
         items.stats.looted += item.count
         var rest = loot
-        rest.items.remove(at: index)
-        if rest.items.isEmpty, rest.despawnWhenEmpty {
+        if personalIndex >= 0 {
+            rest.personal[owner]?.remove(at: personalIndex)
+            if rest.personal[owner]?.isEmpty == true { rest.personal[owner] = nil }
+        } else {
+            rest.items.remove(at: index)
+        }
+        if rest.isEmpty, rest.despawnWhenEmpty {
             despawn(source)
         } else {
             add(rest, to: source)
@@ -495,7 +515,7 @@ extension World {
         }
     }
 
-    private func refuse(_ entity: Entity, _ action: String, _ error: ItemError) -> ItemResult {
+    func refuse(_ entity: Entity, _ action: String, _ error: ItemError) -> ItemResult {
         items.stats.refused += 1
         items.record(entity, "refused", "", 0, "\(action): \(error.message)")
         return .refused(error)
