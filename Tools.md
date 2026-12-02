@@ -1721,6 +1721,24 @@ so the skinned uniform block layout is unchanged.
   WebGPU/WebGL 2 not checked in a browser; the material form shows the new blocks through the
   generic reflected-field UI (no dedicated widgets).
 
+### Typed gameplay messages (`NetMessage`, ACRO_NEEDS item 5)
+
+Code API, not a builder (no asset, importer, MCP tool or editor tab: messages are Swift types in
+the game). EngineNet: `NetMessage` / `NetRequest`, `NetServerMessages` (`on`, `register`, `send`
+to one / a set, `broadcast`, `update(time:)`, `players`, `stats`, `onProblem`),
+`NetClientMessages` (`on`, `send`, `update()`, `updateRequired`), `NetRateLimit`,
+`NetMessageRejected`, `NetCompactEncoder` / `NetCompactDecoder`. See docs/Networking.md, "Typed
+gameplay messages". Tests: `NetMessagesTests` (round trip, 48 KB chunked under loss, version
+mismatch, rate limit, 100k-frame fuzz).
+Not done: no game module ABI hook, so `GameRunner --server` and editor network play don't set up
+message handlers for a module (needs the headless-server work); no Visual Script nodes; no
+auto-registration scan (one line per type); one reliable channel, so a large chunked message
+holds up later ones and throughput is about one 1000-byte frame per update; no unreliable typed
+messages or payload compression; the protocol version is a single number the game must bump (no
+schema hash); the compact encoding needs `init(from:)` to read in `encode(to:)` order (types
+that don't set `netEncoding = .keyed`); typed-message counts aren't in `net.stats` or the overlay;
+no playtest coverage (nothing networked is in playtests yet).
+
 ## Follow-ups
 
 Connections between builders: all of the 0.15.0 list is done in 0.16.0 (`.sprite` tile sets,
