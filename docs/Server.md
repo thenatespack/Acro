@@ -57,8 +57,9 @@ Flags (`DedicatedServerOptions`, the same for GameRunner `--server` and an expor
 | `--health-port` / `--no-health`, `--health-host` | 8080, 0.0.0.0 | The HTTP health endpoint |
 | `--log` | json (exported), text (GameRunner) | One line per event |
 | `--avatars` | off | A character for every client (see below) |
+| `--no-gameplay` | gameplay on | Don't make the networked gameplay services (see "Gameplay services" below) |
 | `--replicate` | auto | `auto`: the marked `Replicated` entities, or every entity with a Transform when none is marked; `all`; `marked` |
-| `--save-slot`, `--autosave` | none, 300 s | Restore `Saveable` entities from the slot at start, save every interval and on shutdown |
+| `--save-slot`, `--autosave` | none, 300 s | Restore `Saveable` entities from the slot at start, save every interval and on shutdown; inventories and quest records persist in the slots `<slot>.inventories` and `<slot>.quests` on every change |
 | `--bandwidth` | none | `NetServer.bandwidthLimit` (snapshot bytes per second per client) |
 | `--stats-interval` | 60 s | How often `server.stats` is logged |
 | `--duration` | none | Stop after that many seconds (scripts, tests) |
@@ -172,7 +173,33 @@ A second SIGINT exits at once (status 130). Docker's default stop timeout (10 s)
   steps move it, and it stops when its client is silent for half a second. A scene without
   colliders gets characters with gravity off (they would fall forever). The avatar is despawned
   when its client leaves. Games with their own player logic leave `--avatars` off and spawn
-  players in `onClientConnected` or a message handler.
+  players in `onClientConnected` or a message handler (and set `messages.players[client]`).
+- **Gameplay services**: after the module's handlers the server makes a `NetGameplayServer`
+  (`DedicatedServer.gameplay`, EngineNet/Net/GameplayNet.swift): `NetAbilityServer`,
+  `NetTargetServer`, `NetInventoryServer`, `NetLootServer`, `NetVendorServer` and
+  `NetQuestServer` on `messages`, updated every tick after the messages. A world without the
+  gameplay systems (a `networkedWorld`, a GameRunner scene file) gets them (`addGameplay`, reading
+  tables from the pack when there is one). Each client is told its player entity
+  (`NetPlayerAssignment`, from `messages.players`). With `--avatars`, each character also gets
+  what the services need when it lacks it: an `Inventory` owned by `player-<token client id>`
+  (with a connect token, stable across reconnects) or `client-<n>`, loaded from the store when
+  it has one, `Attributes`, `Caster` (player), `Target`, `Health` (team "players"); Health and
+  Target replicate with it. Stores: with `--save-slot`, save game slots `<slot>.inventories` and
+  `<slot>.quests` (`SaveGameInventoryStore` / `SaveGameQuestStore`, rewritten atomically on each
+  commit), else memory; a store already on the world is kept. A module changes it with ABI 1.7:
+
+  ```swift
+  game.netGameplay(server: { config in
+      config.services = [.inventory, .loot, .quests]       // [] opts out
+      config.rateLimits.inventory = NetRateLimit(perSecond: 40, burst: 80)
+      config.playerInventory = Inventory(backpackSize: 24, bagSlotCount: 4, money: 50)
+      config.inventoryStore = MyDatabaseStore()             // instead of the save slot
+      config.didCreate = { gameplay in gameplay.quests?.onResult = { … } }
+  }, client: { config in config.services = [.inventory, .loot, .quests] })
+  ```
+
+  Modules built before 1.7 (or without the call) get every service with the defaults;
+  `--no-gameplay` turns them off for any module.
 
 ### Connect tokens
 
@@ -223,7 +250,9 @@ An exported game joins a dedicated server instead of playing alone when it is gi
 The client (`NetPlayerGame`) loads the pack's start scene into a world numbered like the server's,
 so scene entities are matched by id, and shows the server's replicated state (no gameplay systems
 run on it). It runs the module's typed-message handlers (`GameModule.netMessages`), so the version
-check passes. With `--avatars` on the server it moves the character it was given with WASD / the
+check passes, and a `NetGameplayClient` (`NetPlayerGame.gameplay`; GameRunner `--connect` makes
+one too) whose ability, target, inventory, loot, vendor and quest clients act for the player
+entity the server assigns. With `--avatars` on the server it moves the character it was given with WASD / the
 arrow keys / the left stick, Space to jump. The page's `acro.net` has its state as JSON (`state`,
 `client`, `avatar`, `walked`, `players` with positions, `snapshots`, `rttMs`); a disconnect shows
 on the page as an error. The client is the stock avatar viewer: a game with its own client logic
@@ -359,4 +388,7 @@ without it the server is plaintext (see "Connect tokens").
   journald's), no TLS on the health endpoint.
 - Avatars are a stock character (a cube with a `CharacterController`): no prediction on
   GameRunner clients (they show the server's replicated position), no game-defined avatar prefab.
+- The stock clients (`NetPlayerGame`, GameRunner `--connect`) make the gameplay clients but have no
+  UI for them (no action bar, bags, loot or quest windows): game code drives `gameplay` from its own
+  input and UI. Owners without connect tokens (`client-<n>`) change on every reconnect.
 - The 24-hour run on a real VPS (see above): only the local equivalent was run.

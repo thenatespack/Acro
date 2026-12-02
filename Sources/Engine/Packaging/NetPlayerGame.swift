@@ -24,7 +24,9 @@ import EngineScene
 // typed-message handlers (`GameModule.netMessages`: the server checks the protocol version), and
 // with a server running `--avatars` moves the character it is given: WASD / arrow keys (or the
 // left stick), Space to jump; `--bot` walks it in a circle on its own (tests). No gameplay
-// systems run on the client: the server's state is the truth.
+// systems run on the client: the server's state is the truth. The networked gameplay clients
+// (`gameplay`: abilities, targeting, inventory, loot, vendors, quests; `GameModule.netGameplay`)
+// act for the player entity the server assigns.
 
 /// Building the same starting world on a server and its clients.
 @MainActor
@@ -73,6 +75,8 @@ public final class NetPlayerGame: Game {
     public private(set) var world: World!
     public private(set) var client: NetClient!
     public private(set) var messages: NetClientMessages!
+    /// The networked gameplay clients (nil when the module opts out with `netGameplay`).
+    public private(set) var gameplay: NetGameplayClient?
     /// The character the server gave this client (`--avatars`), once known.
     public private(set) var avatar: EntityID?
     /// How far the avatar has moved, as replicated back (meters along its path).
@@ -136,6 +140,10 @@ public final class NetPlayerGame: Game {
         messages.onUpdateRequired = { [weak self] update in self?.failure = update.reason }
         module.registerClientMessages?(messages)
         self.messages = messages
+        let gameplayConfiguration = module.gameplayClientConfiguration()
+        if !gameplayConfiguration.services.isEmpty {
+            gameplay = NetGameplayClient(messages: messages, world: world, configuration: gameplayConfiguration)
+        }
         engine.world = world
         Self.log("Connecting to \(server)")
     }
@@ -174,6 +182,7 @@ public final class NetPlayerGame: Game {
                 Self.log("Avatar: \(avatar!)")
             }
         }
+        gameplay?.update()
         world.propagateTransforms()
         if let position = avatarPosition {
             if let last = lastAvatarPosition {

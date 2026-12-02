@@ -1977,13 +1977,16 @@ gameplay messages". Tests: `NetMessagesTests` (round trip, 48 KB chunked under l
 mismatch, rate limit, 100k-frame fuzz).
 Since item 1 (dedicated server): game modules register handlers with `GameModule.netMessages`
 (ABI 1.6), used by `GameRunner --server`, exported servers and GameRunner clients.
-Not done: editor network play doesn't set up message handlers for a module; no Visual Script nodes; no
+~~Editor network play doesn't set up message handlers for a module~~ Done: `net.start` makes
+`NetServerMessages` / `NetClientMessages` with the loaded module's version and handlers, and the
+gameplay services (GameplayNet.swift). Not done: no Visual Script nodes; no
 auto-registration scan (one line per type); one reliable channel, so a large chunked message
 holds up later ones and throughput is about one 1000-byte frame per update; no unreliable typed
 messages or payload compression; the protocol version is a single number the game must bump (no
 schema hash); the compact encoding needs `init(from:)` to read in `encode(to:)` order (types
 that don't set `netEncoding = .keyed`); typed-message counts aren't in `net.stats` or the overlay;
-no playtest coverage (nothing networked is in playtests yet).
+~~no playtest coverage~~ playtests drive editor network play with `tool` steps
+(`EditorNetPlayTests.aPlaytestDrivesNetworkPlayWithToolSteps`); none is committed to a project yet.
 ### Network transports: Windows, Web, IPv6 (ACRO_NEEDS item 4)
 
 Not a content builder (no asset, importer, MCP tools or editor tab: transports are engine code
@@ -2184,8 +2187,9 @@ relays (rest of 8B); Windows servers (the transports are on Winsock, the server 
 WebSocket port wasn't run in Docker for this change (the Dockerfile's EXPOSE and the README are unit-checked); scene switching on a running server;
 textures are still cooked into the server pack (as imported, never loaded); no Prometheus metrics,
 no TLS or auth on the health endpoint; avatars are a stock cube character (GameRunner clients
-don't predict them); editor network play doesn't use `DedicatedServer` or the module's message
-handlers; no Acro playtest covers the server (playtests are single-client); the amd64 image was
+don't predict them); editor network play doesn't use `DedicatedServer` (~~or the module's message
+handlers~~ it does use them now, and the gameplay services); no Acro playtest covers the dedicated
+server (playtest `tool` steps drive editor network play only); the amd64 image was
 only checked under emulation on the Mac (built, ran the same client test, healthy), not natively.
 ### Abilities, casting and auras (`.ability`, ACRO_NEEDS item 8)
 
@@ -2248,15 +2252,17 @@ Not done:
   `CooldownEvent` a round trip later, so a second press inside that window is predicted and then
   rolled back. The client's cast bar starts half a round trip before the server's and isn't
   re-timed; range is checked against the server's positions with no lag compensation. Clients
-  need the same ability files (they read them to check and predict). No game-module or
-  `GameRunner --server` hook creates `NetAbilityServer` (as for typed messages, item 5).
+  need the same ability files (they read them to check and predict). ~~No game-module or
+  `GameRunner --server` hook creates `NetAbilityServer`~~ Done: every host makes it in a
+  `NetGameplayServer` / `NetGameplayClient` (GameplayNet.swift; the stock clients don't check casts
+  locally, `checksCastsLocally`).
 - The Ability tab's form doesn't edit ranks, pet settings or `breakOnDamage` (use `ability.edit`
   / the JSON), has no icon or prefab picker, and its preview is a simulated log, not a 3D view.
 - The agent playtest is made by a test (`AbilityToolsTests.agentPlaytestCastsFrostBoltThroughAVisualScript`:
   a visual script casts Frost Bolt on an input action; the playtest presses it, asserts the
   damage and the slowed `moveSpeed`, saves and replays) rather than committed to SampleGame, which
-  has no casters. Playtests don't record `ability.cast` calls, so a recorded playtest drives
-  abilities through input actions and visual scripts.
+  has no casters. Playtests record `ability.cast` only with `client` in network play (a `tool`
+  step); otherwise a recorded playtest drives abilities through input actions and visual scripts.
 
 ### Targeting, threat and combat state (ACRO_NEEDS item 9)
 
@@ -2315,8 +2321,8 @@ Not done:
 - Networking: `ThreatListEvent` and `CombatStateEvent` go to every client (interest filtering is
   item 2), threat tables are sent whole (no deltas); the client's tab picks from its mirror, so a
   candidate the server's world disagrees about (a unit just out of sight there) is refused and
-  rolled back. No game-module or `GameRunner --server` hook creates `NetTargetServer` (as for
-  abilities). Fixate time on clients is the remaining at the last table update, not counted down.
+  rolled back. ~~No game-module or `GameRunner --server` hook creates `NetTargetServer`~~ Done
+  (`NetGameplayServer`). Fixate time on clients is the remaining at the last table update, not counted down.
 - No `Threat` / `Target` inspector affordances beyond the default fields; `target.*` mutating
   tools only work while playing (they change the live world, not undo steps).
 
@@ -2371,7 +2377,8 @@ Not done:
 - Networking: clients predict nothing (a move shows after a round trip, ~300 ms at 150 ms
   latency); the mirror is sent by typed messages to the owner because per-client snapshot
   filtering (item 2) doesn't exist; ground loot entities replicate to everyone with their contents.
-  No game-module or `GameRunner --server` hook creates `NetInventoryServer` (like abilities).
+  ~~No game-module or `GameRunner --server` hook creates `NetInventoryServer`~~ Done
+  (`NetGameplayServer`; a dedicated server's store is `<save-slot>.inventories`).
   Requests carry numbers that must increase, so a client that reconnects starts a new sequence on
   a new connection (the server forgets a client's last number when it disconnects).
 - The interaction system's `Pickup` and `Container` still add names to `Interactor.items`; they
@@ -2506,8 +2513,8 @@ Not done:
   through `LootWindow`s. Per-client snapshot filtering (item 2) would allow a public part.
 - Vendors from a data table (rather than a `.vendor` file) aren't supported; vendor reputation
   discounts, faction requirements and "sold out for you" per-player stock aren't modelled.
-- No game-module or `GameRunner --server` hook creates `NetLootServer` / `NetVendorServer` (as with
-  inventories and abilities); games construct them next to `NetInventoryServer`.
+- ~~No game-module or `GameRunner --server` hook creates `NetLootServer` / `NetVendorServer`~~ Done:
+  `NetGameplayServer` makes them, chained to its `NetInventoryServer`.
 
 ### Quests, objectives and per-player phasing (`.quest`, `Phase`, ACRO_NEEDS item 12)
 
@@ -2546,9 +2553,11 @@ Not done:
   preview); edits go through `quest.edit` or JSON. No quest log, tracker, quest markers ("!" / "?"
   over NPCs) or reward-choice `.ui` for players (HUD kit, item 27); no Visual Script nodes (code
   calls `world.questEvent`).
-- No agent playtest of the networked chain: playtest files can't call tools or drive editor network
-  play, which has no typed messages; the chain runs as `QuestToolsTests` instead, and agents can use
-  `quest.state` in a play session.
+- ~~No agent playtest of the networked chain: playtest files can't call tools or drive editor network
+  play~~ Done: playtest `tool` steps run `net.start` and `quest.state {client}` (a typed
+  `QuestRequest` to the editor server's `NetQuestServer`) and check the results; editor only (not
+  `GameRunner --playtest`), and no recorded chain is committed to a project yet (the chain itself
+  still runs as `QuestToolsTests`).
 - Interactions aren't networked on their own: clients credit interact / gather / deliver objectives
   with `QuestRequest` op `interact` (range and phase checked), and doors or containers used over the
   network don't credit anything.
