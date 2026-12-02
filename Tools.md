@@ -1983,6 +1983,37 @@ messages or payload compression; the protocol version is a single number the gam
 schema hash); the compact encoding needs `init(from:)` to read in `encode(to:)` order (types
 that don't set `netEncoding = .keyed`); typed-message counts aren't in `net.stats` or the overlay;
 no playtest coverage (nothing networked is in playtests yet).
+### Network transports: Windows, Web, IPv6 (ACRO_NEEDS item 4)
+
+Not a content builder (no asset, importer, MCP tools or editor tab: transports are engine code
+chosen in the server's and client's code), so the builder rule doesn't apply. `UDPTransport` over
+BSD sockets or Winsock with IPv6 / dual-stack, `WebSocketServerTransport` (ws://, wss:// through a
+run-time-loaded OpenSSL), `WebSocketClientTransport` (the browser's WebSocket in WebAssembly, a native
+TCP / TLS client elsewhere), `MultiTransport` for one NetServer over several transports; the `NetZone`
+tool and `Spikes/WebNetClient` check them end to end. See docs/Networking.md, "Transports".
+
+Verified: macOS (unit tests, `NetZone check`, the browser check with Playwright Chromium over ws:// on
+`[::1]` and wss:// with a self-signed certificate), Linux in Docker (Ubuntu noble, Swift 6.4:
+`NetZone check` and a wss:// + UDP pair with the image's libssl3). Gaps:
+- **Windows is compile-guarded, not run here**: the Winsock paths (`NetSocket.swift`, `LoadLibrary`
+  for OpenSSL) were written blind and are first compiled and run by Windows CI's `NetZone check`
+  step on the next push / PR. The Swift Testing suite (`NetTransportTests`) doesn't run on Windows
+  CI (no test step there); the Windows sockaddr layout is unit-tested on macOS. wss:// on a Windows
+  server needs OpenSSL's DLLs (libssl-3-x64.dll) on PATH; untested.
+- The ACRO_NEEDS "done when" with a Windows client is not shown: `NetZone client udp://<server>:7777`
+  on a Windows PC against a NetZone server with a browser connected would show it.
+- WebSocket is TCP: head-of-line blocking under loss. WebTransport (unreliable datagrams for
+  browsers) is a follow-up that needs an HTTP/3 server (MsQuic / quiche, with the encrypted-transport card).
+- Games don't get it for free yet: the web player (`GamePlayerWeb`) has no connect option, and
+  `GameRunner --server` has no WebSocket port (and its networked runs are POSIX-only); a game wires
+  `MultiTransport` / `WebSocketClientTransport` itself, as NetZone does.
+- No permessage-deflate, no text messages, no WebSocket keep-alive pings from the server (a dead TCP
+  connection is noticed by NetServer's timeout; the server then still holds the socket until the OS
+  reports it closed). The server never closes a connection when NetServer drops its client.
+- A native wss client verifies against OpenSSL's default trust store, which on macOS (Homebrew) may
+  differ from the system keychain.
+- Safari / Firefox weren't run against the WebSocket server (Chromium only); the WebNetClient wasm
+  builds release only (the debug link needs Foundation.Bundle, the known WebInputSmoke issue).
 
 ## Follow-ups
 

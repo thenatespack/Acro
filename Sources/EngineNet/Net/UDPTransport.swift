@@ -1,18 +1,9 @@
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#endif
-import EngineCore
-import EngineGraphics
-import EnginePhysics
-import EngineScene
+// Networking: a non-blocking UDP socket (macOS, Linux and Windows, IPv4 and IPv6) behind
+// `NetTransport`. Bind `::` for a dual-stack socket that talks to IPv4 and IPv6 peers alike
+// (`UDPTransport.dualStack`), `0.0.0.0` / `127.0.0.1` for IPv4 only, `::1` for IPv6 loopback.
+// No encryption: see docs/Networking.md, "Transport". The socket calls are in NetSocket.swift.
 
-// Networking prototype (card 624): a non-blocking IPv4 UDP socket (POSIX; macOS and Linux).
-// No encryption, no connection handshake: a prototype transport for LAN tests and for
-// measuring, not for shipping (see docs/Networking.md, "Transport").
-
-#if canImport(Darwin) || canImport(Glibc)
+#if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || os(Windows)
 public final class UDPTransport: NetTransport {
     public enum Failure: Error, Equatable {
         case socket(Int32)
@@ -20,100 +11,85 @@ public final class UDPTransport: NetTransport {
         case address(String)
     }
 
-    private let fd: Int32
+    private let socket: NetSocket
     /// The port bound (useful after binding port 0).
     public let port: UInt16
-    private var peers: [PeerKey: PeerID] = [:]
-    private var addresses: [PeerID: sockaddr_in] = [:]
+    /// The address bound (its port is `port`).
+    public let localAddress: NetAddress
+    private var peers: [NetAddress: PeerID] = [:]
+    private var addresses: [PeerID: NetAddress] = [:]
     private var nextPeer: UInt64 = 1
     private var buffer = [UInt8](repeating: 0, count: 65536)
 
-    private struct PeerKey: Hashable {
-        var address: UInt32
-        var port: UInt16
-    }
-
-    /// Binds `host:port` (port 0: any free port). Servers bind a known port; clients bind 0.
+    /// Binds `host:port` (port 0: any free port). `host` is a numeric address: `127.0.0.1`,
+    /// `0.0.0.0`, `::1`, `::` (dual-stack: IPv6 and IPv4 peers). Servers bind a known port;
+    /// clients bind 0.
     public init(host: String = "127.0.0.1", port: UInt16 = 0) throws {
-        #if canImport(Darwin)
-        let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
-        #else
-        let fd = socket(AF_INET, Int32(SOCK_DGRAM.rawValue), Int32(IPPROTO_UDP))
-        #endif
-        guard fd >= 0 else { throw Failure.socket(errno) }
-        var address = try Self.address(host: host, port: port)
-        let bound = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        guard let address = NetAddress(host: host, port: port) else { throw Failure.address(host) }
+        let socket: NetSocket
+        do { socket = try NetSocket(family: address.family, kind: .datagram) } catch let error as NetSocketError {
+            throw Failure.socket(error.code)
         }
-        guard bound == 0 else {
-            let error = errno
-            close(fd)
-            throw Failure.bind(error)
-        }
-        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
-        var actual = sockaddr_in()
-        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        _ = withUnsafeMutablePointer(to: &actual) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
-        }
-        self.fd = fd
-        self.port = UInt16(bigEndian: actual.sin_port)
+        do { try socket.bind(address) } catch let error as NetSocketError { throw Failure.bind(error.code) }
+        self.socket = socket
+        localAddress = socket.localAddress ?? address
+        self.port = localAddress.port
     }
 
-    deinit { close(fd) }
+    /// A dual-stack socket on every interface (`::`), or IPv4 only (`0.0.0.0`) where the
+    /// system has no IPv6.
+    public static func dualStack(port: UInt16 = 0) throws -> UDPTransport {
+        do { return try UDPTransport(host: "::", port: port) } catch {
+            return try UDPTransport(host: "0.0.0.0", port: port)
+        }
+    }
 
-    /// The peer for `host:port`, registering it if new: a client's handle to its server.
+    /// Whether this socket can reach IPv6 peers (bound to an IPv6 address).
+    public var isIPv6: Bool { socket.family == .ipv6 }
+
+    /// The peer for `host:port`, registering it if new: a client's handle to its server. `host`
+    /// is a numeric address or a name (resolved, preferring the system's first answer this
+    /// socket can reach).
     public func peer(host: String, port: UInt16) throws -> PeerID {
-        peerID(for: try Self.address(host: host, port: port))
+        let candidates = (try? NetAddress.resolve(host: host, port: port)) ?? []
+        guard let address = candidates.first(where: { socket.native($0) != nil }) else { throw Failure.address(host) }
+        return peer(address)
     }
 
-    public func send(_ bytes: [UInt8], to peer: PeerID) {
-        guard var address = addresses[peer] else { return }
-        _ = bytes.withUnsafeBytes { buffer in
-            withUnsafePointer(to: &address) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    sendto(fd, buffer.baseAddress, buffer.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-                }
-            }
-        }
-    }
-
-    public func receive() -> [NetDatagram] {
-        var received: [NetDatagram] = []
-        let fd = fd
-        while true {
-            var from = sockaddr_in()
-            var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-            let count = buffer.withUnsafeMutableBytes { raw in
-                withUnsafeMutablePointer(to: &from) {
-                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, raw.baseAddress, raw.count, 0, $0, &length) }
-                }
-            }
-            guard count >= 0 else { break } // EAGAIN: nothing left (or an error: try again next poll)
-            received.append(NetDatagram(from: peerID(for: from), bytes: Array(buffer[0..<count])))
-        }
-        return received
-    }
-
-    private func peerID(for address: sockaddr_in) -> PeerID {
-        let key = PeerKey(address: address.sin_addr.s_addr, port: address.sin_port)
+    /// The peer for `address`, registering it if new.
+    public func peer(_ address: NetAddress) -> PeerID {
+        let key = address.unmapped
         if let id = peers[key] { return id }
         let id = PeerID(nextPeer)
         nextPeer += 1
         peers[key] = id
-        addresses[id] = address
+        addresses[id] = key
         return id
     }
 
-    private static func address(host: String, port: UInt16) throws -> sockaddr_in {
-        var address = sockaddr_in()
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = port.bigEndian
-        guard inet_pton(AF_INET, host, &address.sin_addr) == 1 else { throw Failure.address(host) }
-        #if canImport(Darwin)
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        #endif
-        return address
+    /// The address of a peer this transport knows.
+    public func address(of peer: PeerID) -> NetAddress? { addresses[peer] }
+
+    public func send(_ bytes: [UInt8], to peer: PeerID) {
+        guard let address = addresses[peer] else { return }
+        bytes.withUnsafeBytes { _ = socket.send($0, to: address) }
+    }
+
+    public func receive() -> [NetDatagram] {
+        var received: [NetDatagram] = []
+        var skipped = 0
+        while skipped < 1024 {
+            let result = buffer.withUnsafeMutableBytes { socket.receiveDatagram(into: $0) }
+            switch result {
+            case .datagram(let count, let from):
+                received.append(NetDatagram(from: peer(from), bytes: Array(buffer[0..<count])))
+            case .skipped:
+                skipped += 1
+            case .empty:
+                return received // nothing left (or an error: try again next poll)
+            }
+        }
+        return received
     }
 }
 #endif
