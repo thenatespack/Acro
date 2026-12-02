@@ -224,6 +224,7 @@ public struct AssetImporterRegistry: Sendable {
         registry.register(TilemapImporter())
         registry.register(BehaviorTreeImporter())
         registry.register(UIBuildImporter())
+        registry.register(InputMapImporter())
         registry.register(DialogueImporter())
         registry.register(AbilityImporter())
         registry.register(AuraImporter())

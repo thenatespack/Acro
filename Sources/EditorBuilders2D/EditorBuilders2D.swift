@@ -72,7 +72,7 @@ package enum EditorBuilders2D {
                                              open: { $0.run(UIOpenCommand.self, .init(asset: AssetReference($1))) })
 
     static var uiLayout: EditorBuilderModule {
-        EditorBuilderModule(panelID: EditorLayout.uiBuilder, title: "UI Builder", commands: EditorUIBuildCommands.all, asset: uiLayoutAsset,
+        EditorBuilderModule(panelID: EditorLayout.uiBuilder, title: "UI Builder", commands: EditorUIBuildCommands.all + EditorInputBindingsCommands.all, asset: uiLayoutAsset,
                             inspector: { context in
             let session = context.session, id = context.asset
             guard session.isUIBuildFile(id) else { return nil }

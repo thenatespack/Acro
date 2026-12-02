@@ -83,13 +83,17 @@ public enum UIBuildWidgetType: String, Codable, CaseIterable, Sendable {
     case dialog
     /// Need / greed / pass roll popups (an array of rolls).
     case rollFrame
+    /// The keybind list of the settings screen (ACRO_NEEDS 29): category rows or action rows with
+    /// their two bindings, conflicts marked; focusable, so mouse, keyboard and gamepad all work.
+    /// `KeybindSettings` (Engine) fills it and answers its events.
+    case keybindList
 
     /// Whether the player changes its value (slider, toggle, text field): it writes its bound key and sends its event.
     public var isInput: Bool { self == .slider || self == .toggle || self == .textField }
     /// Whether keyboard / gamepad focus can land on it (buttons and inputs).
-    public var isFocusable: Bool { self == .button || isInput }
+    public var isFocusable: Bool { self == .button || isInput || self == .keybindList }
     /// Whether it sends an event (a button, an input or a HUD widget that can be clicked).
-    public var sendsEvents: Bool { self == .button || isInput || (isHUD && self != .castBar && self != .combatText) }
+    public var sendsEvents: Bool { self == .button || isInput || self == .keybindList || (isHUD && self != .castBar && self != .combatText) }
     /// Whether it is one of the MMO HUD widgets, which show structured gameplay values (UIBuildHUD.swift).
     public var isHUD: Bool { Self.hudTypes.contains(self) }
     /// The MMO HUD widget types.
@@ -704,18 +708,19 @@ public struct UIBuild: Codable, Equatable, Sendable {
 
     /// Layouts to start from by name: "hud" (`starter`), "menu", "dialogue" (DialogueLayout.swift),
     /// "empty", and the MMO HUD and its windows (UIBuildHUD.swift): "mmoHud", "mmoBags",
-    /// "mmoCharacter", "mmoQuestLog", "mmoVendor", "mmoLoot", "mmoCombatLog", "mmoSpellbook".
+    /// "mmoCharacter", "mmoQuestLog", "mmoVendor", "mmoLoot", "mmoCombatLog", "mmoSpellbook", and
+    /// the settings screens (UIBuildSettings.swift): "settings" and "keybinds".
     public static func preset(_ name: String) -> UIBuild? {
         switch name {
         case "hud": starter
         case "menu": menu
         case "dialogue": dialogue
         case "empty": UIBuild()
-        default: mmoPreset(name)
+        default: mmoPreset(name) ?? settingsPreset(name)
         }
     }
 
-    public static let presetNames = ["hud", "menu", "dialogue", "empty"] + mmoPresetNames
+    public static let presetNames = ["hud", "menu", "dialogue", "empty"] + mmoPresetNames + settingsPresetNames
 
     // MARK: Lookup
 
