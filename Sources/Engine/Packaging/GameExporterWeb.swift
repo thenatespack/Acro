@@ -308,6 +308,11 @@ extension GameExporter {
         simulate on the CPU, without depth-buffer collisions). Add ?renderer=webgpu, webgl2 or auto
         to the address to pick one; the choice is remembered. Hardware acceleration must be on.
 
+        Multiplayer
+        Add ?server=wss://<host>:7778 (or ws:// for a page on http) to join a dedicated server
+        (Editor --build-server) as a client; the project's runtime.network.serverURL is the default,
+        ?offline=1 plays alone. Browsers can't send UDP: the server's WebSocket port (7778) is the way in.
+
         Files
         index.html, loader.js   the page and its loader (saves.js keeps saves in the browser,
                                 webgl2.js is the WebGL 2 renderer's JavaScript side)

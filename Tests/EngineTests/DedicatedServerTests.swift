@@ -202,6 +202,83 @@ struct DSPong: NetMessage, Equatable {
         #expect(session.lines.last?.contains("\"event\":\"server.stopped\"") == true)
     }
 
+    /// `makeTransport`: UDP and WebSocket clients join the same world, see each other's avatar
+    /// walk, `/healthz` counts them per transport, and a shutdown closes the WebSocket (1001).
+    @Test func webSocketAndUDPClientsShareTheWorld() throws {
+        var options = Session.defaultOptions
+        options.port = 0
+        options.webSocketPort = 0
+        let box = LineBox()
+        let world = World()
+        world.spawn(Transform(position: Vec3(0, 0, 0)), Name("Prop"))
+        let server = DedicatedServer(world: world, transport: try DedicatedServer.makeTransport(options: options), options: options,
+                                     name: "Test", log: ServerLog(format: .json, write: { box.append($0) }))
+        let udpPort = try #require(server.udpTransport).port
+        let web = try #require(server.webSocketTransport)
+        #expect(web.pingInterval == 15 && web.idleTimeout == 45)
+        let udpSocket = try UDPTransport.dualStack()
+        let wsSocket = try WebSocketClientTransport(url: "ws://[::1]:\(web.port)/")
+        let clients = [NetClient(world: World(), transport: udpSocket, server: try udpSocket.peer(host: "127.0.0.1", port: udpPort)),
+                       NetClient(world: World(), transport: wsSocket, server: wsSocket.server)]
+        let messages = clients.map { NetClientMessages(client: $0, protocolVersion: 1) }
+        var avatars: [EntityID?] = [nil, nil]
+        func run(seconds: Double, input: Bool) {
+            let deadline = Date().addingTimeInterval(seconds)
+            while Date() < deadline {
+                server.step()
+                for (i, client) in clients.enumerated() {
+                    if input, avatars[i] != nil { _ = client.sendInput(NetCharacterInput(move: Vec2(i == 0 ? 3 : -3, 0)).encoded()) }
+                    client.update(dt: 1 / server.options.tickRate)
+                    for case .message(let bytes) in messages[i].update() where bytes.count == 16 {
+                        func half(_ range: Range<Int>) -> UInt64 { bytes[range].reversed().reduce(0) { $0 << 8 | UInt64($1) } }
+                        avatars[i] = EntityID(high: half(0..<8), low: half(8..<16))
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+        }
+        func position(_ id: EntityID?, in client: NetClient) -> Vec3? {
+            id.flatMap { client.world.entity(for: $0) }.flatMap { client.world.get(Transform.self, for: $0) }?.position
+        }
+        run(seconds: 1.5, input: false)
+        let udpAvatar = try #require(avatars[0]), wsAvatar = try #require(avatars[1])
+        #expect(server.health().clientsByTransport == ["udp": 1, "websocket": 1])
+        let body = server.response(method: "GET", path: "/healthz").body
+        #expect(body.contains("\"clientsByTransport\":{\"udp\":1,\"websocket\":1}") && body.contains("\"webSocketPort\":\(web.port)"))
+        #expect(box.lines.contains { $0.contains("client.connected") && $0.contains("\"transport\":\"websocket\"") })
+        // Each sees the other's avatar walk (+x for the UDP one, -x for the WebSocket one).
+        let before = (position(wsAvatar, in: clients[0]), position(udpAvatar, in: clients[1]))
+        run(seconds: 1.5, input: true)
+        let after = (position(wsAvatar, in: clients[0]), position(udpAvatar, in: clients[1]))
+        #expect((before.0?.x ?? 0) - (after.0?.x ?? 0) > 2, "the UDP client sees the WebSocket client's avatar walk -x")
+        #expect((after.1?.x ?? 0) - (before.1?.x ?? 0) > 2, "the WebSocket client sees the UDP client's avatar walk +x")
+
+        server.shutdown()
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline, !wsSocket.isSocketClosed { _ = wsSocket.receive(); Thread.sleep(forTimeInterval: 0.005) }
+        #expect(wsSocket.closeCode == 1001 && wsSocket.closeReason == "server shutting down")
+        #expect(web.connectionCount == 0)
+    }
+
+    @Test func webSocketOptions() throws {
+        var options = DedicatedServerOptions()
+        #expect(options.webSocketPort == 7778 && options.webSocketPingInterval == 15)
+        var args = ["9001", "a.pem", "b.pem", "5"][...]
+        for flag in ["--ws-port", "--cert", "--key", "--ws-ping"] { #expect(try options.apply(flag: flag) { args.removeFirst() }) }
+        #expect(options.webSocketPort == 9001 && options.certificatePath == "a.pem" && options.keyPath == "b.pem" && options.webSocketPingInterval == 5)
+        #expect(try options.apply(flag: "--no-ws") { "" })
+        #expect(options.webSocketPort == nil)
+        // --cert without --key is refused.
+        var half = DedicatedServerOptions()
+        half.port = 0
+        half.webSocketPort = 0
+        half.certificatePath = "a.pem"
+        #expect(throws: ServerError.self) { _ = try DedicatedServer.makeTransport(options: half) }
+        // --no-ws: plain UDP.
+        half.webSocketPort = nil
+        #expect(try DedicatedServer.makeTransport(options: half) is UDPTransport)
+    }
+
     @Test func optionsParseAndLogLinesAreJSON() throws {
         var options = DedicatedServerOptions()
         var args = ["30", "9000", "text"][...]
@@ -245,7 +322,7 @@ struct DSPong: NetMessage, Equatable {
         #expect(exporter.buildEnvironment == ["ENGINE_HEADLESS=1"])
         #expect(exporter.outputURL.lastPathComponent == "DSGameServer")
         let dockerfile = exporter.serverDockerfile
-        #expect(dockerfile.contains("FROM ubuntu:24.04") && dockerfile.contains("EXPOSE 7777/udp 8080/tcp"))
+        #expect(dockerfile.contains("FROM ubuntu:24.04") && dockerfile.contains("EXPOSE 7777/udp 7778/tcp 8080/tcp"))
         #expect(dockerfile.contains("HEALTHCHECK") && dockerfile.contains("--check-health") && dockerfile.contains("STOPSIGNAL SIGTERM"))
         #expect(!dockerfile.contains("vulkan") && !dockerfile.contains("libx11"))
         #expect(GameServerExport.imageTag(name: "DSGameServer", architecture: .x86_64) == "dsgame-server:amd64")

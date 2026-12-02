@@ -116,10 +116,16 @@
   // options, ?env=<NAME=value,...> sets environment variables (ENGINE_OVERLAY=1, ...),
   // ?probe=<n> (spike) runs the frame-driver probe for n frames when the engine can't start,
   // ?renderer=webgpu|webgl2|auto picks the renderer (and wins over the saved choice),
-  // ?textures=bc|astc the texture family's pack (when the export has a pack per family).
+  // ?textures=bc|astc the texture family's pack (when the export has a pack per family),
+  // ?server=ws://host:7778 (or wss://) joins that dedicated server as a client (docs/Server.md;
+  // the project's runtime.network.serverURL is the default), ?offline=1 plays alone, ?bot=1 walks
+  // the avatar on its own (tests). The client's state is on `acro.net` (JSON).
   const query = new URLSearchParams(location.search);
   const args = (query.get("args") ?? "").split(",").filter(Boolean);
   if (query.has("scene")) args.push("--scene", query.get("scene"));
+  if (query.has("server")) args.push("--connect", query.get("server"));
+  if (query.get("offline") === "1") args.push("--offline");
+  if (query.get("bot") === "1") args.push("--bot");
   startPlayer({
     canvas: document.getElementById("game"),
     status: document.getElementById("status"),

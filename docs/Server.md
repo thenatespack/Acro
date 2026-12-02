@@ -1,8 +1,8 @@
 # Dedicated servers
 
 A dedicated server runs a game's world with no window, GPU or audio, on a Linux machine (a
-$20 VPS, a container) or a Mac, and serves it to clients over UDP with the engine's networking
-(docs/Networking.md). ACRO_NEEDS item 1, Roadmap 8B (the dedicated-server part; lobbies and
+$20 VPS, a container) or a Mac, and serves it to clients over UDP and WebSocket (browsers) with
+the engine's networking (docs/Networking.md): native and web clients join the same world. ACRO_NEEDS item 1, Roadmap 8B (the dedicated-server part; lobbies and
 matchmaking are still open).
 
 What there is:
@@ -15,22 +15,24 @@ What there is:
 | The exported server's `main` | `GameServer.main` |
 | Server export (Linux x86_64 / arm64 in Docker, or macOS) with a Dockerfile | `Editor --build-server`, MCP `game.buildServer`, `GameServerExport` |
 | Running a module as a server without exporting | `GameRunner <module> [scene] --server` |
-| Test clients | `GameRunner <module> [scene] --connect host:port --headless --bot` |
+| Test clients | `GameRunner <module> [scene] --connect host:port \| ws://host:7778 --headless --bot` |
+| Game clients: exported players and web builds | `--connect`, the web page's `?server=wss://host:7778`, or the project's `runtime.network.serverURL` (`NetPlayerGame`) |
 
 ## Running one
 
 From source, on this machine:
 
 ```sh
-swift run GameRunner SampleGame --server --avatars              # UDP 7777, http://0.0.0.0:8080/healthz
+swift run GameRunner SampleGame --server --avatars              # UDP 7777, WebSocket 7778, http://0.0.0.0:8080/healthz
 swift run GameRunner SampleGame --connect 127.0.0.1:7777          # a client with a window
 swift run GameRunner SampleGame --connect 127.0.0.1:7777 --headless --bot --duration 30
+swift run GameRunner SampleGame --connect ws://127.0.0.1:7778 --headless --bot --duration 30   # over WebSocket
 ```
 
 Exported (see "Building the server" below), in its folder:
 
 ```sh
-./run.sh [--port 7777] [--tick-rate 20] [--max-clients 16] [--health-port 8080 | --no-health]
+./run.sh [--port 7777] [--ws-port 7778 | --no-ws] [--cert chain.pem --key key.pem] [--tick-rate 20] [--max-clients 16] [--health-port 8080 | --no-health]
          [--log json|text] [--avatars] [--save-slot world] [--autosave 300]
 ./SampleGameServer --check-health          # exit 0 when the local /healthz answers 200
 ```
@@ -39,7 +41,10 @@ Flags (`DedicatedServerOptions`, the same for GameRunner `--server` and an expor
 
 | Flag | Default | |
 |---|---|---|
-| `--host`, `--port` | 0.0.0.0, 7777 | The UDP address clients connect to |
+| `--host`, `--port` | `::` (dual-stack IPv6 + IPv4), 7777 | The UDP address clients connect to |
+| `--ws-port` / `--no-ws` | 7778 | The WebSocket port (TCP, on `--host`) for browsers and `ws://` / `wss://` clients; UDP and WebSocket clients join the same world (`MultiTransport`). 0 picks a free port |
+| `--cert`, `--key` | none | A PEM certificate chain and its private key: the WebSocket port is then wss:// (TLS through the system's OpenSSL, loaded at run time). A web build served over https can only open wss:// |
+| `--ws-ping` | 15 s | Seconds between WebSocket keep-alive pings; a connection silent for three intervals is closed. 0: no pings |
 | `--tick-rate` | 20 | Simulation ticks per second (1-240). Each tick runs `world.update` with the tick's dt (the module's systems, physics in its fixed steps), the network, the health endpoint |
 | `--snapshot-rate` | the tick rate | Snapshots per second to each client |
 | `--max-clients` | 16 | Clients beyond it are denied (`serverFull`) |
@@ -71,11 +76,17 @@ runs scenes and module systems directly.
 `GET /healthz` (also `/health` and `/`) answers JSON (`DedicatedServerHealth`):
 
 ```json
-{"bytesInPerSecond":1452,"bytesOutPerSecond":4792,"clients":1,"cpuPercent":2.18,"entities":10,
- "maxClients":16,"measuredTickRate":20.04,"memoryMB":16.6,"name":"SampleGame","overruns":0,"port":7790,
- "replicatedEntities":7,"status":"ok","tickMsMax":1.093,"tickMsMean":0.946,"tickRate":20,"ticks":204,
- "uptimeSeconds":10.153,"version":"0.45.4"}
+{"bytesInPerSecond":1452,"bytesOutPerSecond":4792,"clients":2,"clientsByTransport":{"udp":1,"websocket":1},
+ "cpuPercent":2.18,"entities":11,"maxClients":16,"measuredTickRate":20.04,"memoryMB":16.6,"name":"SampleGame",
+ "overruns":0,"port":7790,"replicatedEntities":8,"status":"ok","tickMsMax":1.093,"tickMsMean":0.946,"tickRate":20,
+ "ticks":204,"uptimeSeconds":10.153,"version":"0.45.4","webSocketConnections":1,"webSocketPort":7791,
+ "webSocketSecure":false}
 ```
+
+`clientsByTransport` counts connected clients per transport (`udp`, `websocket`: ws:// and wss://);
+`webSocketConnections` counts the WebSocket port's open connections, including ones still
+handshaking or closing. The `server.stats` log line has `udpClients` and `wsClients`, and
+`client.connected` says which `transport` the client came over.
 
 HTTP 200 while running, 503 with `"status":"stopping"` during a shutdown (so a load balancer
 drains). `cpuPercent` is the process's user + system CPU over the last stats window, in percent of
@@ -110,7 +121,9 @@ SIGTERM (`docker stop`) or SIGINT (Ctrl-C) ends the loop after the current tick,
    `/healthz` answers 503.
 2. `DedicatedServer.onShutdown` hooks run (game code flushes its own state).
 3. With `--save-slot`, the `Saveable` entities are saved.
-4. Every client is disconnected (the disconnect is sent three times) and logged.
+4. Every client is disconnected (the disconnect is sent three times) and logged. WebSocket
+   clients then get a close frame (1001, "server shutting down") and the server waits up to 2 s
+   for them to answer before closing the connections (`WebSocketServerTransport.closeAll` and `drain`).
 5. The health endpoint closes; `server.stopped` is logged; the process exits 0.
 
 A second SIGINT exits at once (status 130). Docker's default stop timeout (10 s) is plenty.
@@ -138,6 +151,10 @@ A second SIGINT exits at once (status 130). Docker's default stop timeout (10 s)
   shows as connected. Handlers get the sender's avatar as `context.player`.
 - `DedicatedServer.current` is the running server: `onClientConnected`, `onClientDisconnected`,
   `onMessage` (raw byte messages), `onShutdown`, `net` (the `NetServer`), `messages`, `world`.
+- **Dropped clients**: when the server drops or kicks a client (timeout, `net.disconnect`, a
+  wrong protocol version, shutdown) a WebSocket client also gets a close frame with a code (4000
+  timed out, 4001 kicked, 4002 update required, 1001 shutting down; docs/Networking.md "Closing")
+  and its connection is closed and freed.
 - **Avatars** (`--avatars`): each client gets an entity with Transform, CharacterController,
   Name ("Player N") and MeshRenderer (a cube), replicated with an exact Transform, at the entity
   named `PlayerSpawn` / `SpawnPoint` / `Spawn` (else the origin), 1.5 m apart. Its client learns
@@ -148,6 +165,37 @@ A second SIGINT exits at once (status 130). Docker's default stop timeout (10 s)
   colliders gets characters with gravity off (they would fall forever). The avatar is despawned
   when its client leaves. Games with their own player logic leave `--avatars` off and spawn
   players in `onClientConnected` or a message handler.
+
+## Web and native game clients
+
+An exported game joins a dedicated server instead of playing alone when it is given a server:
+
+- **Web builds** (`Editor --build-game <project> --platform web`): the page's `?server=ws://host:7778`
+  (or `wss://`; a page served over https can only open wss://), else the project's
+  `runtime.network.serverURL` (Project.json; MCP `settings.setProject`). `?offline=1` plays alone,
+  `?bot=1` walks the avatar on its own. Browsers can't send UDP, so web builds need the server's
+  WebSocket port.
+- **Native exported players**: `--connect ws://host:7778`, `wss://…` or `host:7777` (UDP), else the
+  same project setting; `--offline`, `--bot`, `--insecure` (self-signed wss:// certificates).
+- **GameRunner**: `--connect host:port | ws://… | wss://…` (`--insecure`), as above.
+
+The client (`NetPlayerGame`) loads the pack's start scene into a world numbered like the server's,
+so scene entities are matched by id, and shows the server's replicated state (no gameplay systems
+run on it). It runs the module's typed-message handlers (`GameModule.netMessages`), so the version
+check passes. With `--avatars` on the server it moves the character it was given with WASD / the
+arrow keys / the left stick, Space to jump. The page's `acro.net` has its state as JSON (`state`,
+`client`, `avatar`, `walked`, `players` with positions, `snapshots`, `rttMs`); a disconnect shows
+on the page as an error. The client is the stock avatar viewer: a game with its own client logic
+(camera, prediction, UI) builds on `NetClient` itself.
+
+Checked (macOS, loopback): `Spikes/WebNetClient/game-check.mjs` runs a GameRunner `--server
+--avatars` with the SampleGame scene, the SampleGame Web export in Playwright's Chromium
+(`?server=ws://127.0.0.1:<port>&bot=1`) and a native `GameRunner --connect … --headless --bot`
+over UDP; each must see the other's avatar walk, and after the server's SIGTERM the page must report
+the WebSocket close (1001). Result (SampleGame release Web export, 19.4 MB wasm, WebGPU): the browser
+joined over ws:// as client 1, walked 8.7 m in its first seconds and saw the UDP client's avatar walk;
+the UDP client saw the browser's avatar walk 89 m in its 30 s; the stop showed "closed (1001 server
+shutting down)" on the page. The same with `SECURE=1` (wss:// with a self-signed certificate) passed.
 
 ## Building the server
 
@@ -172,7 +220,7 @@ of that architecture, and lays out:
 
 `--image` then runs `docker build` there, tagged `samplegame-server:arm64` / `:amd64`. The
 Dockerfile is `ubuntu:24.04` plus libstdc++, zlib and libcurl, an unprivileged `game` user, saves in a
-`/data` volume, `EXPOSE 7777/udp 8080/tcp`, a `HEALTHCHECK` through `--check-health` and
+`/data` volume, `EXPOSE 7777/udp 7778/tcp 8080/tcp`, a `HEALTHCHECK` through `--check-health` and
 `STOPSIGNAL SIGTERM`. The build warns about scenes where nothing is marked `Replicated` (every
 entity with a Transform goes to every client), scenes without colliders (avatars float) and
 projects without game code.
@@ -214,10 +262,12 @@ docker save samplegame-server:amd64 | gzip | ssh root@<vps> 'gunzip | docker loa
 # (or docker tag + docker push to a registry and docker pull on the VPS)
 
 # On the VPS: open the ports and run it.
-ufw allow 7777/udp && ufw allow 8080/tcp        # 8080 only if the health check is polled from outside
+ufw allow 7777/udp && ufw allow 7778/tcp && ufw allow 8080/tcp   # 8080 only if the health check is polled from outside
 docker run -d --name samplegame-server --restart unless-stopped \
-    -p 7777:7777/udp -p 8080:8080 -v samplegame-data:/data \
+    -p 7777:7777/udp -p 7778:7778 -p 8080:8080 -v samplegame-data:/data \
     samplegame-server:amd64 --avatars --save-slot world
+# wss:// for web builds served over https: mount the certificate and pass it
+#   -v /etc/letsencrypt:/certs:ro ... --cert /certs/live/<host>/fullchain.pem --key /certs/live/<host>/privkey.pem
 docker logs -f samplegame-server                 # JSON lines
 curl http://<vps>:8080/healthz
 
@@ -235,13 +285,17 @@ Without Docker, copy the `linux-x86_64-server/SampleGameServer` folder and run `
 under systemd (`ExecStart=/srv/SampleGameServer/run.sh --avatars`, `KillSignal=SIGTERM`,
 `Environment=ENGINE_USER_DATA_DIR=/var/lib/samplegame`, `Restart=on-failure`).
 
-Ports: 7777/udp (game), 8080/tcp (health). The server's UDP has no encryption yet (ACRO_NEEDS
+Ports: 7777/udp (game, native clients), 7778/tcp (game over WebSocket: browsers), 8080/tcp (health).
+The server's UDP has no encryption yet (ACRO_NEEDS
 item 3): don't put anything secret on it.
 
 ## Not done yet
 
 - Lobbies, matchmaking, invites, host migration, NAT punch-through and relays (the rest of 8B).
-- Windows servers (no Winsock in `UDPTransport` yet; the server code is POSIX-only) and IPv6.
+- Windows servers: the transports run on Winsock now, but `DedicatedServer` (the tick loop, signals,
+  the health endpoint) is still POSIX-only.
+- WebSocket is TCP (head-of-line blocking under loss); WebTransport for browsers waits for the
+  encrypted transport.
 - Scene switching on a server: `context.loadScene` isn't applied (clients would need to follow).
 - Textures are still cooked into the server's pack (as imported, not compressed); the server
   just never loads them. A cook mode that leaves them out would make packs smaller.

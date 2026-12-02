@@ -17,7 +17,8 @@ import EngineScene
 //   "window" : { "title" : "Neon Alley", "width" : 1600, "height" : 900, "vsync" : true, "quality" : "high",
 //                "renderResolution" : "1080p", "upscaler" : "fsr1", "upscalerSharpness" : 0.2, "msaa" : 4,
 //                "backend" : "metal", "minWidth" : 640, "minHeight" : 360 },
-//   "physics" : { "gravity" : [0, -9.81, 0], "fixedTimestep" : 0.016666 }
+//   "physics" : { "gravity" : [0, -9.81, 0], "fixedTimestep" : 0.016666 },
+//   "network" : { "serverURL" : "wss://play.example.com:7778" }
 // }
 // ```
 //
@@ -123,16 +124,33 @@ public struct ProjectRuntimeSettings: Equatable, Sendable, Codable {
         public var isEmpty: Bool { self == Physics() }
     }
 
+    /// Multiplayer: the dedicated server exported games join.
+    public struct Network: Equatable, Sendable, Codable {
+        /// The server the exported game joins as a client (docs/Server.md): `ws://host:7778` or
+        /// `wss://host:7778` (web builds need one of these; a page served over https needs wss://),
+        /// or `host:7777` for UDP (native builds). nil: the game plays on its own. The player's
+        /// `--connect` and the web page's `?server=` win.
+        public var serverURL: String?
+
+        public init(serverURL: String? = nil) {
+            self.serverURL = serverURL
+        }
+
+        public var isEmpty: Bool { serverURL?.isEmpty ?? true }
+    }
+
     public var window: Window?
     public var physics: Physics?
+    public var network: Network?
 
-    public init(window: Window? = nil, physics: Physics? = nil) {
+    public init(window: Window? = nil, physics: Physics? = nil, network: Network? = nil) {
         self.window = window
         self.physics = physics
+        self.network = network
     }
 
     /// Whether nothing is set (then `Project.json` leaves `runtime` out).
-    public var isEmpty: Bool { (window?.isEmpty ?? true) && (physics?.isEmpty ?? true) }
+    public var isEmpty: Bool { (window?.isEmpty ?? true) && (physics?.isEmpty ?? true) && (network?.isEmpty ?? true) }
 
     /// The allowed window sizes and fixed timesteps.
     public static let windowSizeRange = 64...16384
@@ -176,6 +194,9 @@ public struct ProjectRuntimeSettings: Equatable, Sendable, Codable {
         }
         if let g = physics?.gravity, !(g.x.isFinite && g.y.isFinite && g.z.isFinite) { return "runtime.physics.gravity must be finite" }
         if let g = physics?.gravity2D, !(g.x.isFinite && g.y.isFinite) { return "runtime.physics.gravity2D must be finite" }
+        if let url = network?.serverURL, !url.isEmpty, !(url.hasPrefix("ws://") || url.hasPrefix("wss://") || url.contains(":")) {
+            return "runtime.network.serverURL '\(url)' isn't a server address (ws://host:7778, wss://host:7778 or host:7777)"
+        }
         return nil
     }
 

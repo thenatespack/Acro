@@ -544,7 +544,7 @@ public final class NetServerMessages {
             if let kickAt = peer.kickAt {
                 if time >= kickAt || server.connectionStats(of: client)?.unackedMessages == 0 {
                     peers[client] = nil
-                    server.disconnect(client)
+                    server.disconnect(client, close: .updateRequired)
                 }
             } else if peer.connectedAt == nil {
                 peers[client]?.connectedAt = time
@@ -780,7 +780,7 @@ public final class NetClientMessages {
                 stats.versionMismatches += 1
                 EngineLog.warning("net messages: \(reason)", category: "net")
                 onUpdateRequired?(update)
-                client.disconnect()
+                client.disconnect(close: .updateRequired)
             default:
                 problem(.malformed("unexpected control frame"))
             }
