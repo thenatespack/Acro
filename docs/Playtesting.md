@@ -69,6 +69,30 @@ them: `input.action`, `input.gamepad`, `input.inject`, `input.clear`, `play.step
 a recording that replays exactly, keep play paused and use `play.step`. Edits to the live world,
 such as `component.setField`, aren't recorded.
 
+### Network play
+
+A playtest can run editor network play (a server and N clients in the editor, with typed messages
+and the networked gameplay services on both sides; docs/Gameplay.md) with `tool` steps: a step
+runs an editor tool by name with `arguments`, and with `expect` (dotted paths into the tool's
+result and the values they must equal) it is a check too.
+
+```json
+{"tool": "net.start", "arguments": {"clients": 1}, "expect": {"active": true}},
+{"frames": 30},
+{"tool": "quest.state", "label": "client 1 accepts the errand",
+ "arguments": {"entity": "<hero id>", "op": "accept", "quest": "errand", "npc": "<ranger id>", "client": 1},
+ "expect": {"ok": true, "log.0.status": "active"}},
+{"assert": {"entity": "Hero", "component": "Target", "exists": true}}
+```
+
+`client: 1` sends the request as client 1 (its `QuestRequest` to the server's `NetQuestServer`)
+and steps frames until the reply; the result is the server's. The in-play tools that take
+`client` are `quest.state`, `inventory.move`, `inventory.equip`, `target.set`, `ability.cast` and
+`vendor.trade`. While a playtest records, an agent's successful `net.start`, `net.stop`,
+`net.setConditions` calls and those tools' calls with `client` are recorded as `tool` steps.
+Assertions check the server's world. Tool steps run in the editor only (`playtest.run`); headless
+runs report them as errors, and `playtest.*` tools can't be steps.
+
 ## Headless
 
 GameRunner plays a scene without a window, with the same play systems as the editor: the game

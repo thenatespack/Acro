@@ -34,6 +34,9 @@ public struct PlaytestTarget {
     /// Runs this many frames at `dt` (nil: the fixed step), applying scheduled input and the
     /// driver's (`applyFrameInput`).
     public var runFrames: (Int, Double?) -> Void
+    /// Runs a host tool by name with JSON arguments and returns its JSON result (`tool` steps).
+    /// Nil (headless hosts): tool steps are errors.
+    public var runTool: ((String, JSON) throws -> JSON)?
 
     public init(world: @escaping () -> World, input: @escaping () -> Input, inputPlayer: @escaping () -> InputPlayer,
                 frame: @escaping () -> Int, time: @escaping () -> Double, fixedStep: @escaping () -> Double,
@@ -148,9 +151,9 @@ public final class PlaytestDriver {
 
     private func run(_ step: PlaytestStep, index: Int?) throws -> PlaytestCheck? {
         let kinds = [step.frames != nil, step.action != nil, step.gamepad != nil, step.input != nil, step.clearInput == true,
-                     step.assert != nil].filter { $0 }.count
+                     step.assert != nil, step.tool != nil].filter { $0 }.count
         guard kinds <= 1 else {
-            throw PlaytestError("a step does one thing: frames, action, gamepad, input, clearInput or assert")
+            throw PlaytestError("a step does one thing: frames, action, gamepad, input, clearInput, assert or tool")
         }
         syncFrames()
         if let frames = step.frames {
@@ -177,8 +180,12 @@ public final class PlaytestDriver {
             let check = self.check(assertion, step: index)
             record(step)
             return check
+        } else if let tool = step.tool {
+            let check = try runTool(tool, step, index: index)
+            record(step)
+            return check
         } else if step.note == nil {
-            throw PlaytestError("the step does nothing (set frames, action, gamepad, input, clearInput, assert or note)")
+            throw PlaytestError("the step does nothing (set frames, action, gamepad, input, clearInput, assert, tool or note)")
         }
         record(step)
         return nil
@@ -422,6 +429,34 @@ public final class PlaytestDriver {
         let (passed, message, actual) = Self.evaluate(assertion, in: target.world())
         let check = PlaytestCheck(label: assertion.label ?? Self.describe(assertion), passed: passed, message: message,
                                   actual: actual, frame: target.frame(), time: target.time(), step: step)
+        checks.append(check)
+        return check
+    }
+
+    /// A `tool` step: runs the tool through the host; with `expect`, checks its result.
+    private func runTool(_ tool: String, _ step: PlaytestStep, index: Int?) throws -> PlaytestCheck? {
+        guard let run = target.runTool else {
+            throw PlaytestError("`tool` steps (\(tool)) run in the editor only (playtest.run, playtest.start); this host has no tools")
+        }
+        let result: JSON
+        do {
+            result = try run(tool, step.arguments ?? .object([:]))
+        } catch {
+            throw PlaytestError("\(tool): \(error)")
+        }
+        guard let expect = step.expect else { return nil }
+        guard case .object(let expected) = expect else { throw PlaytestError("`expect` is an object: result paths and their values") }
+        var failures: [String] = []
+        for (path, value) in expected.sorted(by: { $0.key < $1.key }) {
+            let actual = Self.lookup(path, in: result)
+            if actual.map({ Self.equal($0, value, tolerance: 1e-4) }) != true {
+                failures.append("\(path) is \(actual?.text ?? "missing"), expected \(value.text)")
+            }
+        }
+        let label = step.label ?? "\(tool) " + expected.keys.sorted().map { "\($0) == \(expected[$0]!.text)" }.joined(separator: ", ")
+        let check = PlaytestCheck(label: label, passed: failures.isEmpty,
+                                  message: failures.isEmpty ? "\(tool) returned the expected values" : failures.joined(separator: "; "),
+                                  actual: result, frame: target.frame(), time: target.time(), step: index)
         checks.append(check)
         return check
     }

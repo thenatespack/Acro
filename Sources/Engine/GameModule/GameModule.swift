@@ -65,7 +65,8 @@ import EngineUI
 // for networked runs (`networkedWorld(_:)`, `GameRunner --server` / `--connect`); 1.4 scene
 // switching from game code (`GameContext.loadScene(_:)`); 1.5 the scripts entry point
 // (`GameModuleABI.scriptsEntryPoint`, below); 1.6 typed network messages for networked runs and
-// dedicated servers (`netMessages(protocolVersion:server:client:)`).
+// dedicated servers (`netMessages(protocolVersion:server:client:)`); 1.7 the networked gameplay
+// services' configuration (`netGameplay(server:client:)`; older modules get the defaults).
 //
 // ## Scripts without registration
 //
@@ -113,7 +114,7 @@ public enum GameModuleABI {
     @inlinable public static var version: Int32 { 1 }
     /// Optional additions within the major version (see "Versions" above); recorded in
     /// `GameModule.abiMinorVersion` by `register`, compiled into the module like `version`.
-    @inlinable public static var minorVersion: Int32 { 6 }
+    @inlinable public static var minorVersion: Int32 { 7 }
     /// The generated entry point that registers the target's `Script` types (ABI 1.5, see
     /// "Scripts without registration" above). Optional, called after `entryPoint`.
     public static let scriptsEntryPoint = "acro_scripts_v1"
@@ -177,6 +178,10 @@ public final class GameModule {
     public private(set) var registerServerMessages: (@MainActor (NetServerMessages) -> Void)?
     /// The same on a client (`NetClientMessages.on`).
     public private(set) var registerClientMessages: (@MainActor (NetClientMessages) -> Void)?
+    /// Changes the networked gameplay services a server makes (ABI 1.7). Set with `netGameplay(server:client:)`.
+    public private(set) var configureGameplayServer: (@MainActor (inout NetGameplayServer.Configuration) -> Void)?
+    /// The same on a client.
+    public private(set) var configureGameplayClient: (@MainActor (inout NetGameplayClient.Configuration) -> Void)?
 
     public init() {}
 
@@ -220,6 +225,32 @@ public final class GameModule {
         netProtocolVersion = protocolVersion
         registerServerMessages = server
         registerClientMessages = client
+    }
+
+    /// The networked gameplay services (EngineNet/Net/GameplayNet.swift; ABI 1.7). Hosts make a
+    /// `NetGameplayServer` (abilities, targeting, inventories, loot, vendors, quests) on every
+    /// dedicated server and in editor network play, and a `NetGameplayClient` on every client,
+    /// after `netMessages`' handlers. `server` / `client` change what they make: pick services,
+    /// rate limits, stores, the starting kit, or opt out with `services = []`. Without this
+    /// call (and in modules built before 1.7) they make everything with the defaults.
+    public func netGameplay(server: (@MainActor (inout NetGameplayServer.Configuration) -> Void)? = nil,
+                            client: (@MainActor (inout NetGameplayClient.Configuration) -> Void)? = nil) {
+        configureGameplayServer = server
+        configureGameplayClient = client
+    }
+
+    /// The server configuration this module asks for (the defaults changed by `netGameplay`).
+    public func gameplayServerConfiguration() -> NetGameplayServer.Configuration {
+        var configuration = NetGameplayServer.Configuration()
+        configureGameplayServer?(&configuration)
+        return configuration
+    }
+
+    /// The client configuration this module asks for.
+    public func gameplayClientConfiguration() -> NetGameplayClient.Configuration {
+        var configuration = NetGameplayClient.Configuration()
+        configureGameplayClient?(&configuration)
+        return configuration
     }
 
     /// Registers a component type, created with `make` by the editor's Add Component. Give it

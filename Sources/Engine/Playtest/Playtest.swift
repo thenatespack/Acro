@@ -111,7 +111,7 @@ public struct Playtest: Codable, Equatable, Sendable {
 }
 
 /// One step of a playtest. Set one kind of step: `frames`, `action`, `gamepad`, `input`,
-/// `clearInput`, `assert` or `note`.
+/// `clearInput`, `assert`, `tool` (editor only) or `note`.
 public struct PlaytestStep: Codable, Equatable, Sendable {
     /// Runs this many game frames (each `dt` seconds, default the playtest's).
     public var frames: Int?
@@ -138,10 +138,23 @@ public struct PlaytestStep: Codable, Equatable, Sendable {
     public var assert: PlaytestAssertion?
     /// A comment, kept in the file and skipped when run.
     public var note: String?
+    /// Runs an editor tool by name with `arguments` (in the editor only: `net.start`, then the
+    /// in-play tools with `client` to act as a network play client). With `expect`, an object of
+    /// dotted paths into the tool's result and the values they must equal, it is also a check.
+    public var tool: String?
+    public var arguments: JSON?
+    public var expect: JSON?
+    /// The check's name in results (a `tool` step with `expect`).
+    public var label: String?
 
     public init(frames: Int? = nil, dt: Double? = nil, action: String? = nil, down: Bool? = nil, duration: Double? = nil,
                 value: Double? = nil, gamepad: PlaytestGamepadInput? = nil, input: [InputStep]? = nil, replace: Bool? = nil,
-                clearInput: Bool? = nil, assert: PlaytestAssertion? = nil, note: String? = nil) {
+                clearInput: Bool? = nil, assert: PlaytestAssertion? = nil, note: String? = nil, tool: String? = nil,
+                arguments: JSON? = nil, expect: JSON? = nil, label: String? = nil) {
+        self.tool = tool
+        self.arguments = arguments
+        self.expect = expect
+        self.label = label
         self.frames = frames
         self.dt = dt
         self.action = action
@@ -161,6 +174,9 @@ public struct PlaytestStep: Codable, Equatable, Sendable {
         PlaytestStep(action: name, down: down, duration: duration, value: value)
     }
     public static func assert(_ assertion: PlaytestAssertion) -> PlaytestStep { PlaytestStep(assert: assertion) }
+    public static func tool(_ name: String, _ arguments: JSON? = nil, expect: JSON? = nil, label: String? = nil) -> PlaytestStep {
+        PlaytestStep(tool: name, arguments: arguments, expect: expect, label: label)
+    }
 }
 
 /// Input for the virtual gamepad a playtest drives (`Input.gamepads`, as "Playtest Pad").

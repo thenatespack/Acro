@@ -461,7 +461,11 @@ public enum QuestStateCommand: EditorCommand {
         public var name: String?
         /// flag: set (true) or clear.
         public var on: Bool?
-        public init(entity: EntityID, op: String? = nil, quest: String? = nil, npc: EntityID? = nil, choice: Int? = nil, name: String? = nil, on: Bool? = nil) {
+        /// Network play: send the op (accept, abandon, turnIn, share, interact) as this client's
+        /// QuestRequest (its player is `entity`) and wait for the server's reply.
+        public var client: Int?
+        public init(entity: EntityID, op: String? = nil, quest: String? = nil, npc: EntityID? = nil, choice: Int? = nil, name: String? = nil, on: Bool? = nil,
+                    client: Int? = nil) {
             self.entity = entity
             self.op = op
             self.quest = quest
@@ -469,6 +473,7 @@ public enum QuestStateCommand: EditorCommand {
             self.choice = choice
             self.name = name
             self.on = on
+            self.client = client
         }
     }
 
@@ -496,7 +501,7 @@ public enum QuestStateCommand: EditorCommand {
 
     public static let id: CommandID = "quest.state"
     public static let title = "Quest State"
-    public static let doc = "While playing: a player's quest log (status and each objective's progress), what it turned in, its flags, every quest's status for it (unavailable, available, active, ready, failed, done) and its last quest events. With `op` it first acts as that player through the same World API a server runs: accept (quest, at npc or any giver in range), abandon, turnIn (quest, choice, at npc), share (to its loot group), event (name: a custom objective event), flag (name, on), interact (npc: credits interact / gather / deliver)."
+    public static let doc = "While playing: a player's quest log (status and each objective's progress), what it turned in, its flags, every quest's status for it (unavailable, available, active, ready, failed, done) and its last quest events. With `op` it first acts as that player through the same World API a server runs: accept (quest, at npc or any giver in range), abandon, turnIn (quest, choice, at npc), share (to its loot group), event (name: a custom objective event), flag (name, on), interact (npc: credits interact / gather / deliver). " + EditorNetPlay.clientToolDoc + "(ops accept, abandon, turnIn, share and interact; event and flag are server-side only)."
     public static func isAvailable(in session: EditorSession) -> Bool { session.isPlaying }
     public static func unavailableReason(in session: EditorSession) -> String? { session.isPlaying ? nil : "Quests run in play mode (play.start first)" }
     public static func run(_ arguments: Arguments, in session: EditorSession) throws -> Result {
@@ -507,7 +512,20 @@ public enum QuestStateCommand: EditorCommand {
         var result = QuestResult()
         let quest = arguments.quest ?? ""
         let npc = try arguments.npc.map { try world.require($0) }
-        switch arguments.op ?? "" {
+        if let index = arguments.client, let op = arguments.op, !op.isEmpty {
+            let ops: [String: QuestOp] = ["accept": .accept, "abandon": .abandon, "turnIn": .turnIn, "share": .share, "interact": .interact]
+            guard let questOp = ops[op] else { throw CommandError.failed("\(title): with `client`, op is accept, abandon, turnIn, share or interact") }
+            let gameplay = try session.netGameplay(client: index, player: arguments.entity, title)
+            guard let quests = gameplay.quests else { throw CommandError.failed("\(title): client \(index) runs no quest service") }
+            let pending = quests.pendingRequests
+            let request = quests.send(questOp, quest: quest, npc: arguments.npc, choice: arguments.choice)
+            guard quests.pendingRequests > pending else { throw CommandError.failed("\(title): client \(index) couldn't send the request") }
+            try session.awaitNetAnswer(title) { quests.replies[request] != nil }
+            let reply = quests.replies[request]!
+            result = reply.accepted ? QuestResult(message: reply.message, quest: reply.quest, granted: reply.granted)
+                : .refused(QuestFailure(rawValue: reply.failure) ?? .requirementsNotMet, reply.message, quest: reply.quest)
+        }
+        switch arguments.client != nil ? "" : arguments.op ?? "" {
         case "": break
         case "accept": result = world.acceptQuest(quest, by: player, from: npc)
         case "abandon": result = world.abandonQuest(quest, by: player)
