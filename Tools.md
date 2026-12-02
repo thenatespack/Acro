@@ -655,6 +655,30 @@ into a face that bulges under them (no step). Hands: the points between fingers 
 and the web thins, so the gaps start a third of the way up the first segment as a U, with a scalloped knuckle
 row; the thumb is 16% shorter and 10-15% thicker; the palm swells toward the thumb near the wrist (thenar).
 Still 126k triangles; IoU front 0.926, right 0.901.
+Painted colour variation (2026-12-02): parts take `paint` (MeshBuildPaint.swift), closing the "one color per
+part" gap above: soft spots (`center`, `radius` or [x, y, z], `falloff`) in the part's space, or on cages
+lists of cage `points` carried through the subdivision stencils; `mix` toward or `multiply` by a colour at a
+`strength`, optional `roughness` factor; welded cages paint both halves. Stored as vertex paint, multiplied
+into the material's base colour, so plain, texture and skin looks all draw it (new mesh_skin_paint(_probes).frag
+variants: skin shading never had vertex paint). Research: facial colour zones as texture artists paint them
+(warm, lighter top; reddish middle band of cheeks, nose and ears; cooler jaw and upper lip on men:
+3dreference.notion.site/Human-Face-Color-Zones-fdf70717d6974ca6a08660cce9fa1294), hemoglobin and melanin
+maps of real faces (redness on cheeks, nose, ears, lips; Jimenez et al. 2010, "A Practical Appearance Model
+for Dynamic Facial Color", iryoku.com/skincolor), and stylized blush as a soft low-opacity airbrush over
+cheeks, nose and ears (tips.clip-studio.com/en-us/articles/16966; instructables.com/Hand-Painted-Game-
+Texture-Character-Skin). The Realistic Human: lighter forehead, redder cheeks, nose tip and wings, darker
+nostrils and eye sockets, cooler jaw, a warm ring round the mouth, lips deeper at the parting line and corners,
+ears redder with a darker concha, a little redness over the knuckles (multiply strengths 0.45-0.85, colours
+within ~20% of white except the nostrils). Stylized Human: a cheek blush (multiply [1, 0.78, 0.76] at 0.6) and
+a warmer nose and ears. Lessons: put spot centers on the surface (the script raycasts the head field:
+`on_face`), a spot whose ellipsoid only grazes the surface barely shows; thin dark details don't survive
+realistic skin (a dark line painted on the skin between the lips was spread out by the subsurface blur;
+[0.2, 0.2, 0.2] at full strength only dimmed it), so they need geometry or occlusion. The lips stay their own
+sunk cages: painting them into the face would need a much denser face grid round the mouth, and the lips
+look's gloss makes them read pale whatever their albedo. Gaps: no paint brush in the viewport (strokes are
+edited as rows: center and radius numbers, no picking a point on the surface), no way to list cage points
+from a selection, no noise / mottling stroke (freckles, blotches), paint is per vertex (coarse on low-poly
+parts; it doesn't tessellate them for the AO bake), sculpts ignore it.
 Cages not done: no Chaikin crease rule, semi-sharp (non-infinite) corner sharpness, face-varying
 UVs or hole tags; limit normals at crease and boundary points are averaged face normals per
 sector (not OpenSubdiv's crease tangent masks), and points still smooth-ruled where the final

@@ -167,6 +167,10 @@ public struct MeshBuildPart: Codable, Equatable, Sendable {
     public var skin: MeshBuildSkin? = nil
     /// Eye settings for `look: "eye"` on a sphere; alone it implies `look: "eye"`. Not in `init`'s parameters: set it after.
     public var eye: MeshBuildEye? = nil
+    /// Painted colour variation (EngineMeshBuild/MeshBuildPaint.swift): soft spots in the part's
+    /// space and, on cages, colours on cage points, carried to the surface as vertex paint.
+    /// Not in `init`'s parameters: set it after.
+    public var paint: [MeshBuildPaint]? = nil
     /// Not in the file: the signs (±1 per axis) the mesh is reflected by, set on mirror copies by
     /// `MeshBuild.expansion()`; `geometry()` applies it.
     public var reflection = Vec3(1, 1, 1)
@@ -280,6 +284,7 @@ public struct MeshBuildPart: Codable, Equatable, Sendable {
          // Edited in the Mesh Builder's own Look rows.
          "look": FieldHints(hidden: true), "lookScale": FieldHints(hidden: true), "wear": FieldHints(hidden: true),
          "grain": FieldHints(hidden: true), "skin": FieldHints(hidden: true), "eye": FieldHints(hidden: true),
+         "paint": FieldHints(hidden: true),
          // Foliage and ribbons: edited in the Mesh Builder's own Foliage rows.
          "cardSize": FieldHints(hidden: true), "count": FieldHints(hidden: true), "density": FieldHints(hidden: true),
          "seed": FieldHints(hidden: true), "on": FieldHints(hidden: true), "along": FieldHints(hidden: true),
@@ -353,6 +358,8 @@ public struct MeshBuildPart: Codable, Equatable, Sendable {
         case path, radius, radii, closed, straight, sections, axis, deform, subdivide
         // Looks.
         case look, lookScale, wear, grain, skin, eye
+        // Painted colour variation.
+        case paint
         // Foliage and ribbons.
         case cardSize, count, density, seed, on, along, open, ribbon
         // Fur and hair (GroomBuild.swift).
@@ -410,6 +417,8 @@ public struct MeshBuildPart: Codable, Equatable, Sendable {
         // Skin and eye looks: lenient.
         skin = (try? c.decodeIfPresent(MeshBuildSkin.self, forKey: .skin)) ?? nil
         eye = (try? c.decodeIfPresent(MeshBuildEye.self, forKey: .eye)) ?? nil
+        // Paint: lenient, a value of the wrong type reads as unset.
+        paint = (try? c.decodeIfPresent([MeshBuildPaint].self, forKey: .paint)) ?? nil
         // Sculpt fields (MeshBuildSculpt.swift).
         blend = try c.decodeIfPresent(MeshBuildBlend.self, forKey: .blend)
         smooth = try c.decodeIfPresent(Float.self, forKey: .smooth)

@@ -1592,6 +1592,70 @@ FIT_ROUNDS = next((a.split("=")[1] for a in sys.argv if a.startswith("--fit=")),
 LEVELS = int(next((a.split("=")[1] for a in sys.argv if a.startswith("--levels=")), "1"))
 
 
+def spot(center, radius, color, strength, mode="multiply", falloff=None, roughness=None):
+    """A paint stroke (MeshBuildPaint.swift): a soft spot in the part's space."""
+    out = {"center": [round(c, 4) for c in center],
+           "radius": round(radius, 4) if isinstance(radius, (int, float)) else [round(r, 4) for r in radius],
+           "color": color, "strength": strength}
+    if mode != "mix":
+        out["mode"] = mode
+    if falloff is not None:
+        out["falloff"] = falloff
+    if roughness is not None:
+        out["roughness"] = roughness
+    return out
+
+
+# Skin colour variation (paint: multiplied into the skin tone, so it suits any tone). After the colour
+# zones of a face (painters' and texture artists' references: a lighter, yellower forehead, a red
+# middle band of cheeks, nose and ears where blood is near the surface, a cooler, darker jaw and
+# upper lip on a man) and hemoglobin maps of real faces (Jimenez et al. 2010, "A Practical
+# Appearance Model for Dynamic Facial Color"): redness on the cheeks, nose tip, nose wings, ears and
+# lips; darker nostrils and eye sockets. Kept subtle: no part changes by more than about 15%.
+def on_face(x, y, origin_z=-0.02, direction=(0.0, 0.0, -1.0)):
+    """Where a ray from inside the head toward the front (or `direction`) leaves the face's surface."""
+    hit = raycast(head_sdf(), (x, y, origin_z), direction, tmax=0.2, step=0.0008)
+    if hit is None:
+        raise ValueError(f"no face at {x}, {y}")
+    return hit
+
+
+def head_paint():
+    return [
+        spot(on_face(0.0, 1.676), (0.07, 0.03, 0.06), [1.0, 0.97, 0.9], 0.6),                # forehead: lighter, yellower
+        spot(on_face(0.036, 1.588), 0.03, [1.0, 0.82, 0.78], 0.65),                          # cheek
+        spot(on_face(0.0, 1.592), 0.014, [1.0, 0.84, 0.79], 0.65),                             # nose tip
+        spot(on_face(0.0138, 1.5838), 0.009, [1.0, 0.82, 0.78], 0.6),                        # nose wing
+        # nostril: up from the underside into the pocket, not down onto the lip
+        spot(add(on_face(0.0062, 1.6, -0.1, (0.0, -1.0, 0.0)), (0.0, 0.0022, 0.0)), (0.0055, 0.0032, 0.0075), [0.42, 0.3, 0.28], 0.85),
+        spot(on_face(0.032, 1.622), (0.022, 0.016, 0.02), [0.9, 0.82, 0.83], 0.6),           # eye socket
+        spot(on_face(0.016, 1.625), 0.009, [0.86, 0.76, 0.75], 0.5),                         # inner eye corner
+        spot(on_face(0.0, 1.522), (0.06, 0.03, 0.06), [0.95, 0.94, 0.96], 0.6),              # jaw and chin: cooler
+        spot(on_face(0.0, 1.566), (0.022, 0.007, 0.02), [0.96, 0.93, 0.94], 0.5),            # upper lip (above the red)
+        spot(on_face(0.0, 1.55), (0.031, 0.014, 0.025), [1.0, 0.9, 0.88], 0.45),             # round the mouth: the border blends
+    ]
+# The ear (the left one, x < 0; its mirror copy is reflected with it): redder all over, more at
+# the rim, the concha darker.
+EAR_PAINT = [
+    spot((-0.074, 1.612, 0.02), (0.012, 0.03, 0.026), [1.0, 0.86, 0.82], 0.7),
+    spot((-0.077, 1.6125, 0.0205), (0.004, 0.009, 0.007), [0.7, 0.55, 0.52], 0.6),   # concha
+]
+# The left arm and hand (x < 0): a little redness over the knuckles and at the finger joints.
+ARM_PAINT = [
+    spot((-(KNUCKLES[0] - PALM_N[0] * 0.012), KNUCKLES[1] - PALM_N[1] * 0.012, KNUCKLES[2] - PALM_N[2] * 0.012),
+         0.03, [1.0, 0.86, 0.83], 0.5),
+]
+# The lips: deeper toward the parting line and the corners (where they fold in), so they read as
+# part of the face rather than a uniform pink inlay; their outer border fades toward the skin's tone.
+LIP_PAINT = [
+    spot((0.0, 1.551, -0.1), 0.05, [0.92, 0.8, 0.78], 0.8),                                # deeper, warmer red
+    spot((0.0, 1.551, -0.1), (0.034, 0.0032, 0.03), [0.8, 0.64, 0.64], 0.6),            # the parting line
+    spot((0.026, 1.551, -0.088), (0.008, 0.007, 0.012), [0.84, 0.72, 0.7], 0.6),         # mouth corner
+]
+UPPER_LIP_PAINT = LIP_PAINT + [spot((0.0, 1.5605, -0.1), (0.032, 0.0022, 0.03), [0.8, 0.6, 0.5], 0.3, mode="mix")]
+LOWER_LIP_PAINT = LIP_PAINT + [spot((0.0, 1.5398, -0.1), (0.032, 0.0026, 0.03), [0.8, 0.6, 0.5], 0.3, mode="mix")]
+
+
 def build():
     parts = []
     head = head_cage()
@@ -1599,12 +1663,14 @@ def build():
         face = math.exp(-((p[0] / 0.05) ** 2 + ((p[1] - 1.59) / 0.055) ** 2)) if p[2] < -0.05 else 0.0
         return 0.35 + 0.65 * face
     fit_limit(head, rounds=int(FIT_ROUNDS), rate=0.8, weight=detail)
-    parts.append(part("Head", head, SKIN, SKIN_ROUGHNESS, levels=2, extra=SKIN_LOOK))
-    parts.append(part("Upper Lip", lip_cage(UPPER_LIP, 0.0038), LIPS, 0.4, parent="Head", levels=2, extra=LIPS_LOOK))
-    parts.append(part("Lower Lip", lip_cage(LOWER_LIP, 0.0048), LIPS, 0.4, parent="Head", levels=2, extra=LIPS_LOOK))
+    parts.append(part("Head", head, SKIN, SKIN_ROUGHNESS, levels=2, extra=dict(SKIN_LOOK, paint=head_paint())))
+    parts.append(part("Upper Lip", lip_cage(UPPER_LIP, 0.0038), LIPS, 0.4, parent="Head", levels=2,
+                      extra=dict(LIPS_LOOK, paint=UPPER_LIP_PAINT)))
+    parts.append(part("Lower Lip", lip_cage(LOWER_LIP, 0.0048), LIPS, 0.4, parent="Head", levels=2,
+                      extra=dict(LIPS_LOOK, paint=LOWER_LIP_PAINT)))
     parts += eye_parts()
     parts.append(part("Ear Left", flip_x(ear_cage()), SKIN, SKIN_ROUGHNESS, parent="Head", weld=False, levels=1,
-                       extra=SKIN_LOOK))
+                       extra=dict(SKIN_LOOK, paint=EAR_PAINT)))
     parts.append(part("Brow Left", flip_x(brow_cage()), BROWS, 0.85, parent="Head", weld=False, levels=1))
     parts.append(part("Hair", hair_cage(), HAIR, 0.62, parent="Head"))
     shirt = shirt_cage()
@@ -1612,7 +1678,8 @@ def build():
     pants = pants_cage()
     parts.append(part("Trousers", pants, JEANS, 0.85))
     parts.append(part("Sleeve Left", flip_x(sleeve_cage()), SHIRT, 0.9, weld=False))
-    parts.append(part("Arm Left", flip_x(arm_cage()), SKIN, SKIN_ROUGHNESS, weld=False, levels=2, extra=SKIN_LOOK))
+    parts.append(part("Arm Left", flip_x(arm_cage()), SKIN, SKIN_ROUGHNESS, weld=False, levels=2,
+                      extra=dict(SKIN_LOOK, paint=ARM_PAINT)))
     parts.append(part("Shoe Left", flip_x(shoe_cage()), LEATHER, 0.45, weld=False))
     parts.append(part("Sole Left", flip_x(sole_cage()), SOLE, 0.8, parent="Shoe Left", mirror=False, levels=1))
     return {"ao": True, "parts": parts}
@@ -1643,7 +1710,10 @@ ABOUT = (
     "lips and arms are at `levels` 2, the rest at 1 (about 126k triangles). The head, ears and arms use the `skin` "
     "look in a warm light-medium tone (subsurface scattering, two specular lobes, "
     "pores) and the lips the `lips` look (smoother and glossier). The "
-    "nostrils are pockets pushed into the nose's underside; the lips are sunk with a mouth-corner fold"
+    "nostrils are pockets pushed into the nose's underside; the lips are sunk with a mouth-corner fold. `paint` spots "
+    "vary the skin's colour like an albedo map: a lighter, yellower forehead, redder cheeks, nose tip, nose wings and "
+    "ears, darker nostrils, eye sockets and concha, a cooler jaw, lips deeper toward the parting line and corners, "
+    "a little redness over the knuckles"
 )
 
 SWIFT_HEADER = """import EditorCore
