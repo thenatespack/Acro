@@ -3075,6 +3075,42 @@ Gaps (honest):
 - Tested with 2 zones, 2 bots, one machine; not under load or across hosts; browsers (WebSocket)
   can use the same `NetZoneClient` but weren't run against zones.
 
+### Bot clients and load testing (`AcroBots`, ACRO_NEEDS item 34)
+
+docs/Server.md "Load testing". `AcroBots load --bots 300 --world-service …` starts swarm processes
+(`AcroBots swarm`, one per 40 bots) of headless network bots (`Bot`: empty client world,
+`NetZoneClient`, the gameplay clients) playing JSON profiles (`BotProfile`: wander, patrol, fight,
+loot and equip, quests, cross zone, chat, groups, guilds) or a playtest over the network
+(`BotScript`), ramps them, polls every server's `/healthz` and `/profile`, and writes
+report.json / .md / .html (tick mean / p95 / max over time, bandwidth, request latency per message
+type, chat delivery, errors, disconnects, what limited it). The server side is
+`GameRunner none --server --avatars --load-world` (content made in code). `Scripts/load-test.sh`
+runs it all on one machine with PostgreSQL in Docker. Tests: `AcroBotTests`.
+
+Measured (M5 MacBook Air, release, servers and bots on the one machine): 300 bots on a two-zone
+world: 0 errors, 1 disconnect, 687 zone switches; zones held ~19.5 ticks/s, tick p95 34-44 ms
+mean, 52-69 ms worst (at the end of the ramp, 4-6 overruns), 95-117% of a core each; 77 kbit/s
+down and 11.5 up per bot; request p50 125 ms / p95 190 ms (20 Hz server and bots). One server with
+300: tick p95 38 ms (worst 81), 132% of a core. Bots: 0.3-0.44% of a core and 1.5-1.9 MB each.
+The limit was the zone servers' tick, not the load machine. Reports in docs/reports/load-test-2026-12-02/.
+
+Gaps (honest):
+- No VPS here: the "done when" (300 bots against the VPS) was run against servers on the same Mac;
+  the exact VPS command is in docs/Server.md.
+- A swarm process runs its bots on one thread (NetClient and the gameplay clients are main-actor);
+  cores are used through processes, not the job system. Snapshot decoding isn't shared between bots
+  (every connection's deltas differ); what is shared is the process (code, registries, one metrics
+  object) and components bots don't read are skipped before decoding.
+- Latency is quantized by 20 Hz ticks on both sides (a reply takes the server's next tick plus a bot
+  frame: ~110-125 ms p50 on loopback); `--tick-rate` raises the bots' rate.
+- Bots walk straight lines (no navmesh), don't predict, run no physics; deaths are revived by the
+  load-test world, not by a release request.
+- The standby connection's traffic near borders isn't in the per-bot bandwidth; the quest and social
+  clients keep every reply by request number (memory grows over hours-long runs).
+- `--login` (the account service) is implemented but wasn't run at scale (needs accounts without
+  e-mail verification; Argon2 per login); only UDP bots (no WebSocket or WebTransport).
+- Guild founding mostly works but few members joined in the runs (5); guild chat is rare.
+
 ## Follow-ups
 
 Connections between builders: all of the 0.15.0 list is done in 0.16.0 (`.sprite` tile sets,
