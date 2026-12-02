@@ -73,6 +73,8 @@ public final class EditorNetPlay {
     public var showsOverlay = true
     /// Seconds of network time (play time since `net.start`).
     public private(set) var time: Double = 0
+    /// Clients whose interest-management viewpoint `net.relevance` set (the others follow the scene's camera).
+    private var fixedViewpoints: Set<Int> = []
 
     static let replicatedComponents = [Transform.componentName, MeshRenderer.componentName, Name.componentName]
     private let serverEndpoint: LoopbackTransport
@@ -130,12 +132,34 @@ public final class EditorNetPlay {
         }
     }
 
+    /// Sets `client`'s interest-management viewpoint (it no longer follows the camera).
+    func setViewpoint(_ point: Vec3, client index: Int) {
+        guard let id = client(index)?.net.clientID else { return }
+        fixedViewpoints.insert(index)
+        server.viewpoints[id] = point
+    }
+
+    /// With interest management on, clients without a player entity or a fixed viewpoint see
+    /// from the scene's camera.
+    private func followCamera() {
+        guard server.relevance != nil else { return }
+        var camera: Vec3?
+        session.world.query(Camera.self) { entity, _ in
+            if camera == nil { let m = session.world.worldMatrix(of: entity); camera = Vec3(m.c3.x, m.c3.y, m.c3.z) }
+        }
+        for client in clients where !fixedViewpoints.contains(client.index) {
+            guard let id = client.net.clientID, server.players[id] == nil else { continue }
+            server.viewpoints[id] = camera
+        }
+    }
+
     /// One game frame, after the server's world updated: the network's clock, the server's
     /// snapshots and every client's receive / apply / send.
     func advance(dt: Double) {
         time += dt
         network.now = time
         if replicatesAll { Self.markReplicated(session.world) }
+        followCamera()
         server.update(time: time)
         _ = server.pollEvents()
         for client in clients {

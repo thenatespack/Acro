@@ -165,10 +165,11 @@ the values, and each says who it is for (`ReplicationScoped.replicationAudience`
   `visibility: everyone` and the pools marked `everyone` (health and power bars, nameplates, a
   target frame). The "attributes" system writes it from `Attributes`.
 
-List both in the entity's `Replicated.components` (with `Health` for health bars). Today every
-client receives everything replicated: per-client filtering is the interest-management item
-(ACRO_NEEDS 2), which will read `Replicated.audience(ofComponent:)` and send `.owner` components
-only to the owning client. A client without the stat table keeps the replicated values (an entity
+List both in the entity's `Replicated.components` (with `Health` for health bars). The server
+sends `.owner` components only to the client that owns the entity (ACRO_NEEDS 2,
+docs/Networking.md "Interest management"): set the player's entity in `NetServer.players` (the
+same as `NetServerMessages.players`) or other owned entities in `NetServer.owners`; an NPC's
+`Attributes` go to nobody, so clients see units through `VisibleStats`. A client without the stat table keeps the replicated values (an entity
 whose table can't be read is never recomputed); one with it computes the same values.
 
 `AttributesTests.serverAndClientAgreeAfterEquipBuffAndUnequip` runs a server and a client in
@@ -377,9 +378,11 @@ Execution is server-authoritative. `NetAbilityServer` (on a `NetServerMessages`)
 id, cast time and GCD, or refused with the `CastFailure`). After each world update its `update()`
 turns new log lines into events: `CastBarEvent` (start / success / failed / interrupted with the
 lockout / cancelled) and `AuraEvent` (applied / refreshed / removed, with stacks, durations, crowd
-control) to everyone, `CooldownEvent` to the caster's client, and every log line batched in one
-`CombatLogEvent`. An aura's stat modifiers reach clients with the replicated `Attributes`, health
-with `Health`.
+control) to the clients the unit is relevant to (everyone without `NetServer.relevance`),
+`CooldownEvent` to the caster's client, and the log lines batched in one `CombatLogEvent` per
+client with the lines about entities relevant to it. A client that gets a unit later (it comes
+into relevance) is sent its auras and the cast in progress. An aura's stat modifiers reach the
+owner with the replicated `Attributes`, everyone else through `VisibleStats`, health with `Health`.
 
 `NetAbilityClient` makes the client world a mirror (`abilities.isAuthority = false`: timers count
 down, nothing is applied). `cast(_:target:aim:)` checks the cast against the mirror (refusing at
@@ -547,9 +550,10 @@ target of target. `NetTargetClient.setTarget(_:focus:)` and `tab(eye:forward:)` 
 the client world (the target frame doesn't wait) and send a `TargetRequest`; `NetTargetServer`
 validates it with `world.setTarget` (a unit within `maxTargetDistance`) and replies `TargetReply`.
 The client keeps its selection over snapshots older than the request, and a refusal puts it back
-on the server's target. `NetTargetServer.update()` broadcasts an NPC's threat table when it changes
+on the server's target. `NetTargetServer.update()` sends an NPC's threat table when it changes
 (`ThreatListEvent`, at most every `threatInterval` 0.25 s per NPC; an empty one when it goes) and
-units entering and leaving combat (`CombatStateEvent`); `NetTargetClient` mirrors them
+units entering and leaving combat (`CombatStateEvent`) to the clients the unit is relevant to
+(with a catch-up when it enters a client's relevance); `NetTargetClient` mirrors them
 (`world.targeting.isAuthority = false`), so `threatList`, `threatVictim` and `isInCombat` work on
 clients for threat meters and combat indicators. Call `update()` on both after each frame, like
 the ability server and client.
@@ -686,9 +690,9 @@ number at or below the client's last one is refused as `duplicateRequest`; locat
 (accepted or the `ItemFailure`, the revision, items removed). After each change, and in
 `update()`, the owner alone gets an `InventoryUpdate`: the changed slots, or the whole inventory
 when the layout changed (a bag equipped) or on joining. Inventories are owner-only
-(`ReplicationAudience.owner`), but per-client snapshot filtering (ACRO_NEEDS 2) doesn't exist yet,
-so don't list `Inventory` in `Replicated.components`: the typed updates already reach only the
-owner. List `EquipmentVisuals` there so others see what a character wears.
+(`ReplicationAudience.owner`): since ACRO_NEEDS 2 snapshots send `Inventory` only to the owner,
+so listing it in `Replicated.components` is safe, but there is no need (the typed updates already
+reach the owner, in smaller pieces). List `EquipmentVisuals` there so others see what a character wears.
 
 `NetInventoryClient` sends requests (`move`, `split`, `equip`, `unequip`, `destroy`, `use`, `sort`,
 `drop`, `loot`), filling `expect` from its mirror, and writes the mirror (`inventory`) to its

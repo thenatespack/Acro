@@ -93,6 +93,96 @@ public final class NetServer {
     public var bandwidthLimit: Int?
     public var compression: NetSnapshotCompression = .fullSnapshots
 
+    // MARK: Interest management (NetRelevance.swift)
+
+    /// Interest management: each client gets the entities near its viewpoint, at a rate by
+    /// distance (see `NetRelevanceSettings`). nil (the default): every replicated entity goes to
+    /// every client. Owner-only components go to their owner either way.
+    public var relevance: NetRelevanceSettings?
+    /// Each client's player entity: its viewpoint for `relevance`, and the entity (with its
+    /// children) whose owner-only components (`ReplicationAudience.owner`) it receives.
+    /// `NetServerMessages.players` is the same dictionary. Cleared when the client leaves.
+    public var players: [NetClientID: Entity] = [:]
+    /// Other entities a client owns (pets, a bag entity), with their children; `players` wins.
+    public var owners: [Entity: NetClientID] = [:]
+    /// A viewpoint instead of the player's position (a spectator camera, a player looking
+    /// through a far-away eye). Cleared when the client leaves.
+    public var viewpoints: [NetClientID: Vec3] = [:]
+    /// Entities relevant to a client wherever they are: group and raid members (the social
+    /// system feeds this, item 18), a quest escort. Cleared when the client leaves.
+    public var relevantTo: [NetClientID: Set<Entity>] = [:]
+    /// Whether `client` may see `entity` at all (per-player phasing, item 12): false hides it
+    /// whatever its distance. Not asked for a client's own entities. nil: everything visible.
+    public var isVisible: ((_ client: NetClientID, _ entity: Entity) -> Bool)?
+    private var relevanceObservers: [(NetRelevanceChange) -> Void] = []
+
+    /// Calls `observer` with the entities that entered (acknowledged and shown, see
+    /// `NetRelevanceSettings.enterNotificationDelay`) and left each client's relevance, after
+    /// each snapshot that changed something. Typed-message servers use it to catch a client up
+    /// on an entity's state (auras, cast bars, threat). Only with `relevance` set.
+    public func addRelevanceObserver(_ observer: @escaping (NetRelevanceChange) -> Void) {
+        relevanceObservers.append(observer)
+    }
+
+    /// Whether events about entity `id` should go to `client`: always without `relevance`;
+    /// with it, when the client has the entity (acknowledged and shown) or owns it.
+    public func isRelevant(_ id: EntityID, to client: NetClientID) -> Bool {
+        guard let state = clientStates[client] else { return false }
+        guard relevance != nil else { return true }
+        return state.announced.contains(id) || state.own.contains(id)
+    }
+
+    /// The clients events about entity `id` should go to (`isRelevant`), in connection order.
+    public func clientsRelevant(to id: EntityID) -> [NetClientID] {
+        clients.filter { isRelevant(id, to: $0) }
+    }
+
+    /// The client that owns `entity`: the one whose player (or `owners` entry) it or an ancestor is.
+    public func owner(of entity: Entity) -> NetClientID? {
+        var byEntity: [Entity: NetClientID] = owners
+        for (client, player) in players { byEntity[player] = client }
+        return Self.owner(of: entity, in: byEntity, world: world)
+    }
+
+    private static func owner(of entity: Entity, in owners: [Entity: NetClientID], world: World) -> NetClientID? {
+        guard !owners.isEmpty else { return nil }
+        var current: Entity? = entity
+        var depth = 0
+        while let e = current, depth < 64 {
+            if let client = owners[e] { return client }
+            current = world.parent(of: e)
+            depth += 1
+        }
+        return nil
+    }
+
+    /// What interest management did for `client` (nil: not connected).
+    public func relevanceStats(for client: NetClientID) -> NetRelevanceStats? {
+        guard let state = clientStates[client] else { return nil }
+        var stats = state.relevanceStats
+        stats.relevantEntities = relevance == nil ? lastCapture?.state.count ?? 0 : state.relevant.count
+        stats.bytesPerSecondByComponent = state.componentRates.rates.mapValues { ($0 * 10).rounded() / 10 }
+        stats.bytesByComponent = state.componentRates.totals
+        return stats
+    }
+
+    /// The entities `client` gets as of the last snapshot, nearest first (nil: not connected).
+    public func relevantEntities(of client: NetClientID) -> [NetRelevantEntity]? {
+        guard let state = clientStates[client] else { return nil }
+        let acked = state.ackedTick.flatMap { state.sent[$0]?.state.state } ?? [:]
+        let relevant = relevance == nil ? (lastCapture?.state ?? [:]).mapValues { _ in RelevantEntry(distance: nil, reason: .everything) }
+            : state.relevant
+        let entries = relevant.map { id, entry -> NetRelevantEntity in
+            let names = (lastCapture?.state[id]?.keys).map { keys in
+                keys.filter { $0 != NetHierarchy.parentKey && (state.own.contains(id) || !(lastCapture?.ownerOnly[id]?.contains($0) ?? false)) }.sorted()
+            } ?? []
+            let interval = entry.distance.map { relevance?.interval(at: $0) ?? 0 } ?? 0
+            return NetRelevantEntity(id: id, distance: entry.distance, reason: entry.reason.name, components: names,
+                                     updateInterval: interval, acknowledged: acked[id] != nil)
+        }
+        return entries.sorted { ($0.distance ?? -1, $0.id) < ($1.distance ?? -1, $1.id) }
+    }
+
     public private(set) var tick: UInt32 = 0
     /// Connected clients, in connection order.
     public var clients: [NetClientID] { clientStates.keys.sorted() }
@@ -152,6 +242,22 @@ public final class NetServer {
         var snapshotsSent = 0
         var snapshotBytesSent = 0
         var rates = NetRateMeter()
+        /// Interest management: the entities in the client's view as of the last snapshot.
+        var relevant: [EntityID: RelevantEntry] = [:]
+        /// Its own entities (players / owners), relevant always.
+        var own: Set<EntityID> = []
+        /// When each entity's changes last went out (for the distance bands).
+        var lastSent: [EntityID: Double] = [:]
+        /// Entities observers were told about, and when the client first had others acknowledged.
+        var announced: Set<EntityID> = []
+        var unannounced: Set<EntityID> = []
+        var ackedAt: [EntityID: Double] = [:]
+        /// Entities whose last value sent was an older one held back by their band (so the
+        /// client's version of them isn't the value captured at that tick).
+        var heldSent: Set<EntityID> = []
+        var relevanceStats = NetRelevanceStats()
+        var componentRates = NetComponentRates()
+        var lastSnapshotTime: Double?
 
         init(id: NetClientID, peer: PeerID, now: Double) {
             self.id = id
@@ -177,6 +283,17 @@ public final class NetServer {
         }
     }
     private var clientStates: [NetClientID: ClientState] = [:]
+    private var lastCapture: Captured?
+
+    /// Why an entity is in a client's view.
+    enum RelevanceReason: UInt8 {
+        case everything, radius, always, own, relevantTo, parent
+        var name: String { "\(self)" }
+    }
+    struct RelevantEntry {
+        var distance: Float?
+        var reason: RelevanceReason
+    }
     private var clientsByPeer: [PeerID: NetClientID] = [:]
     private var nextClientID: UInt32 = 1
     private var events: [NetServerEvent] = []
@@ -240,6 +357,9 @@ public final class NetServer {
             packetsIn: stats.packetsReceived, packetsOut: stats.packetsSent, snapshots: state.snapshotsSent)
         report.lastSnapshotBytes = lastSnapshotWireBytes[client] ?? 0
         report.deferredEntities = lastSnapshotDeferred[client] ?? 0
+        report.relevantEntities = relevance == nil ? lastCapture?.state.count ?? 0 : state.relevant.count
+        report.droppedByBudget = state.relevanceStats.droppedByBudget
+        report.bytesPerSecondByComponent = state.componentRates.rates.mapValues { ($0 * 10).rounded() / 10 }
         return report
     }
 
@@ -536,6 +656,10 @@ public final class NetServer {
         lastSnapshotBytes[client] = nil
         lastSnapshotWireBytes[client] = nil
         lastSnapshotDeferred[client] = nil
+        players[client] = nil
+        viewpoints[client] = nil
+        relevantTo[client] = nil
+        owners = owners.filter { $0.value != client }
         events.append(.disconnected(client, reason))
     }
 
@@ -553,45 +677,285 @@ public final class NetServer {
 
     // MARK: Snapshots
 
-    /// The replicated state now: every entity with `Replicated`, by id (given one if needed).
-    public func captureState() -> NetWorldState { capture().state }
+    /// The replicated state now: every entity with `Replicated`, by id (given one if needed),
+    /// with every listed component (owner-only ones included).
+    public func captureState() -> NetWorldState {
+        let saved = captureCache
+        defer { captureCache = saved }
+        return capture().state
+    }
 
-    private func capture() -> (state: NetWorldState, priorities: [EntityID: Float]) {
+    /// One snapshot's capture: the full state and what interest management needs.
+    struct Captured {
         var state: NetWorldState = [:]
         var priorities: [EntityID: Float] = [:]
+        var ids: [EntityID] = []
+        var entities: [Entity] = []
+        /// World positions (nil: no Transform: relevant to everyone).
+        var positions: [Vec3?] = []
+        var radii: [Float?] = []
+        var indexByID: [EntityID: Int32] = [:]
+        /// Entities sent to everyone, and ones with a radius over the default (checked apart from the grid).
+        var always: [Int32] = []
+        var large: [Int32] = []
+        /// Owner-only component names present on an entity, and the entities' owners.
+        var ownerOnly: [EntityID: Set<String>] = [:]
+        var owned: [NetClientID: [EntityID]] = [:]
+        var ownerOf: [EntityID: NetClientID] = [:]
+        /// Replicated parent of each replicated child.
+        var parents: [Int32: Int32] = [:]
+        var grid: NetRelevanceGrid?
+        /// The tick each entity's captured value (components, parent, owner) last changed.
+        var changeTick: [EntityID: UInt32] = [:]
+    }
+
+    /// Each entity's components as last captured: an unchanged (Equatable-equal) component
+    /// reuses its bytes instead of encoding again, and the tick it last changed lets a client
+    /// whose baseline has that version skip the entity's diff.
+    private struct CachedEntity {
+        var values: [String: any Component] = [:]
+        var state: [String: [UInt8]] = [:]
+        var owner: NetClientID?
+        var changeTick: UInt32 = 0
+        var seen: UInt32 = 0
+    }
+    private var captureCache: [EntityID: CachedEntity] = [:]
+
+    private var audienceCache: [String: ReplicationAudience] = [:]
+
+    private func audience(of name: String) -> ReplicationAudience {
+        if let cached = audienceCache[name] { return cached }
+        let value = Replicated.audience(ofComponent: name)
+        audienceCache[name] = value
+        return value
+    }
+
+    private func capture() -> Captured {
+        var captured = Captured()
         var replicatedEntities: [(Entity, Replicated)] = []
         world.query(Replicated.self) { replicatedEntities.append(($0, $1)) }
         let mapping = NetEntityMapping(world: world)
+        var ownerByEntity = owners
+        for (client, player) in players { ownerByEntity[player] = client }
+        let settings = relevance
+        captured.ids.reserveCapacity(replicatedEntities.count)
         for (entity, replicated) in replicatedEntities {
             guard let id = world.ensureID(of: entity) else { continue }
+            var cache = captureCache[id] ?? CachedEntity()
             var components: [String: [UInt8]] = [:]
+            var ownerOnly: Set<String> = []
             for name in replicated.components where name != NetHierarchy.parentKey {
                 guard let component = world.component(named: name, of: entity) else { continue }
-                do {
-                    components[name] = try NetComponentCoder.encode(component, transform: replicated.transform, entities: mapping)
-                } catch {
-                    if encodeFailures.insert(name).inserted { EngineLog.warning("can't encode \(name): \(error)", category: "net") }
+                if name != Transform.componentName, let previous = cache.values[name], let bytes = cache.state[name],
+                   netSameValue(previous, component) {
+                    components[name] = bytes
+                } else {
+                    do {
+                        components[name] = try NetComponentCoder.encode(component, transform: replicated.transform, entities: mapping)
+                        cache.values[name] = component
+                    } catch {
+                        if encodeFailures.insert(name).inserted { EngineLog.warning("can't encode \(name): \(error)", category: "net") }
+                        continue
+                    }
                 }
+                if audience(of: name) == .owner { ownerOnly.insert(name) }
             }
-            if let parent = world.parent(of: entity), let parentID = world.ensureID(of: parent) {
+            let parent = world.parent(of: entity)
+            if let parent, let parentID = world.ensureID(of: parent) {
                 components[NetHierarchy.parentKey] = NetHierarchy.encode(parentID)
             }
-            state[id] = components
-            priorities[id] = replicated.priority
+            let owner = Self.owner(of: entity, in: ownerByEntity, world: world)
+            if cache.seen == 0 || components != cache.state || owner != cache.owner { cache.changeTick = tick }
+            cache.state = components
+            cache.owner = owner
+            cache.seen = tick
+            if cache.values.count > components.count { cache.values = cache.values.filter { components[$0.key] != nil } }
+            captureCache[id] = cache
+            captured.changeTick[id] = cache.changeTick
+            captured.state[id] = components
+            captured.priorities[id] = replicated.priority
+            if !ownerOnly.isEmpty { captured.ownerOnly[id] = ownerOnly }
+            if let owner {
+                captured.ownerOf[id] = owner
+                captured.owned[owner, default: []].append(id)
+            }
+            guard let settings else { continue }
+            let index = Int32(captured.ids.count)
+            captured.ids.append(id)
+            captured.entities.append(entity)
+            captured.indexByID[id] = index
+            var position: Vec3?
+            if let transform = world.get(Transform.self, for: entity) {
+                if parent == nil {
+                    position = transform.position
+                } else {
+                    let m = world.worldMatrix(of: entity)
+                    position = Vec3(m.c3.x, m.c3.y, m.c3.z)
+                }
+            }
+            captured.positions.append(position)
+            // Attachments (a boss's weapon) take the radius of the nearest replicated ancestor that sets one.
+            var radius = replicated.relevanceRadius
+            var always = replicated.alwaysRelevant
+            var ancestor = parent
+            var depth = 0
+            while radius == nil, !always, let current = ancestor, depth < 64 {
+                if let marker = world.get(Replicated.self, for: current) {
+                    radius = marker.relevanceRadius
+                    always = marker.alwaysRelevant
+                }
+                ancestor = world.parent(of: current)
+                depth += 1
+            }
+            captured.radii.append(radius)
+            if always || position == nil {
+                captured.always.append(index)
+            } else if let radius, radius > settings.radius {
+                captured.large.append(index)
+            }
         }
-        return (state, priorities)
+        if captureCache.count > captured.state.count {
+            captureCache = captureCache.filter { $0.value.seen == tick }
+        }
+        if let settings {
+            var grid = NetRelevanceGrid(cellSize: settings.cellSize)
+            for (i, position) in captured.positions.enumerated() {
+                guard let position else { continue }
+                grid.insert(Int32(i), at: position)
+            }
+            captured.grid = grid
+            for (i, id) in captured.ids.enumerated() {
+                guard let bytes = captured.state[id]?[NetHierarchy.parentKey], let parentID = NetHierarchy.decode(bytes),
+                      let p = captured.indexByID[parentID] else { continue }
+                captured.parents[Int32(i)] = p
+            }
+        }
+        return captured
+    }
+
+    /// The entities in `c`'s view now (see NetRelevance.swift), by id.
+    private func view(for c: ClientState, _ captured: Captured, _ settings: NetRelevanceSettings) -> [EntityID: RelevantEntry] {
+        var view: [EntityID: RelevantEntry] = [:]
+        let own = c.own
+        let viewpoint = viewpoints[c.id] ?? players[c.id].flatMap { player -> Vec3? in
+            guard let id = world.id(of: player), let i = captured.indexByID[id] else {
+                return world.get(Transform.self, for: player)?.position
+            }
+            return captured.positions[Int(i)]
+        }
+        let grow = 1 + max(0, settings.hysteresis)
+        func consider(_ i: Int32, from viewpoint: Vec3) {
+            guard let position = captured.positions[Int(i)] else { return }
+            let id = captured.ids[Int(i)]
+            let radius = captured.radii[Int(i)] ?? settings.radius
+            let distance = length(position - viewpoint)
+            if distance <= radius || (distance <= radius * grow && c.relevant[id] != nil) {
+                view[id] = RelevantEntry(distance: distance, reason: .radius)
+            }
+        }
+        if let viewpoint, let grid = captured.grid {
+            for cell in grid.cells(near: viewpoint, radius: settings.radius * grow) {
+                for i in cell { consider(i, from: viewpoint) }
+            }
+            for i in captured.large { consider(i, from: viewpoint) }
+        }
+        func distance(_ i: Int32) -> Float? {
+            guard let viewpoint, let position = captured.positions[Int(i)] else { return nil }
+            return length(position - viewpoint)
+        }
+        for i in captured.always { view[captured.ids[Int(i)]] = RelevantEntry(distance: distance(i), reason: .always) }
+        if let extra = relevantTo[c.id] {
+            for entity in extra {
+                guard let id = world.id(of: entity), let i = captured.indexByID[id] else { continue }
+                view[id] = RelevantEntry(distance: distance(i), reason: .relevantTo)
+            }
+        }
+        if let isVisible {
+            for id in Array(view.keys) where !own.contains(id) {
+                if let i = captured.indexByID[id], !isVisible(c.id, captured.entities[Int(i)]) { view[id] = nil }
+            }
+        }
+        for id in own {
+            guard let i = captured.indexByID[id] else { continue }
+            view[id] = RelevantEntry(distance: distance(i), reason: .own)
+        }
+        // Replicated ancestors go with their children, so hierarchies arrive whole.
+        var pending = Array(view.keys)
+        while let id = pending.popLast() {
+            guard let i = captured.indexByID[id], let p = captured.parents[i] else { continue }
+            let parentID = captured.ids[Int(p)]
+            guard view[parentID] == nil else { continue }
+            view[parentID] = RelevantEntry(distance: distance(p), reason: .parent)
+            pending.append(parentID)
+        }
+        return view
     }
 
     /// Captures the state and sends every client its delta.
     public func sendSnapshot(time: Double) {
         now = max(now, time)
         tick += 1
-        let (state, priorities) = capture()
+        let captured = capture()
+        lastCapture = captured
+        let settings = relevance
+        var changes: [NetRelevanceChange] = []
         for client in clients {
             guard let c = clientStates[client] else { continue }
             let (base, baselineTick, covers, merged) = baseline(for: c)
             let baseline = baselineTick == nil ? nil : base.state
-            var snapshot = NetSnapshot(tick: tick, serverTime: time, state: state, baseline: baseline, baselineTick: baselineTick)
+            // This client's state: its view, without owner-only components it doesn't own.
+            var state: NetWorldState
+            c.own = Set(captured.owned[client] ?? [])
+            if let settings {
+                let view = self.view(for: c, captured, settings)
+                for id in c.relevant.keys where view[id] == nil {
+                    c.lastSent[id] = nil
+                    c.heldSent.remove(id)
+                    c.unannounced.remove(id)
+                    c.relevanceStats.left += 1
+                }
+                for id in view.keys where c.relevant[id] == nil {
+                    c.relevanceStats.entered += 1
+                    if !c.announced.contains(id) { c.unannounced.insert(id) }
+                }
+                c.relevant = view
+                state = [:]
+                state.reserveCapacity(view.count)
+                for id in view.keys { state[id] = captured.state[id] }
+            } else {
+                state = captured.state
+                // Everything is relevant (the debugger reads the capture).
+                if !c.relevant.isEmpty { c.relevant = [:] }
+            }
+            if !captured.ownerOnly.isEmpty {
+                // Walk whichever is smaller: this client's entities or the ones with owner-only parts.
+                let ids = state.count < captured.ownerOnly.count ? Array(state.keys) : Array(captured.ownerOnly.keys)
+                for id in ids {
+                    guard let names = captured.ownerOnly[id], captured.ownerOf[id] != client, var components = state[id] else { continue }
+                    for name in names { components[name] = nil }
+                    state[id] = components
+                }
+            }
+            // Distance bands: an entity whose band isn't due keeps what the client has (the
+            // value in flight, or else the acknowledged one); new entities always go.
+            var held: Set<EntityID> = []
+            if let settings, !settings.bands.isEmpty {
+                let slack = sendInterval * 0.5
+                for (id, entry) in c.relevant {
+                    guard let distance = entry.distance, let last = c.lastSent[id] else { continue }
+                    let interval = settings.interval(at: distance)
+                    guard interval > sendInterval, time - last < interval - slack else { continue }
+                    let known = base.versions[id] ?? 0
+                    let have: [String: [UInt8]]?
+                    if let latest = c.latest[id], latest.tick > known { have = latest.value } else { have = base.state[id] }
+                    guard let have, have != state[id] else { continue }
+                    state[id] = have
+                    held.insert(id)
+                    c.relevanceStats.heldByRate += 1
+                }
+            }
+            var snapshot = Self.delta(state, base: base, baselineTick: baselineTick, changeTick: captured.changeTick, heldSent: c.heldSent,
+                                      tick: tick, time: time)
             snapshot.mergedTicks = merged
             // Entities the client may show newer than the baseline (from a snapshot not
             // acknowledged yet) with something other than the current value: an empty entry
@@ -624,7 +988,13 @@ public final class NetServer {
             var deferred = 0
             if let limit = bandwidthLimit {
                 let budget = Int(Double(limit) * sendInterval / max(0.2, c.compressionRatio))
-                (snapshot, deferred) = prioritized(snapshot, baseline: baseline, priorities: priorities, waiting: waiting, client: c, budget: budget)
+                let relevant = c.relevant
+                let priority: (EntityID) -> Float = { id in
+                    let base = captured.priorities[id] ?? 1
+                    guard let settings, let distance = relevant[id]?.distance else { return base }
+                    return base * settings.weight(at: distance, radius: settings.radius)
+                }
+                (snapshot, deferred) = prioritized(snapshot, baseline: baseline, priority: priority, waiting: waiting, client: c, budget: budget)
             }
             let next = base.advanced(by: snapshot)
             if state.keys.contains(where: { next.state[$0] == nil }) {
@@ -633,11 +1003,27 @@ public final class NetServer {
             }
             for id in snapshot.changed.keys { c.latest[id] = (tick, state[id]) }
             for id in snapshot.removed { c.latest[id] = (tick, nil) }
+            if settings != nil {
+                for id in snapshot.changed.keys {
+                    if held.contains(id) {
+                        c.heldSent.insert(id)
+                    } else {
+                        c.lastSent[id] = time
+                        c.heldSent.remove(id)
+                    }
+                }
+            }
             c.sent[tick] = ClientState.Sent(state: next, covers: covers, time: time)
             if tick > UInt32(historyLength) {
                 let old = tick - UInt32(historyLength)
                 c.sent[old] = nil
                 c.acked.remove(old)
+            }
+            recordComponentBytes(snapshot, baseline: baseline, client: c, time: time)
+            c.relevanceStats.lastDroppedByBudget = deferred
+            c.relevanceStats.droppedByBudget += deferred
+            if let settings, let change = relevanceChange(c, base: base, time: time, delay: settings.enterNotificationDelay) {
+                changes.append(change)
             }
             let raw = snapshot.encoded(baseline: baseline)
             // Bit 0: zlib.
@@ -663,6 +1049,93 @@ public final class NetServer {
             c.snapshotBytesSent += w.data.count
             sendFragments(w.data, tick: tick, to: c)
         }
+        if !relevanceObservers.isEmpty {
+            for change in changes {
+                for observer in relevanceObservers { observer(change) }
+            }
+        }
+    }
+
+    /// The delta from `base` to `state` (as `NetSnapshot.init(state:baseline:)` makes it),
+    /// skipping entities whose baseline value is the version captured now: unchanged since the
+    /// snapshot that set it (`Captured.changeTick`), so equal without comparing bytes.
+    /// (Nonisolated, as is the candidate sort: closures in main-actor code check the executor
+    /// on every call, which was a third of a 300-client snapshot.)
+    nonisolated private static func delta(_ state: NetWorldState, base: NetVersionedState, baselineTick: UInt32?, changeTick: [EntityID: UInt32],
+                                          heldSent: Set<EntityID>, tick: UInt32, time: Double) -> NetSnapshot {
+        guard baselineTick != nil else {
+            return NetSnapshot(tick: tick, serverTime: time, state: state, baseline: nil, baselineTick: nil)
+        }
+        var snapshot = NetSnapshot(tick: tick, serverTime: time, state: [:], baseline: nil, baselineTick: nil)
+        snapshot.baselineTick = baselineTick
+        snapshot.changed.reserveCapacity(state.count)
+        for (id, components) in state {
+            guard let old = base.state[id] else {
+                snapshot.changed[id] = components.mapValues { .some($0) }
+                continue
+            }
+            if let version = base.versions[id], let changed = changeTick[id], changed <= version, !heldSent.contains(id) {
+                continue
+            }
+            var diff: [String: [UInt8]?] = [:]
+            for (name, bytes) in components where old[name] != bytes { diff[name] = bytes }
+            for name in old.keys where components[name] == nil { diff[name] = .some(nil) }
+            if !diff.isEmpty { snapshot.changed[id] = diff }
+        }
+        snapshot.removed = base.state.keys.filter { state[$0] == nil }.sorted()
+        return snapshot
+    }
+
+    /// Entities that entered `c`'s view and that it has acknowledged for `delay` seconds, and
+    /// ones that left it since the last call; nil when none.
+    private func relevanceChange(_ c: ClientState, base: NetVersionedState, time: Double, delay: Double) -> NetRelevanceChange? {
+        var entered: [EntityID] = [], left: [EntityID] = []
+        for id in c.announced where c.relevant[id] == nil { left.append(id) }
+        for id in left { c.announced.remove(id) }
+        if c.ackedAt.count > c.unannounced.count { c.ackedAt = c.ackedAt.filter { c.unannounced.contains($0.key) } }
+        for id in c.unannounced {
+            guard base.state[id] != nil else { continue }
+            let since = c.ackedAt[id] ?? time
+            if time - since >= delay {
+                entered.append(id)
+            } else {
+                c.ackedAt[id] = since
+            }
+        }
+        for id in entered {
+            c.announced.insert(id)
+            c.unannounced.remove(id)
+            c.ackedAt[id] = nil
+        }
+        guard !entered.isEmpty || !left.isEmpty else { return nil }
+        return NetRelevanceChange(client: c.id, entered: entered.sorted(), left: left.sorted())
+    }
+
+    /// Adds what each component of `snapshot` costs (about) to `c`'s per-component rates.
+    private func recordComponentBytes(_ snapshot: NetSnapshot, baseline: NetWorldState?, client c: ClientState, time: Double) {
+        var bytes: [String: Int] = [:]
+        var headers = 0
+        for (id, diff) in snapshot.changed {
+            let old = baseline?[id]
+            headers += (old != nil ? 1 : 17) + 1
+            for (name, value) in diff {
+                var size = 1
+                if let value {
+                    if name == Transform.componentName, let previous = old?[name],
+                       let delta = NetComponentCoder.transformDelta(from: previous, to: value) {
+                        size += 1 + min(delta.count, value.count)
+                    } else {
+                        size += value.count + (value.count < 128 ? 1 : 2)
+                    }
+                }
+                bytes[name, default: 0] += size
+            }
+        }
+        if headers > 0 { bytes["(entity)"] = headers }
+        if !snapshot.removed.isEmpty { bytes["(removed)"] = snapshot.removed.count * 2 }
+        let dt = c.lastSnapshotTime.map { time - $0 } ?? sendInterval
+        c.lastSnapshotTime = time
+        c.componentRates.record(bytes, dt: max(dt, sendInterval * 0.5))
     }
 
     /// The baseline of the next snapshot to `c`: the newest state it acknowledged with the
@@ -688,7 +1161,8 @@ public final class NetServer {
 
     /// Where the server's entities missing from `client` sort among its ids (see `NetSnapshot.pendingGaps`).
     private func pendingGaps(server: NetWorldState, client: NetWorldState) -> [Int]? {
-        let missing = server.keys.filter { client[$0] == nil }
+        var missing: [EntityID] = []
+        for id in server.keys where client[id] == nil { missing.append(id) }
         let ids = client.keys.sorted()
         var gaps: Set<Int> = []
         for id in missing {
@@ -707,27 +1181,36 @@ public final class NetServer {
     /// accumulated priority (ties by id), skipping ones that don't fit; at least one. Entities
     /// `waiting` for the ack of a snapshot that carried their current value come last and don't
     /// gain priority meanwhile, so a backlog moves on while they are in flight.
-    private func prioritized(_ snapshot: NetSnapshot, baseline: NetWorldState?, priorities: [EntityID: Float], waiting: Set<EntityID>,
+    private func prioritized(_ snapshot: NetSnapshot, baseline: NetWorldState?, priority: (EntityID) -> Float, waiting: Set<EntityID>,
                              client: ClientState, budget: Int) -> (NetSnapshot, deferred: Int) {
         for id in client.priority.keys where snapshot.changed[id] == nil { client.priority[id] = nil }
-        var candidates: [(id: EntityID, priority: Float, cost: Int, waiting: Bool)] = []
-        for (id, diff) in snapshot.changed {
+        // Sorted by one key: waiting ones last, then by priority (ties by id).
+        var candidates: [(id: EntityID, key: Double, waiting: Bool)] = []
+        candidates.reserveCapacity(snapshot.changed.count)
+        for id in snapshot.changed.keys {
             let isWaiting = waiting.contains(id)
-            let priority = client.priority[id, default: 0] + (isWaiting ? 0 : priorities[id] ?? 1)
+            let priority = client.priority[id, default: 0] + (isWaiting ? 0 : priority(id))
             client.priority[id] = priority
-            candidates.append((id, priority, NetSnapshot.entrySize(diff, base: baseline?[id]), isWaiting))
+            candidates.append((id, Double(priority) - (isWaiting ? 1e30 : 0), isWaiting))
         }
-        candidates.sort {
-            if $0.waiting != $1.waiting { return !$0.waiting }
-            return $0.priority != $1.priority ? $0.priority > $1.priority : $0.id < $1.id
-        }
+        Self.sortCandidates(&candidates)
         let names = Set(snapshot.changed.values.flatMap(\.keys)).reduce(0) { $0 + $1.utf8.count + 1 }
         var size = 20 + names + snapshot.removed.count * 2
         var chosen: [EntityID: [String: [UInt8]?]] = [:]
-        for candidate in candidates where (chosen.isEmpty && !candidate.waiting) || size + candidate.cost <= budget {
-            chosen[candidate.id] = snapshot.changed[candidate.id]
+        var misses = 0
+        for candidate in candidates {
+            // Full (or nothing small enough came for a while): the rest wait.
+            if !chosen.isEmpty, budget - size < 4 || misses >= 16 { break }
+            guard let diff = snapshot.changed[candidate.id] else { continue }
+            let cost = NetSnapshot.entrySize(diff, base: baseline?[candidate.id])
+            guard (chosen.isEmpty && !candidate.waiting) || size + cost <= budget else {
+                misses += 1
+                continue
+            }
+            misses = 0
+            chosen[candidate.id] = diff
             client.priority[candidate.id] = nil
-            size += candidate.cost
+            size += cost
         }
         // A parent new to the client goes with the children that refer to it, so entities
         // arrive with their hierarchy (over budget if need be).
@@ -742,6 +1225,10 @@ public final class NetServer {
         var limited = snapshot
         limited.changed = chosen
         return (limited, candidates.count - chosen.count)
+    }
+
+    nonisolated private static func sortCandidates(_ candidates: inout [(id: EntityID, key: Double, waiting: Bool)]) {
+        candidates.sort { $0.key != $1.key ? $0.key > $1.key : $0.id < $1.id }
     }
 
     private func sendFragments(_ payload: [UInt8], tick: UInt32, to client: ClientState) {
@@ -1410,4 +1897,14 @@ extension Transform {
                   rotation: Quat.slerp(a.rotation, b.rotation, t),
                   scale: a.scale + (b.scale - a.scale) * t)
     }
+}
+
+/// Whether two component values are equal (both the same Equatable type); false when unknown.
+func netSameValue(_ a: any Component, _ b: any Component) -> Bool {
+    guard let a = a as? any Equatable else { return false }
+    return a.netIsEqual(to: b)
+}
+
+extension Equatable {
+    fileprivate func netIsEqual(to other: Any) -> Bool { (other as? Self) == self }
 }

@@ -156,6 +156,42 @@ import Testing
         try session.commands.run(PlayStopCommand.self)
     }
 
+    /// Interest management in network play (ACRO_NEEDS item 2): net.start {relevanceRadius},
+    /// net.relevance lists what a client gets and moves its viewpoint, net.stats carries the
+    /// network debugger's numbers.
+    @Test func relevanceToolShowsWhatAClientGets() throws {
+        let session = makeSession()
+        let world = session.world
+        let components = [Transform.componentName, Name.componentName]
+        let near = world.spawn(Transform(position: Vec3(3, 0, 0)), Name("Near"), Replicated(components: components))
+        let far = world.spawn(Transform(position: Vec3(300, 0, 0)), Name("Far"), Replicated(components: components))
+        let nearID = world.id(of: near)!, farID = world.id(of: far)!
+        try session.commands.run(NetStartCommand.self, .init(clients: 1, relevanceRadius: 50, bandwidth: 20_000))
+        #expect(throws: (any Error).self) { try session.commands.run(NetStartCommand.self, .init(clients: 1, relevanceRadius: -1)) }
+        try session.commands.run(PlayStepCommand.self, .init(frames: 10))
+        var result = try session.commands.run(NetRelevanceCommand.self, .init(client: 1, viewpoint: [0, 0, 0]))
+        try session.commands.run(PlayStepCommand.self, .init(frames: 60))
+        result = try session.commands.run(NetRelevanceCommand.self, .init(client: 1))
+        #expect(result.relevance && result.radius == 50 && result.viewpoint == [0, 0, 0])
+        let listed = try #require(result.entities.first { $0.id == nearID.description })
+        #expect(listed.name == "Near" && listed.reason == "radius" && listed.distance == 3 && listed.acknowledged)
+        #expect(listed.components == [Name.componentName, Transform.componentName] && listed.updateInterval == 0.05)
+        #expect(!result.entities.contains { $0.id == farID.description })
+        let client = session.netPlay!.clients[0]
+        #expect(client.world.entity(for: farID) == nil, "the client's copy of the far entity went: the server doesn't send it")
+        // The viewpoint moves to the far entity.
+        try session.commands.run(NetRelevanceCommand.self, .init(client: 1, viewpoint: [300, 0, 10]))
+        try session.commands.run(PlayStepCommand.self, .init(frames: 60))
+        result = try session.commands.run(NetRelevanceCommand.self, .init(client: 1))
+        #expect(result.entities.contains { $0.id == farID.description } && !result.entities.contains { $0.id == nearID.description })
+        #expect(client.world.entity(for: farID) != nil && client.world.entity(for: nearID) == nil)
+        #expect(result.stats.entered >= 2 && result.stats.left >= 1 && result.stats.relevantEntities == result.entities.count)
+        let stats = try session.commands.run(NetStatsCommand.self)
+        #expect(stats.server[0].relevantEntities == result.entities.count)
+        #expect(stats.server[0].bytesPerSecondByComponent?.keys.contains(Transform.componentName) == true)
+        try session.commands.run(PlayStopCommand.self)
+    }
+
     /// The toolbar's Network button opens a menu whose entries run net commands.
     @Test func networkMenu() throws {
         let app = EditorApp(options: EditorOptions(deterministic: true))
