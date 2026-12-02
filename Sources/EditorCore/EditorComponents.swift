@@ -63,6 +63,8 @@ public enum EditorComponentCatalog {
         register(PostFXVolume.self) { PostFXVolume() }
         ComponentRegistry.register(SkyVolume.self, TimeOfDay.self)
         register(SkyVolume.self) { SkyVolume(profile: "preset:pale") }
+        ComponentRegistry.register(WeatherVolume.self)
+        register(WeatherVolume.self) { WeatherVolume(profile: "preset:temperate", isGlobal: true) }
         register(TimeOfDay.self) { TimeOfDay() }
         register(PlanarReflection.self) { PlanarReflection() }
         register(ReflectionProbe.self) { ReflectionProbe() }

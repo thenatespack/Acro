@@ -147,6 +147,12 @@ public final class ScenePlayback {
         world.addSceneAnimationSystem(assets: assets, name: Self.animationSystem)
         // Not gated on an emitter already in the scene: game code spawns them after this returns.
         if let audio { spatialAudio = world.addSpatialAudio(audio, assets: assets) }
+        // Weather (ACRO_NEEDS 25): `.weather` files, the conditions at the camera, loops and thunder.
+        world.useWeatherAssets { [assets] in assets() }
+        if world.existingStore(WeatherVolume.self) != nil {
+            world.addCameraWeatherSystem()
+            if let audio { world.addWeatherAudio(audio) }
+        }
         world.addBuiltinAnimationSystems()
         world.addBehaviorTrees(name: Self.behaviorSystem, assets: assets, physics: { [weak self] in self?.physics })
         let dialogues = world.addDialogueSystem(assets: assets)

@@ -195,7 +195,7 @@ package enum EditorBuilderRegistry {
     /// frame updates.
     package static let panelOrder = [
         EditorLayout.meshBuilder, EditorLayout.vfxBuilder, EditorLayout.soundBuilder, EditorLayout.postFXBuilder,
-        EditorLayout.skyBuilder, EditorLayout.dataTable, EditorLayout.visualScript, EditorLayout.terrainBuilder, EditorLayout.spriteBuilder,
+        EditorLayout.skyBuilder, EditorLayout.weatherBuilder, EditorLayout.dataTable, EditorLayout.visualScript, EditorLayout.terrainBuilder, EditorLayout.spriteBuilder,
         EditorLayout.tilemapBuilder, EditorLayout.gridMapBuilder, EditorLayout.pathBuilder, EditorLayout.behaviorTree,
         EditorLayout.uiBuilder, EditorLayout.dialogueBuilder, EditorLayout.timeline, EditorLayout.animationGraph,
         EditorLayout.characterBuilder, EditorLayout.materialBuilder, EditorLayout.groomBuilder, EditorLayout.musicBuilder,
@@ -262,7 +262,34 @@ extension EditorApp {
 /// The builder tabs still in EditorCore.
 @MainActor
 enum EditorCoreBuilders {
-    static var modules: [EditorBuilderModule] { [sound, postFX, sky, dataTable] }
+    static var modules: [EditorBuilderModule] { [sound, postFX, sky, weather, dataTable] }
+
+    static var weather: EditorBuilderModule {
+        EditorBuilderModule(panelID: EditorLayout.weatherBuilder, title: "Weather", passesPointerThrough: true, commands: EditorWeatherCommands.all,
+                            asset: EditorBuilderAsset(isFile: { $0.isWeatherFile($1) }, newTitle: "New Weather", newCommand: WeatherNewCommand.id,
+                                                      create: { $0.run(WeatherNewCommand.self, .init(folder: $1))?.asset },
+                                                      open: { $0.run(WeatherOpenCommand.self, .init(asset: AssetReference($1))) }),
+                            inspector: { context in
+            let session = context.session, id = context.asset
+            guard session.isWeatherFile(id) else { return nil }
+            let open = Button("Open in Weather Builder", role: .primary, name: "openWeatherBuilder") { [unowned session] in
+                session.run(WeatherOpenCommand.self, .init(asset: AssetReference(id)))
+            }
+            open.command = WeatherOpenCommand.id.rawValue
+            open.tooltip = "Edit this weather in the Weather tab (or double-click it in the Assets panel)"
+            return [HStack(spacing: 6, [open, Spacer()]),
+                    context.note("Weather types and their Markov schedule for a zone. Use it with weather.assign or a WeatherVolume.")]
+        }) { app in
+            let workspace = WeatherWorkspace(session: app.session)
+            return .viewport(workspace, app: app) { [unowned app, unowned workspace] in
+                app.session.onOpenWeather = { [unowned app] id, type in
+                    guard workspace.open(id) else { return }
+                    if let type { workspace.show(type: type) }
+                    app.showBuilderPanel(EditorLayout.weatherBuilder)
+                }
+            }
+        }
+    }
 
     static var sky: EditorBuilderModule {
         EditorBuilderModule(panelID: EditorLayout.skyBuilder, title: "Sky", passesPointerThrough: true, commands: EditorSkyCommands.all,
