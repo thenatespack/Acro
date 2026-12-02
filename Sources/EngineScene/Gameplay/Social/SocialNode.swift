@@ -56,6 +56,10 @@ public final class SocialNode {
     public var onReceive: (() -> Void)?
     /// Called for every event a hosted character gets (after the mirrors below are updated).
     public var onEvent: ((String, SocialEvent) -> Void)?
+    /// Instance and queue state per character, from the hub's `SocialEvent.instance`s (ACRO_NEEDS 17).
+    public internal(set) var instanceStates: [String: InstancePlayerState] = [:]
+    /// Also told about every event (after `onEvent`): servers' own listeners (a zone server's instance travel).
+    public var eventListeners: [(String, SocialEvent) -> Void] = []
     /// Resolvers for link kinds beyond item, quest, ability and player (`resolveLinks`): given the
     /// client's link and the speaker, return the server's link, or nil to drop it.
     public var linkResolvers: [String: (ChatLink, String) -> ChatLink?] = [:]
@@ -362,12 +366,15 @@ public final class SocialNode {
             break
         case .muted(let until, _):
             mutedUntil[owner] = until
+        case .instance(let e):
+            instanceStates[owner, default: InstancePlayerState()].apply(e)
         }
         if characters[owner] != nil || bus == nil {
             queues[owner, default: []].append(event)
             if queues[owner]!.count > 1000 { queues[owner]!.removeFirst(queues[owner]!.count - 1000) }
         }
         onEvent?(owner, event)
+        for listener in eventListeners { listener(owner, event) }
     }
 
     /// The events `owner` got since the last call.

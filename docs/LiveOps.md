@@ -78,7 +78,11 @@ Zone and dedicated servers (labels `server`, and `zone` on zone servers):
 
 The world service (label `realm`): `acro_world_zone_up{zone}`, `acro_world_zone_players{zone}`,
 `acro_world_zone_restarts_total{zone}`, `acro_world_zone_crashes_total{zone}`, `acro_world_players`,
-`acro_world_hub_online{node}`, `acro_world_uptime_seconds`, `acro_gm_actions_total`, `acro_gm_auth_total`.
+`acro_world_hub_online{node}`, `acro_world_uptime_seconds`, `acro_gm_actions_total`, `acro_gm_auth_total`;
+with instances (docs/Server.md "Instances"): `acro_world_instances{kind,state}`, `acro_world_instance_players{kind}`,
+`acro_world_instance_hosts{type}` (shared, dedicated), `acro_world_queue_players{queue}`,
+`acro_world_queue_wait_seconds{queue}` (the longest wait now), `acro_world_queue_pops_total{outcome}`,
+`acro_world_instance_events_total{event}` (created, closed, failed, bossKill, lockoutRefusal, deserter, matchEnded).
 
 The login service: `acro_auth_requests_total{route,status}` (logins, registrations, selects, refusals
 by status), `acro_auth_request_seconds{route}` (histogram), `acro_auth_db_seconds` (histogram: every
@@ -165,7 +169,10 @@ Every tool answers a message and structured content (`ok`, `message`, `data`, `t
 | `gm.audit` | `actor? target? action? sinceMinutes? limit?` | The audit log, newest first |
 | `gm.crashes` | `limit? app?` | The newest client crash reports |
 
-**Routing** (the world service): `gm.find` goes to every zone that is up; player tools run on the zone
+**Routing** (the world service): a player inside an instance (ACRO_NEEDS 17) is answered by the
+world service from the instance director: `gm.find` reports the instance (id, map, kind, host,
+who is in it) and tools that change the player (`gm.teleport`, `gm.summon`, `gm.kick`…) or move
+someone next to them are refused until they are back outside. Otherwise `gm.find` goes to every zone that is up; player tools run on the zone
 hosting the player (else, for reads of stored state, on the first zone); `gm.teleport` and
 `gm.summon` with `to` find that character first and move `name` to its position, so a character on
 another zone server is handed over as if it had walked there; `gm.spawn` on the zone owning

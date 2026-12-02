@@ -479,6 +479,8 @@ public final class NetSocialClient {
     public private(set) var newMail = 0
     public private(set) var bank: GuildBank?
     public private(set) var replies: [UInt32: SocialReply] = [:]
+    /// Queues, a pending queue pop, the instance it is in, raid saves, arena ratings (ACRO_NEEDS 17).
+    public private(set) var instance = InstancePlayerState()
 
     public var onChat: ((ChatMessage) -> Void)?
     public var onEvent: ((SocialEvent) -> Void)?
@@ -531,6 +533,7 @@ public final class NetSocialClient {
         case .channels(let list): channels = list
         case .mailArrived: newMail += 1
         case .muted(let until, _): mutedUntil = until
+        case .instance(let e): instance.apply(e)
         case .reply, .guildBankChanged: break
         }
         if !owner.isEmpty { world.social.apply(event, for: owner) }
@@ -566,6 +569,39 @@ public final class NetSocialClient {
         let n = number()
         return send(SocialRequest(request: n, op: op, target: target, text: text, value: value, flag: flag, rank: rank), n)
     }
+
+    // Instances and queues (ACRO_NEEDS 17): the replies come as `SocialReply`, the state in `instance`.
+
+    /// Joins a queue: "dungeon", "dungeon:<map>", "battleground:<map>", "arena:2". `roles`: this
+    /// character's; `memberRoles`: "Name=tank,Name=healer" for its group (dps when missing).
+    @discardableResult
+    public func joinQueue(_ queue: String, roles: InstanceRole = .dps, memberRoles: String = "") -> UInt32 {
+        request(.queueJoin, target: memberRoles, text: queue, value: roles.rawValue)
+    }
+
+    /// Leaves `queue` (empty: every queue).
+    @discardableResult
+    public func leaveQueue(_ queue: String = "") -> UInt32 { request(.queueLeave, text: queue) }
+
+    /// Answers the group's ready check (a queue pop's too).
+    @discardableResult
+    public func readyCheck(ready: Bool) -> UInt32 { request(.groupReadyAnswer, flag: ready) }
+
+    /// Back out of the instance the character is in (to where it came from).
+    @discardableResult
+    public func leaveInstance() -> UInt32 { request(.instanceLeave) }
+
+    /// Resets the group's dungeons (the leader, with nobody inside).
+    @discardableResult
+    public func resetInstances() -> UInt32 { request(.instanceReset) }
+
+    /// Extends (or stops extending) the raid save for `map`.
+    @discardableResult
+    public func extendLockout(_ map: String, extend: Bool = true) -> UInt32 { request(.lockoutExtend, text: map, flag: extend) }
+
+    /// Asks for the current instance, raid saves, queues and deserter state (they arrive in `instance`).
+    @discardableResult
+    public func instanceInfo() -> UInt32 { request(.instanceInfo) }
 
     /// A mail request (`request.request` is replaced by the next number).
     @discardableResult

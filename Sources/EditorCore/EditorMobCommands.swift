@@ -346,12 +346,16 @@ public enum EncounterGetCommand: EditorCommand {
         public var adds: [String]
         public var phasesPassed: [Float]
         public var wipes: Int
+        /// The boss's id in raid lockouts (its lockoutID, else its name).
+        public var lockoutID: String
+        /// Whether the boss is enraged now (its enrage timer ran out this pull).
+        public var enraged: Bool
         public var warnings: [String]
     }
 
     public static let id: CommandID = "encounter.get"
     public static let title = "Get Encounter"
-    public static let doc = "A boss encounter area (EncounterArea): its settings, the boss, warnings (no boss, doors that aren't named entities with a Door) and, while playing, its phase (waiting, active, won), the players in the fight, the adds it will reset, the health thresholds passed (encounterPhase events for Visual Script) and how many wipes."
+    public static let doc = "A boss encounter area (EncounterArea): its settings (enrage timer, lockout id), the boss, warnings (no boss, doors that aren't named entities with a Door) and, while playing, its phase (waiting, active, won), the players in the fight, the adds it will reset, the health thresholds passed (encounterPhase events for Visual Script) and how many wipes."
     public static let isReadOnly = true
     public static let isIdempotent = true
     public static func unavailableReason(in session: EditorSession) -> String? { nil }
@@ -370,6 +374,7 @@ public enum EncounterGetCommand: EditorCommand {
         let status = world.encounterStatus(entity)
         return Result(entity: arguments.entity, settings: area, boss: boss.map { session.displayName(of: $0) }, phase: status?.phase,
                       players: status?.players.map { session.displayName(of: $0) } ?? [], adds: status?.adds.map { session.displayName(of: $0) } ?? [],
-                      phasesPassed: status?.phasesPassed ?? [], wipes: status?.wipes ?? 0, warnings: warnings)
+                      phasesPassed: status?.phasesPassed ?? [], wipes: status?.wipes ?? 0, lockoutID: world.encounterLockoutID(entity),
+                      enraged: status?.enraged ?? false, warnings: warnings)
     }
 }

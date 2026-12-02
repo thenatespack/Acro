@@ -115,6 +115,13 @@ public struct DedicatedServerOptions: Equatable, Sendable {
     /// addresses come from the file unless given on the command line.
     public var worldConfigPath: String?
     public var zoneID: String?
+    /// An instance host of a multi-zone world (`--world world.json --instance-host <id>`, ACRO_NEEDS
+    /// 17; docs/Server.md "Instances"): the process runs instances (`InstanceHost`) instead of one
+    /// world. `--instance-dedicated` (the world service starts one per raid or battleground) with
+    /// `--instance-port`: a host of one instance on that port, gone when it closes.
+    public var instanceHostID: String?
+    public var instanceDedicated = false
+    public var instancePort: UInt16?
     /// The GM tools' remote MCP endpoint (`--gm-port`, off by default; docs/LiveOps.md).
     public var gm = GMEndpointOptions()
     public static let defaultTokenProtocolID: UInt64 = 0x454D_4147_4F52_4341 // "ACROGAME" little-endian
@@ -171,6 +178,7 @@ public struct DedicatedServerOptions: Equatable, Sendable {
         [--bandwidth <bytes/s>] [--relevance <m> [--relevance-cell <m>]] [--stats-interval <seconds>] [--duration <seconds>]
         [--token-key <hex> (or ACRO_TOKEN_KEY) | --insecure-dev] [--token-protocol <id>] [--token-address <host:port>]...
         [--world <world.json> --zone <id>]   (a zone server of a multi-zone world)
+        [--world <world.json> --instance-host <id> [--instance-dedicated --instance-port <p>]]   (an instance host)
         """
 
     /// Applies one command-line flag (`value` pulls the next argument); false when `flag` isn't a server flag.
@@ -227,6 +235,9 @@ public struct DedicatedServerOptions: Equatable, Sendable {
         case "--token-address": tokenServerAddresses.append(try value())
         case "--world": worldConfigPath = try value()
         case "--zone": zoneID = try value()
+        case "--instance-host": instanceHostID = try value()
+        case "--instance-dedicated": instanceDedicated = true
+        case "--instance-port": instancePort = try portNumber(flag)
         case "--replicate":
             let text = try value()
             guard let mode = Replication(rawValue: text) else { throw ServerError("--replicate is auto, all or marked, not '\(text)'") }
@@ -293,6 +304,8 @@ public struct DedicatedServerHealth: Codable, Equatable, Sendable {
     public var database: GameplayStoreHealth?
     /// The zone role (multi-zone worlds): players, links, handoffs.
     public var zone: ZoneServer.Status?
+    /// The instance role: its id, map, players, match.
+    public var instance: InstanceStatus?
 }
 
 @MainActor
@@ -347,6 +360,8 @@ public final class DedicatedServer {
     public private(set) var stores: GameplayStores?
     /// The zone role in a multi-zone world (`--world`, `--zone`), nil otherwise.
     public private(set) var zone: ZoneServer?
+    /// The instance role (ACRO_NEEDS 17): this server runs one instance of an instance host.
+    public internal(set) var instance: InstanceServer?
     /// Why the zone role couldn't start (thrown by `run`).
     private var zoneError: String?
     /// Avatars frozen for a zone handoff: their inputs are ignored.
@@ -578,6 +593,7 @@ public final class DedicatedServer {
         handleEvents()
         gameplay?.update()
         zone?.update()
+        instance?.update()
         gmEndpoint?.pump()
         gm.update()
         let busy = Self.monotonic() - started
@@ -614,13 +630,15 @@ public final class DedicatedServer {
                                               "clients": .int(net.clients.count)])
                 if let zone {
                     zone.connected(client)
+                } else if let instance {
+                    instance.connected(client)
                 } else if options.avatars {
                     attachPlayer(client, avatar: nil)
                 }
                 for hook in onClientConnected { hook(client) }
             case .disconnected(let client, let reason):
                 disconnectReasons["\(reason)", default: 0] += 1
-                if zone?.disconnected(client) != true { clientLeft(client, reason: "\(reason)") }
+                if zone?.disconnected(client) != true, instance?.disconnected(client) != true { clientLeft(client, reason: "\(reason)") }
                 for hook in onClientDisconnected { hook(client, reason) }
             case .message(let client, let bytes):
                 if let zone, let control = ZoneControl(decoding: bytes) {
@@ -706,6 +724,10 @@ public final class DedicatedServer {
         world.add(Replicated(components: [Transform.componentName, CharacterController.componentName, Name.componentName, MeshRenderer.componentName]
                                 + (gameplay == nil ? [] : [Health.componentName, Target.componentName]), transform: .exact), to: entity)
         if !world.has(MeshRenderer.self, for: entity) { world.add(MeshRenderer(mesh: .cube), to: entity) }
+        if !world.has(Name.self, for: entity) {
+            // A fresh entity (a handoff completed from the presence row, a return from an instance).
+            world.add(Name(net.connectToken(of: client).flatMap { NetTokenIdentity(userData: $0.userData)?.characterName } ?? "Player \(client.value)"), to: entity)
+        }
         avatars[client] = entity
         avatarInputTime[client] = time
         guard let id = world.ensureID(of: entity) else { return }
@@ -864,6 +886,22 @@ public final class DedicatedServer {
         if Self.current === self { Self.current = nil }
     }
 
+    /// Stops a server that shares its stores with others (an instance host's instance): clients
+    /// are disconnected (their characters saved), nothing is closed but its own sockets (when it
+    /// is released).
+    func retire(reason: String) {
+        guard !isStopped else { return }
+        stopReason = reason
+        net.maxClients = 0
+        for client in net.clients {
+            net.disconnect(client, close: .shutdown)
+            clientLeft(client, reason: reason)
+        }
+        _ = net.pollEvents()
+        isStopped = true
+        if Self.current === self { Self.current = nil }
+    }
+
     private func pollHealth() {
         healthEndpoint?.poll(now: Self.monotonic()) { method, path in
             response(method: method, path: path)
@@ -920,7 +958,7 @@ public final class DedicatedServer {
             webTransportPort: webTransportTransport?.port, webTransportConnections: webTransportTransport?.connectionCount,
             webTransportCertificateHash: webTransportTransport.map { Self.hex($0.certificateHash) },
             connectTokens: net.security.isSecure, securityDropped: net.securityStats.total, profile: profiler.summary(),
-            database: stores?.health(), zone: zone?.health())
+            database: stores?.health(), zone: zone?.health(), instance: instance?.status())
     }
 
     /// Connected clients per transport ("udp", "websocket"; every transport the server has, 0 included).

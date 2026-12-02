@@ -856,6 +856,238 @@ that dies mid-handoff; the world service's locate, reconnect and dev token answe
 geometry; the transfer state round trip), `PostgresZoneTests` (the compare-and-set races and a
 rolled-back transaction in PostgreSQL, the bus with a spilled envelope).
 
+## Instances (ACRO_NEEDS 17)
+
+On-demand copies of a scene (a dungeon, raid, battleground or arena), each its own `World` with
+its own simulation, made for one group or one match: four groups walking into the same dungeon
+portal get four copies. A realm's world file lists the instanced maps and the processes that host
+them; the world service's **instance director** hands copies out, runs the queues and keeps the
+raid lockouts.
+
+| Piece | Where |
+|---|---|
+| Maps, hosts, the weekly reset (the world file's `instances`) | `InstanceWorldConfig`, `InstanceDefinition`, `InstanceHostDefinition` (EngineScene/Gameplay/Instances/InstanceDefinition.swift) |
+| Lockouts, saved instance state, return points, ratings, deserter records; the messages | `PlayerLockouts`, `InstanceSavedState`, `InstanceReturn`, `PvPRating`, `DeserterRecord`, `InstanceEvent`, `InstanceBusMessage` (InstanceRecords.swift) |
+| The registry, portals, lockouts, queues, ready checks, ratings | `InstanceDirector` (InstanceDirector.swift), beside the `SocialHub` |
+| Matchmaking (dungeon finder, battlegrounds, rated arenas) | `Matchmaker`, `QueueEntry` (Matchmaker.swift) |
+| Portals, capture points, PvP teams and score | `InstancePortal`, `CapturePoint`, `World.instance` (InstanceWorld.swift) |
+| A process of instances | `InstanceHost` (Engine/Server/InstanceHost.swift), `--world <file> --instance-host <id>` |
+| One instance's server | `InstanceServer` (Engine/Server/InstanceServer.swift), the role of a `DedicatedServer` |
+| Into and out of instances on a zone server | `ZoneServer` (tickets, portals, `instance.return`) |
+| The client side | `NetZoneClient` (a redirect into or out of an instance clears the world), `NetSocialClient.instance` and its queue / instance requests |
+| Bots and the proof | `AcroBots instance-proof`, `InstanceProofContent`, `Scripts/instance-proof.sh` |
+
+### Where an instance runs: shared or dedicated
+
+`InstanceDefinition.placement` picks it per map; the default comes from the kind:
+
+| Kind | Default | Why |
+|---|---|---|
+| dungeon (5) | **shared**: an instance host process runs many | small, short and numerous: a process each would cost a runtime, a database connection pool and a bus connection per five players |
+| arena (2v2, 3v3) | **shared** | tiny and over in minutes |
+| raid (10-40) | **dedicated**: the world service starts a process for it | heavy encounters for hours; a crash or a slow tick hits one raid, and the process can go to a bigger machine |
+| battleground | **dedicated** | 20-80 players and area fights: a zone server's worth of load |
+
+In a shared host every instance is a `World` with a `DedicatedServer` (its own UDP port from the
+host's range, so clients connect straight to their instance, as to a zone server) and an
+`InstanceServer` role; they share the host's store connection and its social bus connection (one
+bus node per instance, `inst-<id>`). The host ticks them one after another on its main thread at
+the tick rate: `World` is main-actor bound, so two worlds can't step at the same time on the job
+system; inside each world the parallel queries and the network's per-client encode still run on
+it (docs/Networking.md "On the job system"). A dedicated host is the same program with
+`--instance-dedicated --instance-port <p>`, capacity 1, gone once its instance closes. With no
+`instances.dedicated` section (or no free port) raids and battlegrounds go to a shared host.
+
+### The world file
+
+```json
+"instances": {
+  "maps": [
+    {"map": "deadmines", "name": "The Deadmines", "kind": "dungeon", "scene": "Scenes/Deadmines.scene",
+     "minLevel": 15, "maxLevel": 25, "roles": {"tank": 1, "healer": 1, "dps": 3}, "emptyTimeout": 300},
+    {"map": "molten", "kind": "raid", "scene": "Scenes/Molten.scene", "maxPlayers": 40},
+    {"map": "mill", "kind": "battleground", "scene": "Scenes/Mill.scene", "teamSize": 10, "scoreLimit": 1600, "timeLimit": 1500,
+     "rewards": {"winHonor": 100, "lossHonor": 30}, "deserterMinutes": 15},
+    {"map": "ring", "kind": "arena", "scene": "Scenes/Ring.scene", "teamSize": 2, "rewards": {"ratingK": 32}}
+  ],
+  "hosts": [{"id": "shared1", "host": "inst1.example.com", "ports": [7900, 7949], "healthPort": 8900, "capacity": 40}],
+  "dedicated": {"host": "inst2.example.com", "ports": [7950, 7999]},
+  "weeklyReset": {"weekday": 3, "hour": 15},
+  "readyCheckTimeout": 30, "ratingWindow": 200, "ratingWindowGrowth": 50
+}
+```
+
+- `scene` is relative to the world file; "code:<name>" is a world the game makes in code (the host's
+  `worldFactory`; AcroBotKit's `InstanceProofContent` has "code:dungeon", "code:raid",
+  "code:arena", "code:battleground").
+- A host's `kinds` default to dungeon and arena. `capacity`: instances at once.
+- `weeklyReset`: weekday 1 (Sunday) … 7 at `hour` UTC (Tuesday 15:00 by default).
+
+### Instance ids, entering and leaving
+
+An instance id is `<map>-<director stamp>-<n>` ("proofDungeon-k3x9-4"); in presence rows and
+redirects its "zone" is `instance:<id>`. A group's copy of a map is remembered by the group (or the
+solo player), so its members coming later join the same one.
+
+```
+ client         zone server                director (world service)         instance host
+   | walks into an InstancePortal
+   |              |-- instanceEnter(map) -->|  the group's copy, or a new one
+   |              |                         |-- create(spec) ------------------->| a World + server on a free port
+   |              |                         |<----------------- created(addresses)|
+   |              |<-- transfer(ticket) ----|  to every online member of the group (their zone servers)
+   |              | one transaction: the character, its presence transferring(instance:<id>), an instance.return record
+   |<- ZoneRedirect(token for the instance) |
+   |------------------------------------------------------------------------------>| presence → active(instance:<id>), the avatar at
+   |                                                                               | InstanceEntrance (TeamSpawn<n> in PvP), in-flight state restored
+```
+
+- **Portals**: a zone server watches its players against the scene's `InstancePortal`s (enter
+  ones); walking in sends `instanceEnter` for the map (once on entering, again every 15 s while in
+  it). `bringsGroup` (default) takes the online members of the character's group who aren't in an
+  instance, wherever they are. A refusal reaches the player as a system line and
+  `InstanceEvent.denied`.
+- **The handoff** is the zone handoff's redirect path (docs/Server.md "Handoff"): the source saves
+  and marks the presence row `transferring` in one store transaction (with the auras, cooldowns
+  and the cast in flight), the instance's compare-and-set to `active` is the commit point, and the
+  client reconnects with a token the zone server issued for the instance's address. Because it is a
+  new scene, `NetZoneClient` clears the client world first (`NetClient.forgetAppliedEntities`).
+- **Leaving** (an exit `InstancePortal`, the `instanceLeave` request, a match's end, a reset, the
+  host stopping): one transaction saves the character at its return position (the record's
+  scene back to the open world), deletes the `instance.return` record and marks the presence
+  `transferring` to the zone it came from; the client is redirected there and that zone server
+  completes the handoff from the row. The return position is outside the portal it walked into.
+- **A disconnect inside** saves the character at its return position and releases the presence:
+  it logs back in outside. (A crash of the host: the world service releases its instances'
+  characters; the zone server they reach moves a record saved inside an instance back to its
+  `instance.return` point.)
+
+**Reset rules.** An instance with nobody inside closes after its map's `emptyTimeout` (300 s by
+default; a finished match as soon as it is empty); the host tells the director. The group leader's
+`instanceReset` closes the group's dungeon copies when no member is inside (raids keep their saves:
+see below). A host that stops reporting for 30 s is forgotten with its instances.
+
+### Raid lockouts
+
+When a raid boss dies (its `EncounterArea` won), the instance server commits, in one transaction,
+every player in the fight's `instance.lockouts` record (map, the instance id, the bosses killed,
+`resetsAt`: the next weekly reset) and the instance's `instance.state` (its dead bosses), then
+tells the director, which sends the players their saves (`InstanceEvent.lockouts`).
+
+- A saved player walking into the raid's portal gets its saved copy (made again if it closed:
+  its dead bosses are despawned and their encounters won, `World.completeEncounter`), so a boss
+  can't be killed twice in a week.
+- A saved player can't enter another copy of that raid: the group's other members go in, it
+  stays out ("You are saved to another …"); entering alone it is refused (`SocialFailure.locked`).
+- `lockoutExtend` (text the map, flag): an extended save rolls over the reset once (the kills stay
+  a week longer) instead of ending. `lockoutList` sends the saves.
+- Saves are read normalized (`PlayerLockouts.normalized(now:)`): expired ones are gone.
+
+### Queues and matchmaking
+
+The director runs the queues (`queueJoin`, `queueLeave`, `queueStatus`; Matchmaker.swift):
+
+- **Dungeon finder** (`dungeon`, or `dungeon:<map>`): solo players or a group (the leader queues it,
+  with each member's roles); roles tank (1), healer (2), dps (4) as a bit mask. A party fills the
+  map's `roles` (1 / 1 / 3) in join order, each member in a role it offered (a small backtracking
+  search); at most one premade per party (the solos join its group); every member's level within
+  the map's range. The random finder takes any finder dungeon they all fit.
+- **Battlegrounds** (`battleground:<map>`): two teams of `teamSize`. With `factionTeams` and both
+  factions queued (the leader's `Health.team`), each team is one faction; otherwise entries go to
+  the smaller team. At most one premade per team.
+- **Arenas** (`arena:2`, `arena:3`): whole groups of the bracket size. A team's rating is its
+  members' mean; two teams match when within the window (200, +50 per 10 s the longer one waited).
+  Ratings are **Elo** (K from the map's `rewards.ratingK`, 32), per character and bracket, saved as
+  `pvp.rating` records; a win against an equal team is +16, a loss −16.
+- **The pop**: the director makes (or grows) the match's hub groups (`SocialHub.formGroup`: the
+  solos into the premade's group, else a new group; a raid when it doesn't fit a party) and starts
+  each group's **ready check** (the hub's own, `startReadyCheck`); players answer with the usual
+  `groupReadyAnswer` and get `InstanceEvent.proposal` (map, role, team, the group). When every
+  member is ready the instance is made and everyone gets a ticket (then the same handoff as a
+  portal); the previous location is the `instance.return` point, so they come back where they
+  queued. Anyone not ready (or no answer within `readyCheckTimeout`): their entries leave the
+  queue, the others go back with their original place.
+- Refused: queueing in an instance, twice, a group by a non-leader or with offline members, the
+  wrong level or roles, and PvP with the **deserter** debuff.
+
+### Battlegrounds and arenas
+
+The instance server puts each player on its ticket's team (`World.setPvPTeam`: `Health.team`
+becomes "pvp-team1" / "pvp-team2", so the teams are hostile to each other whatever their factions)
+at `TeamSpawn1` / `TeamSpawn2`. The match starts when every ticketed player is in (or after 30 s).
+
+- **Victory**: a `CapturePoint` turns toward the team with more living players on it over
+  `captureTime` (contested: no change) and gives its holder `pointsPerSecond`; `scoreLimit` wins;
+  at `timeLimit` the higher score wins (a tie is a draw); an arena ends when one team has nobody
+  standing; a battleground team with nobody left for 15 s forfeits. `World.endMatch` is the hook
+  for a game's own condition. `world.instance` has the teams, scores, capture state and result.
+- **Rewards** (data, the map's `rewards`): `winHonor` / `lossHonor` added to the players' `honor`
+  base stat (saved with the character); arena ratings (above). Everyone is revived and sent back
+  after `endDelay`.
+- **Deserter**: leaving before the end (the exit, `instanceLeave`, a disconnect) records
+  `pvp.deserter` for `deserterMinutes` (15): no battleground or arena queue until then
+  (`InstanceEvent.deserter`). It is a queue lock and a timestamp, not an aura.
+
+### The world service
+
+With an `instances` section the world service runs the `InstanceDirector` beside the hub, starts
+the shared hosts (`serverCommand` + `--world <file> --instance-host <id>`, restarted like zones),
+starts a dedicated host per raid or battleground on demand, and when a host exits releases its
+instances' characters (`releasePresences` on `instance:<id>`) and logs them out at the hub.
+`/healthz` and `/v1/status` list the hosts, instances (with players) and queues; more endpoints:
+
+- `GET /v1/instances`: hosts (capacity, kinds, instances, players, seconds since the heartbeat),
+  instances (id, map, kind, host, addresses, players, group, state, empty since), queues, pops
+  waiting, the director's counters.
+- `GET /v1/lockouts?owner=`: a character's raid saves; `GET /v1/rating?owner=&bracket=2`.
+- `/v1/locate` and `/v1/reconnect` send a character in a running instance there (else to the zone
+  it entered from).
+
+`/metrics` has instances by kind and state, players inside, hosts, queue sizes and longest waits, pops and director events (docs/LiveOps.md); `gm.find` reports a player inside an instance (GM tools that move or change players refuse them there). An instance host's `/healthz` (its `healthPort`) lists its instances and players. Logs:
+`instance.created` / `started` / `arrived` / `left` / `loggedOut` / `bossKilled` / `matchStarted` /
+`matchEnded` / `closed`; zone servers `zone.portal`, `zone.instance.enter`, `zone.instanceReturn`;
+the director `instance.creating`, `instance.ticket`, `instance.lockoutRefused`, `queue.joined`,
+`queue.pop`, `queue.launched`, `queue.declined`, `pvp.matchEnded` (with the rating changes),
+`pvp.deserter`.
+
+### Requests and tools
+
+Players use the social service's request (`SocialRequest`, docs/Gameplay.md "Social services")
+with the instance ops: `queueJoin` (text the queue, value the roles, target "Name=roles,…" for the
+group), `queueLeave`, `queueStatus`, `groupReadyAnswer` for a pop, `instanceLeave`,
+`instanceReset`, `instanceInfo`, `lockoutList`, `lockoutExtend`; `NetSocialClient` has
+`joinQueue`, `leaveQueue`, `readyCheck(ready:)`, `leaveInstance`, `resetInstances`,
+`extendLockout`, `instanceInfo`, and mirrors the answers in `instance` (`InstancePlayerState`).
+`instanceEnter` is the zone server's (a portal), not a client's. MCP: `instance.scene`,
+`instance.list`, `instance.lockouts`, `instance.state`, `queue.join`, `queue.state`
+([MCPTools.md](MCPTools.md)).
+
+### Measured
+
+`Scripts/instance-proof.sh` (M5 Mac, debug build, PostgreSQL 16 in Docker): the world service
+(hub and director), one zone server (the load-test world without wolves, with a dungeon and a raid
+portal 25 m from the spawn), the shared host `shared1` (ports 7900-7949), dedicated hosts for raids
+(7950-7969), and 38 bots in one `AcroBots instance-proof` process (the code-made maps of
+`InstanceProofContent`; raid `emptyTimeout` 15 s for the run). 100 s from the first connection to PASS:
+
+| What | Result |
+|---|---|
+| 4 groups of 5, leaders walking into the dungeon portal at once | 4 instances (`proofDungeon-…-1` … `-4`, ports 7900-7903 of the shared host), all 20 inside 4.3-5.4 s after the leaders started walking (the walk itself is ~3.6 s) |
+| Isolation | each group saw none of the other 15 players and its own one boss at 450/450; group 1 killed its boss (6.4 s), the other three still saw theirs at 450/450 |
+| Raid kill | 5 bots in `proofRaid-…-5` (a dedicated process, port 7950) killed the raid boss in 9.7 s: 5 `instance.lockouts` rows (resets Tuesday 15:00 UTC) and the copy's `instance.state` (`raidBoss` dead) in one transaction |
+| The lockout | one saved player in a fresh group of 4: the four got `proofRaid-…-6` (another dedicated process, 7951), the saved one stayed outside with "You are saved to another The Proving Sanctum (…-5, raidBoss killed) until the reset." |
+| Saved copy made again | after `…-5` closed (empty 15 s; its process exited), the saved group walked in: `proofRaid-…-5` again (a third dedicated process), 0 raid bosses alive in it |
+| Dungeon finder | 5 solo bots (tank, healer, 3 dps): pop 0.4 s after queueing, ready check answered, all in one copy 1.4 s after queueing, roles tank / healer / dps / dps / dps |
+| 2v2 arena | 2 groups queued: pop 1.5 s, team 1 won by elimination 6.1 s later, ratings 1500 → 1516 / 1516 / 1484 / 1484 saved as `pvp.rating` rows (games 1, wins 1 / 0), everyone back in the open world 5.6 s later (3 s `endDelay` + the handoff) |
+| Director counters | 9 instances created, 4 closed, 42 tickets, 1 boss kill, 1 lockout refusal, 2 pops accepted, 1 match, 4 rating updates, 0 failures |
+
+Tests: `InstanceTests` (EngineTests: the weekly reset, saves expiring and extending, the dungeon
+finder's roles and one-premade rule and level ranges, faction battleground teams, the arena rating
+window, Elo, enrage and its reset, capture points and score victory, arena elimination, the
+director's portals, per-group copies and lockout refusal against a hub, queue rules and deserter,
+the world file), `InstanceProofTests` (AcroBotTests: the whole bot proof in one process on a
+loopback network with a memory store, ~210 s).
+
 ## Load testing (ACRO_NEEDS 34)
 
 Headless network bots, run by the hundred from one machine, against a dedicated server or a
@@ -1044,7 +1276,14 @@ world service hands out). `vps-300/report.html` has the tick time, bandwidth and
   number (grows over very long runs); the login path (`--login`) needs accounts without e-mail
   verification and wasn't run at 300; only UDP (no WebSocket / WebTransport bots); the 300-bot run
   was on one Mac with the servers, not against a VPS.
-- Lobbies, matchmaking, invites, host migration, NAT punch-through and relays (the rest of 8B).
+- Lobbies for session games, invites to a host, host migration, NAT punch-through and relays (the
+  rest of 8B; MMO instances and their queues are above).
+- Instances (see "Instances"): a shared host ticks its instances one after another on its main
+  thread; one UDP port per instance and no WebSocket ports (browsers can't enter instances yet);
+  tickets ride the at-most-once bus; the director's registry is in memory (rebuilt from host
+  heartbeats after a restart, pending pops lost); a logout inside comes back outside; lockouts per
+  map without difficulties, last-write-wins records; greedy matchmaking, plain Elo, one premade per
+  party or team; the deserter debuff is a queue lock, honor a base stat.
 - Multi-zone worlds: casts at a unit across the border aren't forwarded to its server (refused with
   `otherZone`); NPCs don't hand off (a mob stays its spawn zone's); the partner's cast bars and auras
   aren't mirrored; the stock clients don't predict through the switch (the world keeps showing the

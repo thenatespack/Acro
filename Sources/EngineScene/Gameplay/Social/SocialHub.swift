@@ -366,7 +366,86 @@ public final class SocialHub {
                 for member in guild.members where online[member.owner] != nil { emit(member.owner, .guildBankChanged(guild: guild.id)) }
             }
             return SocialResult()
+        case .instanceEnter, .instanceLeave, .instanceReset, .instanceInfo, .lockoutList, .lockoutExtend, .queueJoin, .queueLeave, .queueStatus:
+            guard let instanceHandler else { return .refused(.unavailable, "this realm has no instances") }
+            return instanceHandler(c, node)
         }
+    }
+
+    // MARK: Instances (ACRO_NEEDS 17)
+
+    /// Answers the instance and queue ops (`SocialOp.instanceOps`): the `InstanceDirector`.
+    public var instanceHandler: ((SocialCommand, String) -> SocialResult)?
+    /// A ready check ended (everyone answered, or it timed out): the group and the answers.
+    public var onReadyCheckFinished: ((SocialGroup, ReadyCheckState) -> Void)?
+
+    /// Sends `event` to `owner` (when online), now.
+    public func deliver(_ owner: String, _ event: SocialEvent) {
+        emit(owner, event)
+        flush()
+    }
+
+    /// A system line for `owner`.
+    public func systemNotice(_ owner: String, _ text: String) {
+        notice(owner, text)
+        flush()
+    }
+
+    /// Puts `owners` (online) in one group led by `leader` for a queue pop: the one group some of
+    /// them are in already gets the others (nil when more than one group is involved or it would
+    /// be too big), else a new one. A raid when they don't fit a party (or `raid`). Returns its id.
+    public func formGroup(_ owners: [String], leader: String, raid: Bool = false) -> String? {
+        let members = owners.filter { online[$0] != nil }
+        guard !members.isEmpty else { return nil }
+        let existing = Set(members.compactMap { groupOf[$0] })
+        guard existing.count <= 1 else { return nil }
+        let needsRaid = raid || members.count > settings.partySize
+        if let id = existing.first, var group = groups[id] {
+            if needsRaid { group.raid = true }
+            for owner in members where group.member(owner) == nil {
+                groupInvites[owner] = nil
+                var member = SocialGroupMember(owner: owner, name: online[owner]?.name ?? owner)
+                groups[id] = group
+                guard let subgroup = freeSubgroup(group) else { return nil }
+                member.subgroup = subgroup
+                group.members.append(member)
+                groupOf[owner] = id
+            }
+            groups[id] = group
+            broadcastGroup(id)
+            flush()
+            return id
+        }
+        let id = "group-\(nextGroup)"
+        nextGroup += 1
+        let lead = members.contains(leader) ? leader : members[0]
+        var group = SocialGroup(id: id, leader: lead, members: [], raid: needsRaid)
+        for owner in [lead] + members.filter({ $0 != lead }) {
+            groupInvites[owner] = nil
+            group.members.append(SocialGroupMember(owner: owner, name: online[owner]?.name ?? owner,
+                                                   subgroup: needsRaid ? group.members.count / max(1, settings.partySize) + 1 : 1))
+            groupOf[owner] = id
+        }
+        groups[id] = group
+        broadcastGroup(id)
+        flush()
+        return id
+    }
+
+    /// Starts a ready check on group `id` as the server (a queue pop): it replaces one running;
+    /// `onReadyCheckFinished` hears how it ended. `timeout` overrides the settings' seconds.
+    @discardableResult
+    public func startReadyCheck(group id: String, timeout: Double? = nil) -> UInt32? {
+        guard var group = groups[id] else { return nil }
+        let now = clock()
+        let check = ReadyCheckState(id: nextReadyCheck, by: Self.serverOwner, started: now, expires: now + (timeout ?? settings.readyCheckTimeout),
+                                    answers: [:], finished: false)
+        nextReadyCheck += 1
+        group.readyCheck = check
+        groups[id] = group
+        broadcastGroup(id)
+        flush()
+        return check.id
     }
 
     // MARK: Presence
@@ -946,6 +1025,7 @@ public final class SocialHub {
         for member in group.members where member.online { notice(member.owner, text) }
         group.readyCheck = nil
         groups[id] = group
+        onReadyCheckFinished?(group, check)
     }
 
     // MARK: Guilds

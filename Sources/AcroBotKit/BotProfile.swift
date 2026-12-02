@@ -216,6 +216,9 @@ public struct BotProfileMix: Sendable {
         if entries.isEmpty { entries = [(BotProfile(), 1)] }
     }
 
+    /// One profile for every bot.
+    public init(single profile: BotProfile) { entries = [(profile, 1)] }
+
     /// The profile of bot `index` (deterministic: spread by weight over the indices).
     public func profile(for index: Int) -> BotProfile {
         let total = entries.reduce(0) { $0 + $1.weight }

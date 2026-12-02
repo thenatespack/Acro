@@ -20,6 +20,12 @@ import EngineCore
 //   cooldowns), adds are revived and reset, spawners inside respawn everything, doors open, and
 //   phases start over.
 // - Won: when the boss dies the doors open and the encounter stays won (`encounterWon`).
+// - Enrage (ACRO_NEEDS 17): `enrage` seconds after the start the boss enrages (`encounterEnrage`):
+//   everything it deals is multiplied by `enrageMultiplier` until the wipe that follows.
+// - Lockouts: in a raid instance, the players in the fight when the boss dies are saved to that
+//   instance for this boss (`lockoutID`, else the boss's name) until the weekly reset; a saved
+//   instance made again has the encounter won already (`completeEncounter`). See
+//   docs/Gameplay.md "Instances, lockouts and PvP".
 
 /// A boss fight's area (see the notes at the top of EncounterArea.swift).
 public struct EncounterArea: Component, Equatable, Sendable {
@@ -30,7 +36,10 @@ public struct EncounterArea: Component, Equatable, Sendable {
          "height": FieldHints(range: 0...500, step: 0.5, tooltip: "Meters above and below that are inside (0: any height)"),
          "doors": FieldHints(tooltip: "Names of entities with a Door, closed and locked while the fight runs"),
          "phases": FieldHints(tooltip: "Boss health percents that raise an encounterPhase event (75, 50, 25…)"),
-         "pullAdds": FieldHints(tooltip: "Mobs inside the area join the fight when it starts")]
+         "pullAdds": FieldHints(tooltip: "Mobs inside the area join the fight when it starts"),
+         "enrage": FieldHints(range: 0...3600, step: 1, tooltip: "Seconds after the pull the boss enrages (0: never)"),
+         "enrageMultiplier": FieldHints(range: 1...100, step: 0.5, tooltip: "Damage the enraged boss deals, times this"),
+         "lockoutID": FieldHints(tooltip: "The boss's id in raid lockouts (empty: the boss's name)")]
     }
 
     public var boss: EntityRef
@@ -39,24 +48,35 @@ public struct EncounterArea: Component, Equatable, Sendable {
     public var doors: [String]
     public var phases: [Float]
     public var pullAdds: Bool
+    /// Seconds from the pull to the enrage (0: none).
+    public var enrage: Float
+    public var enrageMultiplier: Float
+    /// The boss's id in raid lockouts (empty: the boss's `Name`).
+    public var lockoutID: String
 
     public init(boss: EntityRef = .none, radius: Float = 30, height: Float = 0, doors: [String] = [], phases: [Float] = [],
-                pullAdds: Bool = false) {
+                pullAdds: Bool = false, enrage: Float = 0, enrageMultiplier: Float = 5, lockoutID: String = "") {
         self.boss = boss
         self.radius = radius
         self.height = height
         self.doors = doors
         self.phases = phases
         self.pullAdds = pullAdds
+        self.enrage = enrage
+        self.enrageMultiplier = enrageMultiplier
+        self.lockoutID = lockoutID
     }
 
-    private enum CodingKeys: String, CodingKey { case boss, radius, height, doors, phases, pullAdds }
+    private enum CodingKeys: String, CodingKey { case boss, radius, height, doors, phases, pullAdds, enrage, enrageMultiplier, lockoutID }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(boss: try c.decodeIfPresent(EntityRef.self, forKey: .boss) ?? .none, radius: try c.decodeIfPresent(Float.self, forKey: .radius) ?? 30,
                   height: try c.decodeIfPresent(Float.self, forKey: .height) ?? 0, doors: try c.decodeIfPresent([String].self, forKey: .doors) ?? [],
-                  phases: try c.decodeIfPresent([Float].self, forKey: .phases) ?? [], pullAdds: try c.decodeIfPresent(Bool.self, forKey: .pullAdds) ?? false)
+                  phases: try c.decodeIfPresent([Float].self, forKey: .phases) ?? [], pullAdds: try c.decodeIfPresent(Bool.self, forKey: .pullAdds) ?? false,
+                  enrage: try c.decodeIfPresent(Float.self, forKey: .enrage) ?? 0,
+                  enrageMultiplier: try c.decodeIfPresent(Float.self, forKey: .enrageMultiplier) ?? 5,
+                  lockoutID: try c.decodeIfPresent(String.self, forKey: .lockoutID) ?? "")
     }
 }
 
@@ -78,6 +98,9 @@ public struct EncounterRuntime: Equatable, Sendable {
     /// Doors it closed, with whether each was locked before.
     var doors: [(Entity, Bool)] = []
     public var wipes = 0
+    /// Mob time (`mobs.time`) of the pull.
+    public var startedAt: Double = 0
+    public var enraged = false
 
     public static func == (a: EncounterRuntime, b: EncounterRuntime) -> Bool {
         a.phase == b.phase && a.players == b.players && a.adds == b.adds && a.spawners == b.spawners && a.phasesPassed == b.phasesPassed
@@ -97,6 +120,27 @@ extension World {
 
     /// `area`'s live state.
     public func encounterStatus(_ area: Entity) -> EncounterRuntime? { mobs.encounters[area] }
+
+    /// `area`'s boss id in raid lockouts: `lockoutID`, else the boss's name, else the area's.
+    public func encounterLockoutID(_ area: Entity) -> String {
+        guard let settings = get(EncounterArea.self, for: area) else { return "" }
+        if !settings.lockoutID.isEmpty { return settings.lockoutID }
+        if let boss = resolve(settings.boss), let name = get(Name.self, for: boss)?.value, !name.isEmpty { return name }
+        return get(Name.self, for: area)?.value ?? "boss"
+    }
+
+    /// Marks `area`'s encounter won without a fight (a saved raid instance made again): the boss
+    /// goes, the doors stay as they are.
+    public func completeEncounter(_ area: Entity) {
+        guard let settings = get(EncounterArea.self, for: area) else { return }
+        var runtime = mobs.encounters[area] ?? EncounterRuntime()
+        runtime.phase = .won
+        mobs.encounters[area] = runtime
+        if let boss = resolve(settings.boss), isAlive(boss) {
+            mobs.damageMultipliers[boss] = nil
+            despawn(boss)
+        }
+    }
 
     /// Resets `area`'s encounter now as a wipe would (boss and adds reset, spawners respawned, doors open).
     public func resetEncounter(_ area: Entity) {
@@ -140,6 +184,7 @@ extension World {
         case .active:
             if !isLivingUnit(boss) {
                 runtime.phase = .won
+                mobs.damageMultipliers[boss] = nil
                 openDoors(&runtime)
                 mobs.record(MobEvent(kind: .encounterWon, entity: area, other: boss))
                 return
@@ -156,6 +201,11 @@ extension World {
                     mobs.record(MobEvent(kind: .encounterPhase, entity: area, other: boss, value: threshold))
                 }
             }
+            if settings.enrage > 0, !runtime.enraged, mobs.time - runtime.startedAt >= Double(settings.enrage) {
+                runtime.enraged = true
+                mobs.damageMultipliers[boss] = Swift.max(settings.enrageMultiplier, 0)
+                mobs.record(MobEvent(kind: .encounterEnrage, entity: area, other: boss, value: settings.enrage))
+            }
             let fighting = runtime.players.filter { isLivingUnit($0) && isInside(abilityPosition($0), encounter: area) }
             if fighting.isEmpty || targeting.tables[boss] == nil || isEvading(boss) {
                 wipe(area, settings, &runtime)
@@ -166,6 +216,8 @@ extension World {
     private func start(_ area: Entity, _ settings: EncounterArea, _ boss: Entity, _ runtime: inout EncounterRuntime) {
         runtime.phase = .active
         runtime.phasesPassed = []
+        runtime.startedAt = mobs.time
+        runtime.enraged = false
         runtime.players = playersInside(area)
         for unit in targeting.tables[boss]?.entries.map(\.unit) ?? [] where !runtime.players.contains(unit) && isPlayerUnit(unit) {
             runtime.players.append(unit)
@@ -210,6 +262,8 @@ extension World {
     }
 
     private func wipe(_ area: Entity, _ settings: EncounterArea, _ runtime: inout EncounterRuntime) {
+        runtime.enraged = false
+        if let boss = resolve(settings.boss) { mobs.damageMultipliers[boss] = nil }
         if let boss = resolve(settings.boss), isAlive(boss) {
             if get(Health.self, for: boss)?.dead == true { modify(Health.self, for: boss) { $0.dead = false } }
             if has(MobBehavior.self, for: boss) { resetMob(boss) } else { reviveInPlace(boss) }
