@@ -131,6 +131,10 @@ public enum EditorComponentCatalog {
         // Targeting (Gameplay/Targeting): a unit's selected targets; an NPC's threat table.
         register(Target.self) { Target() }
         register(Threat.self) { Threat() }
+        // MMO NPCs (Gameplay/NPC): a mob's aggro, leash and flee settings; a spawner; a boss encounter area.
+        register(MobBehavior.self) { MobBehavior() }
+        register(Spawner.self) { Spawner(SpawnerDefinition(count: 3)) }
+        register(EncounterArea.self) { EncounterArea() }
         ComponentRegistry.register(VisualScript.self)
         register(VisualScript.self) { VisualScript() }
         // Visual scripts list component fields from the same defaults Add Component uses.
