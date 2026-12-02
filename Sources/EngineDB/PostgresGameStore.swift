@@ -11,7 +11,7 @@ import PostgresNIO
 // Schema: GameDatabaseMigrations.
 
 @MainActor
-public final class PostgresGameStore: InventoryStore, QuestStore, CharacterStore, GameRecordStore, GameplayTransactionStore {
+public final class PostgresGameStore: InventoryStore, QuestStore, CharacterStore, GameRecordStore, GameplayTransactionStore, SocialStore {
     public let db: GameDatabase
     public private(set) var schemaVersion = 0
     public private(set) var commits = 0
@@ -94,6 +94,40 @@ public final class PostgresGameStore: InventoryStore, QuestStore, CharacterStore
         return Data(data.utf8)
     }
 
+    // MARK: Social records
+
+    private func socialRows(_ query: PostgresQuery) throws -> [SocialRecord] {
+        do {
+            let rows = try db.query(query)
+            reachable = true
+            return try rows.map { row in
+                let (kind, key, index, revision, expires, data) = try row.decode((String, String, String, Int64, Double?, String).self)
+                return SocialRecord(kind: kind, key: key, index: index, revision: UInt64(revision), expires: expires, data: Data(data.utf8))
+            }
+        } catch {
+            reachable = !db.isConnected ? false : reachable
+            lastError = GameDatabase.describe(error)
+            throw GameStoreError("database: \(GameDatabase.describe(error))")
+        }
+    }
+
+    public func loadSocial(kind: String, key: String) throws -> SocialRecord? {
+        try socialRows("SELECT kind, key, index_key, revision, expires_at, data::text FROM acro_social WHERE kind = \(kind) AND key = \(key)").first
+    }
+
+    public func findSocial(kind: String, index: String) throws -> [SocialRecord] {
+        try socialRows("SELECT kind, key, index_key, revision, expires_at, data::text FROM acro_social WHERE kind = \(kind) AND index_key = \(index) ORDER BY key")
+    }
+
+    public func expiredSocial(kind: String, before time: Double, limit: Int) throws -> [SocialRecord] {
+        try socialRows("""
+            SELECT kind, key, index_key, revision, expires_at, data::text FROM acro_social
+            WHERE kind = \(kind) AND expires_at < \(time) ORDER BY expires_at, key LIMIT \(Int64(limit))
+            """)
+    }
+
+    public func commitSocial(_ changes: [SocialRecordCommit]) throws { try commit(GameplayTransaction(social: changes)) }
+
     // MARK: Single-store commits
 
     public func commit(_ changes: [InventoryCommit]) throws { try commit(GameplayTransaction(inventories: changes)) }
@@ -141,9 +175,10 @@ public final class PostgresGameStore: InventoryStore, QuestStore, CharacterStore
         } catch {
             failures += 1
             reachable = db.isConnected
-            let message = GameDatabase.sqlState(error) == "23505"
-                ? "an item instance would be held in two places (\(GameDatabase.describe(error)))"
-                : "database: \(GameDatabase.describe(error))"
+            let described = GameDatabase.describe(error)
+            let message = GameDatabase.sqlState(error) != "23505" ? "database: \(described)"
+                : described.contains("acro_social") ? "that name is taken (\(described))"
+                : "an item instance would be held in two places (\(described))"
             lastError = message
             throw GameStoreError(message)
         }
@@ -241,6 +276,33 @@ public final class PostgresGameStore: InventoryStore, QuestStore, CharacterStore
             }
             index(record.data == nil ? [] : record.items, holder: record.holder)
             audit("record", record.holder, nil, record.kind)
+        }
+        for change in t.social {
+            let expected = Int64(change.expectedRevision), revision = Int64(change.newRevision)
+            let rows: PostgresQueryResult
+            if let data = change.data {
+                let text = String(decoding: data, as: UTF8.self)
+                if change.expectedRevision == 0 {
+                    rows = try db.query("""
+                        INSERT INTO acro_social (kind, key, index_key, revision, expires_at, data)
+                        VALUES (\(change.kind), \(change.key), \(change.index), \(revision), \(change.expires), \(text)::jsonb)
+                        ON CONFLICT (kind, key) DO NOTHING RETURNING key
+                        """)
+                } else {
+                    rows = try db.query("""
+                        UPDATE acro_social SET index_key = \(change.index), revision = \(revision), expires_at = \(change.expires), data = \(text)::jsonb,
+                            updated_at = now()
+                        WHERE kind = \(change.kind) AND key = \(change.key) AND revision = \(expected) RETURNING key
+                        """)
+                }
+            } else {
+                rows = try db.query("DELETE FROM acro_social WHERE kind = \(change.kind) AND key = \(change.key) AND revision = \(expected) RETURNING key")
+            }
+            guard rows.count == 1 else {
+                throw Conflict(description: "\(change.holder) moved on from revision \(change.expectedRevision) (another request or server changed it)")
+            }
+            index(change.data == nil ? [] : change.items, holder: change.holder)
+            audit("social", change.holder, change.data == nil ? nil : change.newRevision, change.reason.isEmpty ? change.kind : change.reason)
         }
         // The item index: what these holders hold now. An instance another holder still has makes
         // the insert fail (primary key), and the whole transaction with it.
