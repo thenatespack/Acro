@@ -519,7 +519,7 @@ public final class DedicatedServer {
                 if options.avatars { spawnAvatar(for: client) }
                 if let avatar = avatars[client] {
                     messages.players[client] = avatar
-                    gameplay?.preparePlayer(avatar, owner: NetGameplayServer.ownerName(client: client, tokenClientID: net.connectToken(of: client)?.clientID))
+                    gameplay?.preparePlayer(avatar, owner: NetGameplayServer.ownerName(client: client, token: net.connectToken(of: client)))
                     loadCharacter(avatar, client: client)
                 }
                 for hook in onClientConnected { hook(client) }

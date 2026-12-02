@@ -25,6 +25,10 @@ let usage = """
                       [--token-key <hex> (or ACRO_TOKEN_KEY) | --insecure-dev] [--token-protocol <id>] [--token-address <host:port>]
            GameRunner <target | module.dylib> [scene.json] --connect <host:port | ws://host:7778 | wss://host:7778 | https://host:7779> [--insecure] [--headless [--bot]]
                       [--token <hex> (or ACRO_CONNECT_TOKEN)]
+           GameRunner <target | module.dylib> [scene.json] --login <https://login.example.com> [--insecure] [--headless [--bot]]
+                      (the account service's login and character screens, then a client of the character's realm: docs/Accounts.md;
+                       --headless logs in with ACRO_LOGIN_EMAIL / ACRO_LOGIN_PASSWORD and plays ACRO_LOGIN_CHARACTER, made when missing,
+                       ACRO_LOGIN_REGISTER=1 makes the account when it doesn't exist)
            GameRunner <target | module.dylib> --check
            GameRunner <target | module.dylib | none> [scene.json] --playtest <file.playtest.json | folder> [--playtest …] [--report <out.json>]
            GameRunner <target | module.dylib | none> <scene.json> --mcp
@@ -48,6 +52,7 @@ var server = false
 var connect: NetServerAddress?
 var insecure = false
 var token: NetConnectToken?
+var loginURL: String?
 var port: UInt16 = 7777
 var host = "::"
 var headless = false
@@ -107,6 +112,9 @@ while !arguments.isEmpty {
         let address = value("--connect")
         guard let parsed = NetServerAddress(address) else { fail("--connect needs host:port (UDP), ws:// or wss://host:port (WebSocket) or https://host:port (WebTransport), not '\(address)'") }
         connect = parsed
+    case "--login":
+        loginURL = value("--login")
+        guard loginURL!.lowercased().hasPrefix("http://") || loginURL!.lowercased().hasPrefix("https://") else { fail("--login takes the account service's https:// URL") }
     case "--insecure":
         insecure = true
     case "--token":
@@ -143,7 +151,8 @@ while !arguments.isEmpty {
 guard let moduleArgument = positional.first else { fail(usage) }
 let scenePath = positional.dropFirst().first
 if server && connect != nil { fail("--server and --connect exclude each other") }
-if headless && connect == nil { fail("--headless goes with --connect (--server is always headless)") }
+if loginURL != nil && (server || connect != nil) { fail("--login goes without --server and --connect (the login service picks the server)") }
+if headless && connect == nil && loginURL == nil { fail("--headless goes with --connect (--server is always headless)") }
 if bot && !headless { fail("--bot goes with --connect … --headless") }
 if (mcp || !playtests.isEmpty) && (server || connect != nil || check) { fail("--playtest and --mcp run alone (not with --server, --connect or --check)") }
 if mcp && !playtests.isEmpty { fail("--mcp and --playtest exclude each other") }
@@ -276,6 +285,45 @@ MainActor.assumeIsolated {
             exit(0)
         }
         let sceneURL = scenePath.map { URL(fileURLWithPath: $0) }
+        if let loginURL, headless {
+            // A headless client logs in with credentials from the environment and plays the
+            // character it names (made when missing), as a bot would.
+            let environment = ProcessInfo.processInfo.environment
+            guard let email = environment["ACRO_LOGIN_EMAIL"], let password = environment["ACRO_LOGIN_PASSWORD"] else {
+                fail("--login --headless needs ACRO_LOGIN_EMAIL and ACRO_LOGIN_PASSWORD")
+            }
+            let login = AcroLoginClient(baseURL: loginURL, transport: AcroHTTP.standard(verifyCertificate: !insecure),
+                                        store: AcroLoginSessionStore(app: "GameRunner-\(module.name)"))
+            let selection = try login.loginAndSelect(email: email, password: password, register: environment["ACRO_LOGIN_REGISTER"] == "1",
+                                                     character: environment["ACRO_LOGIN_CHARACTER"] ?? "Runner")
+            guard let address = selection.server(forBrowser: false) else { fail("the realm has no address: \(selection.servers)") }
+            print("Logged in: \(selection.character.name) on \(selection.character.realm) (\(selection.character.ownerKey)), connecting to \(address)")
+            connect = address
+            token = try selection.connectToken()
+        }
+        if let loginURL, !headless {
+            #if canImport(Darwin) || canImport(Glibc)
+            var options = NetRunOptions(role: .server)
+            options.verifyCertificate = !insecure
+            options.duration = duration
+            options.replication = NetRunOptions.Replication(rawValue: replication) ?? .auto
+            let login = AcroLoginClient(baseURL: loginURL, transport: AcroHTTP.standard(verifyCertificate: !insecure),
+                                        store: AcroLoginSessionStore(app: "GameRunner-\(module.name)"))
+            login.deviceName = "GameRunner"
+            config.title = "\(module.name) (\(loginURL))"
+            let engine = try Engine(config: config)
+            try engine.run(AcroLoginGame(login: login, title: module.name) { selection in
+                guard let address = selection.server(forBrowser: false) else { throw NetRunError("the realm has no address: \(selection.servers)") }
+                var clientOptions = options
+                clientOptions.role = .client(address)
+                clientOptions.token = try selection.connectToken()
+                return NetClientGame(module: module, sceneURL: sceneURL, server: address, options: clientOptions)
+            })
+            exit(0)
+            #else
+            fail("Networked runs need UDP sockets (macOS or Linux)")
+            #endif
+        }
         if server || connect != nil {
             #if canImport(Darwin) || canImport(Glibc)
             var options = NetRunOptions(role: connect.map { .client($0) } ?? .server)

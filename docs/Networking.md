@@ -324,7 +324,8 @@ CryptoKit on Apple platforms, its vendored BoringSSL elsewhere): ChaCha20-Poly13
 HMAC-SHA256. Nothing here implements a primitive.
 
 ```swift
-// The login service (ACRO_NEEDS item 15) and every game server share one key:
+// The login service (ACRO_NEEDS item 15, docs/Accounts.md: AcroLoginServer issues these on
+// character select) and every game server share one key:
 let key = NetKey(hex: environment["ACRO_TOKEN_KEY"]!)!     // 32 bytes, NetKey.random() to make one
 // Login service, after authenticating the player (sent to the client over HTTPS):
 let token = try NetConnectTokenIssuer(key: key, protocolID: gameProtocolID)
