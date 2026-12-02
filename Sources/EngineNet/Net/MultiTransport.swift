@@ -5,7 +5,7 @@
 // ```swift
 // let udp = try UDPTransport.dualStack(port: 7777)
 // let web = try WebSocketServerTransport(host: "::", port: 7778)   // + certificate: for wss://
-// let server = NetServer(world: world, transport: MultiTransport([udp, web]))
+// let server = NetServer(world: world, transport: MultiTransport([udp, web]), security: .connectTokens(validator))
 // ```
 
 /// Several transports as one: each inner peer gets a peer id of its own here (the inner id and
@@ -39,6 +39,11 @@ public final class MultiTransport: NetTransport {
     public func send(_ bytes: [UInt8], to peer: PeerID) {
         guard let (index, inner) = split(peer) else { return }
         transports[index].send(bytes, to: inner)
+    }
+
+    public func isChannelSecure(_ peer: PeerID) -> Bool {
+        guard let (index, inner) = split(peer) else { return false }
+        return transports[index].isChannelSecure(inner)
     }
 
     public func closePeer(_ peer: PeerID, reason: NetCloseReason) {

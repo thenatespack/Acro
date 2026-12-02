@@ -83,7 +83,7 @@ final class NetCharacterScene: DemoScene {
         }
 
         let serverEnd = network.makeEndpoint()
-        server = NetServer(world: World(), transport: serverEnd, secret: 662)
+        server = NetServer(world: World(), transport: serverEnd, security: .insecureDevelopment, secret: 662)
         var nextID: UInt64 = 0
         server.world.entityIDGenerator = {
             nextID += 1
@@ -91,7 +91,7 @@ final class NetCharacterScene: DemoScene {
         }
         Self.buildLevel(serverPhysics)
         for i in 0..<2 {
-            let client = NetClient(world: World(), transport: network.makeEndpoint(), server: serverEnd.id, salt: UInt64(i + 1))
+            let client = NetClient(world: World(), transport: network.makeEndpoint(), server: serverEnd.id, security: .insecureDevelopment, salt: UInt64(i + 1))
             clients.append(client)
             let physics = PhysicsWorld()
             Self.buildLevel(physics)

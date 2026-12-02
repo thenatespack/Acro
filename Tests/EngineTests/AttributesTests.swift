@@ -321,8 +321,8 @@ import Testing
         serverWorld.attributeState.tableSheet = { $0 == "stats.table" ? StatSheet(Self.sheetDefinitions) : nil }
         serverWorld.addSystem("attributes") { $0.updateAttributes() }
         let serverEnd = network.makeEndpoint(), clientEnd = network.makeEndpoint()
-        let server = NetServer(world: serverWorld, transport: serverEnd, secret: 9)
-        let client = NetClient(world: clientWorld, transport: clientEnd, server: serverEnd.id, salt: 3)
+        let server = NetServer(world: serverWorld, transport: serverEnd, security: .insecureDevelopment, secret: 9)
+        let client = NetClient(world: clientWorld, transport: clientEnd, server: serverEnd.id, security: .insecureDevelopment, salt: 3)
 
         let hero = serverWorld.spawn(Transform(), Health(max: 100),
                                      Attributes(table: "stats.table",

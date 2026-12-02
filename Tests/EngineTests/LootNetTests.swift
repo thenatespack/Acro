@@ -35,10 +35,10 @@ import Testing
         var lootReplies: [UInt32: LootReply] = [:]
         var vendorReplies: [UInt32: VendorReply] = [:]
 
-        init(owner: String, endpoint: LoopbackEndpoint, server: NetAddress, salt: UInt64) {
+        init(owner: String, endpoint: LoopbackTransport, server: PeerID, salt: UInt64) {
             self.owner = owner
             world.items.register(LootNetTests.definitions)
-            client = NetClient(world: world, transport: endpoint, server: server, salt: salt)
+            client = NetClient(world: world, transport: endpoint, server: server, security: .insecureDevelopment, salt: salt)
             messages = NetClientMessages(client: client, protocolVersion: 1)
             inventory = NetInventoryClient(messages: messages, world: world)
             loot = NetLootClient(messages: messages, world: world)
@@ -73,7 +73,7 @@ import Testing
                 world.updateVendors()
             }
             let serverEnd = network.makeEndpoint()
-            server = NetServer(world: serverWorld, transport: serverEnd, secret: 5)
+            server = NetServer(world: serverWorld, transport: serverEnd, security: .insecureDevelopment, secret: 5)
             serverMessages = NetServerMessages(server: server, protocolVersion: 1)
             inventoryServer = NetInventoryServer(messages: serverMessages, world: serverWorld, rateLimit: .unlimited)
             lootServer = NetLootServer(messages: serverMessages, world: serverWorld, inventory: inventoryServer, rateLimit: .unlimited)
@@ -236,7 +236,7 @@ import Testing
         #expect(h.lootServer.stats.duplicates == 0)
     }
 
-    struct Random {
+    struct Random: RandomNumberGenerator {
         var state: UInt64
         mutating func next() -> UInt64 {
             state &+= 0x9E37_79B9_7F4A_7C15

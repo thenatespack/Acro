@@ -174,6 +174,30 @@ import Testing
         #expect(world.get(Loot.self, for: mob)?.isEmpty == true)
     }
 
+    @Test func mobsRollLootFromTheMobDeathHookWithTheirTapper() {
+        let world = makeWorld()
+        world.addGameplay(input: nil)
+        world.items.register(Self.definitions)
+        world.loot.register(LootTable(entries: [.item("pelt")], money: LootRange(9)), as: "boss")
+        let ann = makePlayer(world, "ann"), bob = makePlayer(world, "bob")
+        let wolf = world.spawn(Transform(position: Vec3(0, 0, 3)), Name("Wolf"), Health(max: 100, team: "wolves"),
+                               MobBehavior(aggroRadius: 1), LootDropper(table: "boss"))
+        var hooked: [Entity?] = []
+        world.mobs.onDeath = { _, _, tapper in hooked.append(tapper) }  // a game's own hook still runs
+        world.update(dt: 1.0 / 30)
+        world.applyDamage(5, to: wolf, from: bob)
+        world.update(dt: 1.0 / 30)
+        world.applyDamage(5, to: wolf, from: ann)
+        world.update(dt: 1.0 / 30)
+        #expect(world.get(LootDropper.self, for: wolf)?.tagger == "bob", "the mob's tapper")
+        world.applyDamage(1000, to: wolf, from: ann)
+        world.update(dt: 1.0 / 30)
+        #expect(hooked == [bob])
+        let loot = world.get(Loot.self, for: wolf)
+        #expect(loot?.looters == ["bob"] && loot?.items.map(\.item) == ["pelt"] && loot?.money == 9)
+        #expect(world.loot.stats.corpsesFilled == 1)
+    }
+
     @Test func groupModesFreeForAllRoundRobinAndMasterLooter() {
         let world = makeWorld()
         world.loot.register(LootTable(entries: [.item("pelt"), .item("sword")], money: LootRange(10)), as: "boss")

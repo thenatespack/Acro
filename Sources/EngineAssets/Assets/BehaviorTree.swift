@@ -579,6 +579,10 @@ public enum BehaviorPreset: String, Codable, CaseIterable, Sendable {
     case chaser
     /// Runs away from the target when it comes close.
     case coward
+    /// An MMO mob (with `MobBehavior` and Engine's gameplay leaves): evades home when leashed,
+    /// flees when the mob flees, fights the top of its threat table (the ability in the
+    /// blackboard `ability`, else a melee swing), patrols its `.path`, else idles.
+    case mmoMob
 }
 
 extension BehaviorTree {
@@ -623,6 +627,27 @@ extension BehaviorTree {
                 BehaviorNode("flee", .flee, ["safeDistance": .int(10), "speed": .int(4)]),
                 BehaviorNode("idle", .wait, ["seconds": .double(0.5)]),
             ])
+        case .mmoMob:
+            func leaf(_ id: String, _ name: String, _ leaf: String, _ params: [String: JSONValue] = [:]) -> BehaviorNode {
+                var p = params
+                p["leaf"] = .string(leaf)
+                return BehaviorNode(id, .custom, name: name, p)
+            }
+            return BehaviorTree(root: "root", nodes: [
+                BehaviorNode("root", .selector, children: ["evade", "flee", "fight", "patrol", "idle"]),
+                BehaviorNode("evade", .sequence, name: "Leash and evade", children: ["leash", "home"], ["memory": .bool(false)]),
+                leaf("leash", "Leashed?", "leashCheck"),
+                leaf("home", "Run home", "returnHome"),
+                leaf("flee", "Flee at low health", "fleeLowHealth"),
+                BehaviorNode("fight", .sequence, name: "Fight the top of the threat table", children: ["threat", "attackOrChase"],
+                             ["memory": .bool(false)]),
+                leaf("threat", "Has threat target", "hasThreatTarget"),
+                BehaviorNode("attackOrChase", .selector, children: ["cast", "chase"]),
+                leaf("cast", "Cast ability", "castAbility", ["range": .int(3), "damage": .int(10), "cooldown": .int(2)]),
+                BehaviorNode("chase", .chase, ["stopDistance": .int(2)]),
+                leaf("patrol", "Patrol path", "patrolPath"),
+                BehaviorNode("idle", .wait, ["seconds": .double(0.5)]),
+            ], speed: 4)
         }
     }
 }

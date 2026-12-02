@@ -3,7 +3,7 @@
 Gameplay building blocks that live in `EngineScene/Gameplay` (components and world API) and
 `Engine/Gameplay` (the play-mode systems `world.addGameplay` installs). Damage, hitboxes and
 interaction are described in [Tools.md](../Tools.md) ("Combat and interaction"); this page covers
-stats, abilities, and targeting, threat and combat state.
+stats, abilities, targeting, threat and combat state, and MMO NPC behavior (aggro, leash, spawners, encounters).
 
 ## Stats, attributes and modifiers (ACRO_NEEDS 7)
 
@@ -537,7 +537,7 @@ and its owner, pets of one owner; else the table's reaction between their factio
 the table doesn't list (or without a table), the old team rule: the same non-empty team is
 friendly, anything else hostile. Hostile and neutral units can be attacked (`isHostile`), only
 friendly ones are allies (`isFriendly`). Whether an NPC attacks on sight (hostile) or only when
-attacked (neutral) is aggro, ACRO_NEEDS 13.
+attacked (neutral) is aggro: see MMO NPC behavior below.
 
 ### Networking
 
@@ -716,3 +716,147 @@ modifiers, visuals, log, warnings), `inventory.give` (grants; `table` adds an In
 `inventory.equip` (equip, or `unequip: slot`) and `inventory.remove` (destroy, drop or use). In
 edit mode each change is one undo step on the Inventory; while playing it changes the live world.
 See [MCPTools.md](MCPTools.md).
+
+## MMO NPC behavior (ACRO_NEEDS 13)
+
+Mobs that aggro, pull as packs, leash and reset, flee, patrol, respawn, and boss encounters.
+Sources: `EngineScene/Gameplay/NPC/` (`MobBehavior.swift` the component and `world.mobs`,
+`MobSystem.swift` aggro / social aggro / leash / evade / flee, `Spawner.swift`,
+`EncounterArea.swift`), `EngineAssets/Assets/SpawnerImporter.swift` (`.spawner` files, `.path`
+patrol routes), `Engine/Gameplay/MobLeaves.swift` (behavior tree leaves, the stock "MMO Mob"
+tree), `Engine/VisualScript/VisualScriptMobNodes.swift`, tools in
+`EditorCore/EditorMobCommands.swift`, Scene view gizmos in `EditorCore/MobGizmos.swift`. Tests:
+`MobTests`, `MobToolsTests`. `addGameplay` adds the "mobs" system after "targeting".
+
+### Mobs
+
+A `MobBehavior` component makes a unit (it has `Health`) an MMO mob; it gets `Threat` and
+`Target` on its first update when it has none (give them to prefabs that can be hit on the frame
+they appear).
+
+| Key | Default | What it does |
+|---|---|---|
+| `aggressive` | true | Pulls hostile players in its aggro radius (off: only fights back) |
+| `aggroRadius`, `aggroPerLevel`, `aggroMin`, `aggroMax` | 10, 1, 5, 30 | Radius at equal level, minus `aggroPerLevel` m per level the player is above it (plus per level below), clamped |
+| `lineOfSight` | true | Only pulls units it can see (`targeting.lineOfSight`) |
+| `aggroOnNPCs` | false | Also pulls hostile NPCs (guards and wolves) |
+| `level` | 0 | Its level when it has no `level` stat |
+| `group`, `assistRadius` | "", 0 | Social pack id; friendly idle mobs within `assistRadius` also join |
+| `leashDistance`, `leashTime` | 60, 15 | Evade beyond this far from home, or after this long without getting at its victim (0: never) |
+| `evadeSpeed`, `evadeTimeout` | 0, 10 | Run-home speed (0: 1.5 × walking speed); snapped home after this long |
+| `fleeChance`, `fleeHealth`, `fleeTime`, `fleeHelpRadius` | 0, 0.2, 5, 15 | Chance (once per fight) to flee below the health fraction, for how long, and who it calls |
+| `patrolPath`, `patrolWait` | "", 2 | A `.path` (or a route in `world.mobs.routes`) it walks while idle, pausing at control points |
+
+- **Home** is where it first stood or was spawned; a patroller's home is where it was pulled.
+- **Aggro**: an idle, aggressive mob pulls the nearest player (or a player's pet) whose reaction
+  to it is **hostile** (neutral factions never aggro), within its aggro radius and in sight. A
+  unit's level is its `level` stat (`Attributes`), else `MobBehavior.level`; without a level on
+  both sides the radius is `aggroRadius`. A pull puts the unit on the mob's threat table, so
+  threat, combat state and the behavior tree's target take over (Targeting above).
+- **Social aggro**: when a mob gets a threat table (aggro, a hit, a debuff), every idle mob of
+  its `group` and every friendly idle mob within `assistRadius` gets the same enemies (`assisted`
+  events). Allies don't call further. `world.callForHelp(mob, radius:)` does it from code.
+- **Leash and evade**: farther than `leashDistance` from home, or `leashTime` seconds without
+  progress (not in melee range, not closer than its best by 0.5 m, not casting), or when its fight
+  ends (the table empties because everyone died or dropped), it **evades**: threat cleared, cast
+  cancelled, target dropped, immune (`Health.invulnerableRemaining`, so hits and spells do
+  nothing), and it runs home: the tree's `returnHome` leaf walks it (navmesh, crowd), else the
+  system moves it straight. Home (within `world.mobs.homeRadius`, 1 m) or after `evadeTimeout`
+  it **resets**: snapped home, full health, pools full (decaying pools like rage to their
+  `toward`), auras removed, cooldowns, charges, GCDs and lockouts cleared, its behavior tree
+  restarted. `world.startEvade(_:)` and `world.resetMob(_:)` do it from code.
+- **Fleeing**: once per fight, below `fleeHealth` it rolls `fleeChance`; on success it runs from
+  its victim for `fleeTime` seconds (the `fleeLowHealth` leaf, else straight), calling friendly
+  mobs within `fleeHelpRadius`, then fights again.
+- **Death**: a `died` event with the unit that tapped it (the first on its table), and
+  `world.mobs.onDeath(world, mob, tapper)`: the hook a loot system (ACRO_NEEDS 11) drops loot from.
+
+`world.mobState(of:)` (mode `idle`, `fighting`, `fleeing`, `evading`, `dead`; home; evade
+reason), `isEvading`, `mobHome`, `aggroRadius(of:against:)`, `aggroCandidate(for:_:)`,
+`unitLevel`, `isPlayerUnit` (`world.mobs.isPlayer` overrides who counts as a player).
+`world.mobs.events` logs `pulled`, `assisted`, `calledForHelp`, `fled`, `evade`, `reset`,
+`died`, `spawned`, `rareSpawned`, `encounterStart`, `encounterPhase`, `encounterWipe`,
+`encounterWon`.
+
+### Behavior tree leaves and the stock tree
+
+`addGameplay` registers these custom leaves (`{"type": "custom", "leaf": "<name>"}`) and the
+stock tree **"MMO Mob"** in `BehaviorTreeLibrary`, so `BehaviorTreeRunner(tree: "MMO Mob")`
+works without a file; `behavior.new {preset: "mmoMob"}` writes it as a `.behavior` to edit.
+
+| Leaf | Does |
+|---|---|
+| `inAggroRange` | Succeeds when a hostile player is in the aggro radius; writes it to `key` and pulls it (`pull`) |
+| `hasThreatTarget` | Writes the threat victim to `key` (target); fails with no threat or while evading |
+| `castAbility` | Casts `ability` (else blackboard `ability`, an `.ability` file) at the threat target: running while casting, failure out of range; without an ability, a melee swing (`damage` every `cooldown` s within `range`) through `applyDamage`, so threat and combat work |
+| `leashCheck` | Succeeds while evading (starting the evade beyond `leashDistance`) |
+| `returnHome` | Runs home while evading |
+| `fleeLowHealth` | Running while the mob flees |
+| `patrolPath` | Walks `path` (else `patrolPath`) from the nearest point, pausing `wait` s at control points; loops closed paths, goes back and forth on open ones |
+| `callForHelp` | Calls friendly idle mobs within `radius` and its group into the fight |
+
+```
+selector
+  sequence(leashCheck, returnHome)             evade
+  fleeLowHealth
+  sequence(hasThreatTarget, selector(castAbility, chase))
+  patrolPath
+  wait 0.5
+```
+
+### Spawners
+
+A `Spawner` component on an entity (or a `.spawner` file it names in `asset`, shared by many)
+keeps `count` copies of a prefab alive around it:
+
+```json
+{"prefab": "Mobs/Wolf.prefab", "count": 3, "radius": 6, "respawnTime": 120,
+ "minLevel": 10, "maxLevel": 12, "group": "wolves-north", "patrolPath": "Paths/Ridge.path",
+ "rare": {"prefab": "Mobs/OldGreyMuzzle.prefab", "chance": 0.1, "timer": 1800, "points": [[20, 0, 4]]},
+ "dynamicRespawn": {"radius": 60, "perPlayer": 0.1, "threshold": 1, "minimum": 0.25}}
+```
+
+Every key is optional (`count` 1, `radius` 5, `respawnTime` 300, `behavior` "MMO Mob").
+Spawns appear at `points` in turn (offsets from the spawner, skipping points taken by a living
+spawn), else at random spots in `radius`. Each gets `MobBehavior` (unless the prefab has one),
+`Threat`, `Target`, the spawner's `group` and `patrolPath`, a level from `minLevel...maxLevel`
+(`MobBehavior.level`, and the `level` base stat with `Attributes`), and the `behavior` tree when
+the prefab has no `BehaviorTreeRunner`. A dead spawn's corpse stays until its slot respawns
+`respawnTime` seconds later (unless `Health.removeAfter` removes it first); **dynamic respawn**
+runs that timer faster with players within `radius`: × 1 / max(`minimum`, 1 − `perPlayer` ×
+(players − `threshold`)). **Rares**: once the rare's `timer` has passed (from the start or its
+last death), each (re)spawn rolls `chance`; on success the rare spawns instead (WoW-style
+placeholders) at one of its `points`, else the slot's spot; one rare at a time.
+`world.spawnerStatus(_:)`, `spawnerSpots(_:)`, `resetSpawner(_:)`. Prefabs are spawned by
+`world.mobs.templates[name]` (code), `world.mobs.spawnPrefab`, else `abilities.spawnPrefab`
+(project prefabs, set by `addGameplay`).
+
+### Boss encounters
+
+An `EncounterArea` (a cylinder: `radius` around its entity, `height` above and below, 0: any)
+names a `boss`, `doors` (names of entities with a `Door`), `phases` (boss health percents) and
+`pullAdds`. When the boss gets a threat table the encounter **starts**: doors close and lock,
+every living player inside goes on the boss's table (in combat; latecomers too), the mobs and
+spawners inside are remembered as adds (pulled with `pullAdds`). Each phase threshold the boss
+falls below logs `encounterPhase` once (Visual Script "On Mob Event", kind `encounterPhase`,
+`value` the percent) for scripted phases. A **wipe** (every player in the fight dead or out of
+the area, or the boss leaving combat alive) resets it: boss reset home, adds revived and reset,
+spawners inside respawned, doors opened as they were. The boss dying **wins** it (doors open,
+`encounterWon`). `world.encounterStatus(_:)`, `resetEncounter(_:)`.
+
+### Visual Script
+
+"On Mob Event" (config `kind`; outputs `kind`, `other`, `value`, `text`) on a mob, spawner or
+encounter area; "Evade", "Call For Help", "Reset Encounter", "Get Mob State".
+
+### Tools
+
+`spawner.new` (place a spawner with settings, or a new or existing `.spawner` file),
+`spawner.get` (settings, spots, warnings; while playing alive count, slots, players near, current
+respawn time, the rare), `spawner.set` (merge keys; a spawner using a file changes the file),
+`spawner.preview` (respawn time for 0…N players, kills per hour, level range, the rare's expected
+wait), `mob.get` (mode, home, distance from it, evade reason, level, victim, events; with `unit`
+the aggro radius against it, distance, reaction and whether it would pull it), `encounter.get`
+(phase, players, adds, phases passed, wipes, warnings). The Scene view draws spawners' radius and
+points (rare points gold), encounter areas, and selected mobs' aggro radius and leash circle. See
+[MCPTools.md](MCPTools.md).

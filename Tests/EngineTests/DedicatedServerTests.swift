@@ -37,7 +37,8 @@ struct DSPong: NetMessage, Equatable {
         var lines: [String] { box.lines }
         let box = LineBox()
 
-        init(module: GameModule, clientVersion: UInt32? = nil, options: DedicatedServerOptions = Session.defaultOptions) {
+        init(module: GameModule, clientVersion: UInt32? = nil, options: DedicatedServerOptions = Session.defaultOptions,
+             clientSecurity: NetClientSecurity = .insecureDevelopment) {
             let world = World()
             world.spawn(Transform(position: Vec3(0, 0, 0)), Name("Prop"))
             let box = self.box
@@ -45,7 +46,7 @@ struct DSPong: NetMessage, Equatable {
                                      log: ServerLog(format: .json, write: { box.append($0) }),
                                      protocolVersion: module.netProtocolVersion ?? 1, registerMessages: module.registerServerMessages)
             let serverID = (server.net.transport as! LoopbackTransport).id
-            client = NetClient(world: World(), transport: network.makeEndpoint(), server: serverID, salt: 5)
+            client = NetClient(world: World(), transport: network.makeEndpoint(), server: serverID, security: clientSecurity, salt: 5)
             clientMessages = NetClientMessages(client: client, protocolVersion: clientVersion ?? module.netProtocolVersion ?? 1)
             module.registerClientMessages?(clientMessages)
         }
@@ -54,6 +55,7 @@ struct DSPong: NetMessage, Equatable {
             var options = DedicatedServerOptions()
             options.healthPort = nil
             options.avatars = true
+            options.insecureDevelopment = true
             return options
         }
 
@@ -75,6 +77,49 @@ struct DSPong: NetMessage, Equatable {
         private var stored: [String] = []
         var lines: [String] { lock.withLock { stored } }
         func append(_ line: String) { lock.withLock { stored.append(line) } }
+    }
+
+    /// Connect tokens on a dedicated server: required once a key is configured (`--token-key`,
+    /// `ACRO_TOKEN_KEY`), insecure development mode (logged) without one, a bad key fails closed.
+    @Test func connectTokensFromOptionsAndEnvironment() throws {
+        let key = NetKey.random()
+        var options = Session.defaultOptions
+        options.insecureDevelopment = false
+        // The flags.
+        var parsed = DedicatedServerOptions()
+        var queue = [key.hex]
+        #expect(try parsed.apply(flag: "--token-key") { queue.removeFirst() })
+        #expect(parsed.tokenKey == key)
+        #expect(throws: ServerError.self) { _ = try parsed.apply(flag: "--insecure-dev") { "" } }
+        queue = ["0x10"]
+        #expect(try parsed.apply(flag: "--token-protocol") { queue.removeFirst() } && parsed.tokenProtocolID == 16)
+        queue = ["xyz"]
+        var other = DedicatedServerOptions()
+        #expect(throws: ServerError.self) { _ = try other.apply(flag: "--token-key") { queue.removeFirst() } }
+        // Where the policy comes from.
+        #expect(!DedicatedServerOptions().security(environment: [:]).security.isSecure)
+        #expect(DedicatedServerOptions().security(environment: ["ACRO_TOKEN_KEY": key.hex]).security.isSecure)
+        var insecure = DedicatedServerOptions()
+        insecure.insecureDevelopment = true
+        #expect(!insecure.security(environment: ["ACRO_TOKEN_KEY": key.hex]).security.isSecure)
+        let broken = DedicatedServerOptions().security(environment: ["ACRO_TOKEN_KEY": "nope"])
+        #expect(broken.security.isSecure && broken.problem != nil) // fails closed
+
+        // A token client joins a server with a key; its typed messages work through the encryption.
+        options.tokenKey = key
+        let token = try NetConnectTokenIssuer(key: key, protocolID: DedicatedServerOptions.defaultTokenProtocolID)
+            .issue(clientID: 42, serverAddresses: ["test"])
+        let session = Session(module: GameModule(), options: options, clientSecurity: .connectToken(token))
+        session.run(seconds: 1)
+        #expect(session.client.clientID != nil)
+        #expect(session.server.net.security.isSecure && session.server.health().connectTokens == true)
+        #expect(session.server.net.clients.compactMap { session.server.net.connectToken(of: $0)?.clientID } == [42])
+
+        // Without a token it can't.
+        let plain = Session(module: GameModule(), options: options)
+        plain.run(seconds: 6)
+        #expect(plain.client.state == .disconnected(.connectTimedOut) && plain.server.net.clients.isEmpty)
+        #expect(plain.server.net.securityStats.unexpectedPackets > 0)
     }
 
     @Test func moduleRegisteredRequestIsHandledByTheHeadlessServer() throws {
@@ -218,8 +263,8 @@ struct DSPong: NetMessage, Equatable {
         #expect(web.pingInterval == 15 && web.idleTimeout == 45)
         let udpSocket = try UDPTransport.dualStack()
         let wsSocket = try WebSocketClientTransport(url: "ws://[::1]:\(web.port)/")
-        let clients = [NetClient(world: World(), transport: udpSocket, server: try udpSocket.peer(host: "127.0.0.1", port: udpPort)),
-                       NetClient(world: World(), transport: wsSocket, server: wsSocket.server)]
+        let clients = [NetClient(world: World(), transport: udpSocket, server: try udpSocket.peer(host: "127.0.0.1", port: udpPort), security: .insecureDevelopment),
+                       NetClient(world: World(), transport: wsSocket, server: wsSocket.server, security: .insecureDevelopment)]
         let messages = clients.map { NetClientMessages(client: $0, protocolVersion: 1) }
         var avatars: [EntityID?] = [nil, nil]
         func run(seconds: Double, input: Bool) {

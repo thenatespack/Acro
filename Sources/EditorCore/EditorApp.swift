@@ -1644,6 +1644,7 @@ public final class EditorApp: Game, EditorHost {
             draw.axes(matrix, length: 0.6, style: DebugDraw.Style(width: 2, depth: .onTop))
         }
         CameraRigGizmos.draw(into: draw, session: session, labelPosition: labelPosition, labelSize: labelSize, labelShadow: labelShadow)
+        MobGizmos.draw(into: draw, session: session, labelPosition: labelPosition, labelSize: labelSize, labelShadow: labelShadow)
         for name in session.sceneOverlays.keys.sorted() { session.sceneOverlays[name]?(draw, world) }
     }
 

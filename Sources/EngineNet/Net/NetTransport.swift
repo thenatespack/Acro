@@ -37,10 +37,15 @@ public protocol NetTransport: AnyObject {
     /// disconnected): a connection-based transport (WebSocket) closes the connection with
     /// `reason` and frees its state. Datagram transports have nothing to close (the default).
     func closePeer(_ peer: PeerID, reason: NetCloseReason)
+    /// The channel to `peer` is TLS (wss://): already encrypted, authenticated, ordered and
+    /// address-proven, so a secure NetServer / NetClient skips its own challenge and packet
+    /// encryption there (connect tokens are still required). Default false.
+    func isChannelSecure(_ peer: PeerID) -> Bool
 }
 
 extension NetTransport {
     public func closePeer(_ peer: PeerID, reason: NetCloseReason) {}
+    public func isChannelSecure(_ peer: PeerID) -> Bool { false }
 }
 
 /// Why a connection is closed, as a WebSocket close code (RFC 6455 section 7.4; 4000-4999 are
