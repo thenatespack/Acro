@@ -230,6 +230,7 @@ public struct AssetImporterRegistry: Sendable {
         registry.register(LootImporter())
         registry.register(VendorImporter())
         registry.register(SpawnerImporter())
+        registry.register(QuestImporter())
         registry.register(TimelineImporter())
         registry.register(AnimationGraphImporter())
         registry.register(PhysicsMaterialImporter())

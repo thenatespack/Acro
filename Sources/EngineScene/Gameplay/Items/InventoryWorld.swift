@@ -419,6 +419,8 @@ extension World {
     /// Why `entity` can't loot `source` now (no loot, not dead, too far, nothing of it is theirs), or nil.
     public func lootProblem(_ source: Entity, for entity: Entity) -> ItemError? {
         guard isAlive(source), let loot = get(Loot.self, for: source) else { return ItemError(.cannotLoot, "nothing to loot there") }
+        // Out of the looter's phase (Phase, ACRO_NEEDS 12): not there for it.
+        guard isVisible(source, toPlayer: entity) else { return ItemError(.cannotLoot, "nothing to loot there") }
         if let health = get(Health.self, for: source), !health.dead { return ItemError(.cannotLoot, "it isn't dead") }
         let owner = get(Inventory.self, for: entity)?.owner ?? ""
         if !loot.mayTakeShared(owner), loot.personal[owner]?.isEmpty ?? true { return ItemError(.cannotLoot, "not yours to loot") }

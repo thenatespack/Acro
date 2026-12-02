@@ -40,6 +40,10 @@ public final class GameplaySystems {
     /// that timed out, and runs vendor restock timers (EngineScene/Gameplay/Loot).
     public static let lootSystemName = "loot"
 
+    /// The "quests" system: kill credit for units the mobs system doesn't run, item uses,
+    /// collected items, places reached and escorts (EngineScene/Gameplay/Quests).
+    public static let questsSystemName = "quests"
+
     /// The "targeting" system: threat tables, NPC targets and combat state (EngineScene/Gameplay/Targeting).
     public static let targetingSystemName = "targeting"
 
@@ -53,7 +57,7 @@ public final class GameplaySystems {
 
     /// The system names `addGameplay` adds.
     public static let systemNames = [attributesSystemName, abilitiesSystemName, targetingSystemName, mobsSystemName, itemsSystemName, lootSystemName,
-                                     InteractionSystem.systemName,
+                                     questsSystemName, InteractionSystem.systemName,
                                      InteractionSystem.devicesSystemName, CombatSystem.systemName, GameFeel.systemName]
 }
 
@@ -120,6 +124,7 @@ extension World {
         GameplaySystems.registerThreatLeaf()
         useItemTables(from: assets)
         useLootTables(from: assets)
+        useQuests(from: assets)
         GameplaySystems.registerMobLeaves()
         abilities.petDrivenExternally = { pet, world in world.has(BehaviorTreeRunner.self, for: pet) }
         addSystem(GameplaySystems.attributesSystemName, stage: .update) { world in world.updateAttributes() }
@@ -137,6 +142,7 @@ extension World {
             world.updateLoot()
             world.updateVendors()
         }
+        addSystem(GameplaySystems.questsSystemName, stage: .update) { world in world.updateQuests() }
         addSystem(InteractionSystem.systemName, stage: .update) { world in systems.interaction.update(world) }
         addSystem(InteractionSystem.devicesSystemName, stage: .update) { world in systems.interaction.updateDevices(world) }
         addSystem(CombatSystem.systemName, stage: .lateUpdate) { world in systems.combat.update(world) }

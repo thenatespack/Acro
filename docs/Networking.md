@@ -731,6 +731,12 @@ drop, loot; request numbers must increase, so replays are refused) and sends `In
 to the owner only, `InventoryUpdate` (changed slots or the whole inventory); `NetInventoryClient`
 keeps the mirror and predicts nothing.
 
+Quests too (EngineNet/Net/QuestNet.swift, [Gameplay.md](Gameplay.md#networking-4)): `NetQuestServer`
+handles `QuestRequest` (accept, abandon, turnIn with a reward choice, share, interact) and sends
+`QuestReply`, `QuestOffer` to group members, and to the owner only `QuestLogUpdate`. Phased
+entities (`Phase`) must be dropped from a client's relevance with `world.isVisible(entity,
+toPlayer:)` once per-client relevance exists (ACRO_NEEDS 2).
+
 
 ## Phased plan (suggested cards)
 

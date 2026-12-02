@@ -91,6 +91,7 @@ public enum EditorIcons {
         MobBehavior.componentName: "bot",
         Spawner.componentName: "rotate-cw",
         EncounterArea.componentName: "circle-dot",
+        Phase.componentName: "eye-off",
         VisibleStats.componentName: "list",
         "Pulse": "gauge",
     ]
@@ -371,7 +372,7 @@ public enum EditorIcons {
         case "table": return .model
         case "tilemap": return .texture
         case "ui": return .data
-        case "loot", "vendor": return .data
+        case "loot", "vendor", "quest": return .data
         case "dialogue": return .text
         case "vscript": return .text
         case "gltf", "glb", "obj", "fbx", "meshbuild", "terrain": return .model

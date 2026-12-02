@@ -200,6 +200,8 @@ extension World {
     public func targetFailure(_ unit: Entity, by viewer: Entity) -> TargetFailure? {
         guard isAlive(unit) else { return .gone }
         guard let u = damageable(unit) else { return .noUnit }
+        // A unit out of the viewer's phase (Phase, ACRO_NEEDS 12) doesn't exist for it.
+        if !isVisible(u, toPlayer: viewer) { return .gone }
         if u != viewer, length(abilityPosition(u) - abilityPosition(viewer)) > targeting.maxTargetDistance { return .tooFar }
         return nil
     }
@@ -260,7 +262,7 @@ extension World {
         let at = abilityPosition(me)
         var found: [TabCandidate] = []
         query(Health.self) { entity, health in
-            guard !health.dead, entity != me, isHostile(me, entity) else { return }
+            guard !health.dead, entity != me, isHostile(me, entity), isVisible(entity, toPlayer: me) else { return }
             let p = abilityPosition(entity)
             let distance = length(p - at)
             guard distance <= range else { return }
