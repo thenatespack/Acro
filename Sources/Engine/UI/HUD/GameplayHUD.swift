@@ -58,8 +58,14 @@ public final class GameplayHUD {
     public var player: Entity?
     /// The camera nameplates project with (nil: the first entity with a `Camera`).
     public var camera: Entity?
-    /// Key presses on the action bars' keybinds cast (nil: only clicks do).
+    /// Input for hosts that drive the HUD without a game UI layer (kept for them; key presses
+    /// reach the bars through `keybinds`).
     public var input: Input?
+    /// The keymap the action bars follow (ACRO_NEEDS 29): each slot's label is its action's
+    /// binding (`actionBar1.slot1` … `actionBar5.slot12`; "1", "S1", "C-2", "LB+X"), and
+    /// pressing it casts the slot. The game UI layer hands over its `keybinds`; nil: no labels
+    /// from bindings (a layout's `keybinds` text shows) and only clicks cast.
+    public var keybinds: Keybinds?
     /// The screen size in points nameplates are projected to (the attached layer's size when it has one).
     public var screenSize = Vec2(1280, 720)
 
@@ -240,7 +246,9 @@ public final class GameplayHUD {
             if wants("party") { out["party"] = .array(raid ? [] : group.dropFirst().map { unit($0, player: player) }) }
             if wants("raid") { out["raid"] = .array(raid ? group.prefix(40).map { unit($0, player: player) } : []) }
             for bar in 1...UIBuildHUD.actionBarCount where wants(UIBuildHUD.actionBar(bar)) {
-                out[UIBuildHUD.actionBar(bar)] = .array(actionBars[bar - 1].map { slot($0, player: player) })
+                out[UIBuildHUD.actionBar(bar)] = .array(actionBars[bar - 1].enumerated().map { index, entry in
+                    withKeybind(slot(entry, player: player), bar: bar, index: index)
+                })
             }
             if wants("spellbook") { out["spellbook"] = spellbook(player) }
             if let inventory = world.get(Inventory.self, for: player) {
@@ -556,29 +564,30 @@ public final class GameplayHUD {
         return ""
     }
 
+    /// A slot's value with its `keybind` label from the keymap (an empty slot shows its key too).
+    private func withKeybind(_ value: JSONValue, bar: Int, index: Int) -> JSONValue {
+        guard let keybinds, case .object(var fields) = value else { return value }
+        fields["keybind"] = .string(keybinds.label(KeybindMap.actionBarAction(bar: bar, slot: index + 1)))
+        return .object(fields)
+    }
+
+    /// Casts the slots whose keybind actions were pressed this frame (`keybinds` updates first).
     private func handleKeys() {
-        guard let input, resolvedPlayer != nil else { return }
-        let shift = input.isDown(.leftShift) || input.isDown(.rightShift)
-        for view in targets {
-            for w in view.build.widgets where w.type == .actionBar && !w.keybinds.isEmpty {
-                guard let number = Int(w.bind.dropFirst("actionBar".count)) else { continue }
-                for (k, label) in w.keybinds.split(separator: " ").enumerated() {
-                    var text = String(label)
-                    let wantsShift = text.count > 1 && text.hasPrefix("S")
-                    if wantsShift { text.removeFirst() }
-                    guard wantsShift == shift, let key = Self.key(text), input.wasPressed(key) else { continue }
-                    pressSlot(bar: number, k)
-                }
-            }
+        guard let keybinds, resolvedPlayer != nil else { return }
+        for id in keybinds.actionsPressed.sorted() {
+            guard let (bar, slot) = Self.actionBarSlot(id) else { continue }
+            pressSlot(bar: bar, slot - 1)
         }
     }
 
-    static func key(_ label: String) -> Key? {
-        switch label {
-        case "-": .minus
-        case "=": .equal
-        default: label.count == 1 && label.first!.isNumber ? Key(rawValue: "num" + label) : Key(rawValue: label.lowercased())
-        }
+    /// The bar (1…5) and slot (1…12) of an action bar keybind action ("actionBar2.slot7").
+    static func actionBarSlot(_ action: String) -> (bar: Int, slot: Int)? {
+        guard action.hasPrefix("actionBar"), let dot = action.firstIndex(of: ".") else { return nil }
+        let bar = Int(action[action.index(action.startIndex, offsetBy: 9)..<dot])
+        let rest = action[action.index(after: dot)...]
+        guard let bar, rest.hasPrefix("slot"), let slot = Int(rest.dropFirst(4)),
+              (1...UIBuildHUD.actionBarCount).contains(bar), (1...12).contains(slot) else { return nil }
+        return (bar, slot)
     }
 
     private func spellbook(_ player: Entity) -> JSONValue {

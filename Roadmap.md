@@ -146,8 +146,15 @@ Lane: text and UI. Touches `EngineUI`, post-FX filters, input actions, and the U
   aura rows, item grids, virtualized lists and tables, floating combat text, nameplates, rich
   tooltips, drag and drop between windows, dialogs and roll popups as `.ui` widget types bound by
   the gameplay HUD (`GameplayHUD`, offline and through `NetGameplayClient`), a `uiScale` value, the
-  `mmoHud` default layout and its window presets. Still for this wave: the menu and settings kit,
-  remapping (item 29) and the rest above. See docs/Builders.md "MMO HUD kit" and Tools.md.
+  `mmoHud` default layout and its window presets. See docs/Builders.md "MMO HUD kit" and Tools.md.
+- **Input remapping and keybinds (ACRO_NEEDS 29): done.** A keymap of actions with primary /
+  secondary keyboard and mouse bindings and two gamepad bindings, modifiers, chords, the wheel and
+  side buttons, contexts (gameplay, menus, vehicle), conflicts with unbind / swap, per-player
+  overrides over the project's `.input` defaults, runtime rebinding, the `mmo` default map, action
+  bars labelled and cast from it, the `keybinds` and `settings` screens (UI scale, volumes, quality,
+  mouse, invert Y, click-to-move, subtitles) and `input.bindings.*`. Still for this wave: main /
+  pause menus and save-slot screens, hold-or-toggle and one-handed presets, subtitles and captions,
+  colorblind filters and the high-contrast theme. See docs/Gameplay.md "Keybinds" and Tools.md.
 
 ## Wave 6: cloth, combat depth and performance tools
 
