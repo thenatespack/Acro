@@ -120,6 +120,7 @@ public final class SocialNode {
     @discardableResult
     public func startLocalHub(id: String = "zone", store: (any SocialStore)? = nil) -> SocialHub {
         let bus = InProcessSocialBus()
+        bus.encodes = false  // nothing crosses a process: hand the values over as they are
         let hub = SocialHub(bus: bus, store: store ?? self.store, settings: settings)
         hub.clock = { [unowned self] in clock() }
         connect(bus: bus, id: id)
