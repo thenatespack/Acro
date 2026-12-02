@@ -45,6 +45,11 @@ public struct DedicatedServerOptions: Equatable, Sendable {
     /// wss:// (TLS through the system's OpenSSL, see docs/Networking.md "Transports").
     public var certificatePath: String?
     public var keyPath: String?
+    /// The WebTransport port (UDP, on `host`; `--wt-port`, 7779 by convention): browsers get
+    /// unreliable datagrams over HTTP/3 instead of WebSocket's TCP. Needs `certificatePath` /
+    /// `keyPath` and ngtcp2 with its OpenSSL 3.5+ or GnuTLS helper at run time (docs/Networking.md
+    /// "WebTransport"); nil (the default) turns it off, 0 picks a free one.
+    public var webTransportPort: UInt16?
     /// Seconds between WebSocket keep-alive pings (`--ws-ping`; 0 turns them off). A
     /// connection that answers nothing for three intervals is closed.
     public var webSocketPingInterval: Double = 15
@@ -118,7 +123,7 @@ public struct DedicatedServerOptions: Equatable, Sendable {
 
     /// The flags `apply` understands, for usage lines.
     public static let usage = """
-        [--host ::] [--port 7777] [--ws-port 7778 | --no-ws] [--cert <chain.pem> --key <key.pem>] [--ws-ping 15] [--tick-rate 20] [--snapshot-rate <hz>] [--max-clients 16]
+        [--host ::] [--port 7777] [--ws-port 7778 | --no-ws] [--wt-port 7779] [--cert <chain.pem> --key <key.pem>] [--ws-ping 15] [--tick-rate 20] [--snapshot-rate <hz>] [--max-clients 16]
         [--health-port 8080 | --no-health] [--log json|text] [--avatars] [--replicate auto|all|marked]
         [--save-slot <name>] [--autosave <seconds>] [--bandwidth <bytes/s>] [--stats-interval <seconds>] [--duration <seconds>]
         [--token-key <hex> (or ACRO_TOKEN_KEY) | --insecure-dev] [--token-protocol <id>] [--token-address <host:port>]...
@@ -141,6 +146,7 @@ public struct DedicatedServerOptions: Equatable, Sendable {
         case "--port": port = try portNumber(flag)
         case "--ws-port": webSocketPort = try portNumber(flag)
         case "--no-ws": webSocketPort = nil
+        case "--wt-port": webTransportPort = try portNumber(flag)
         case "--cert": certificatePath = try value()
         case "--key": keyPath = try value()
         case "--ws-ping": webSocketPingInterval = try number(flag, 0...3600)
@@ -213,13 +219,18 @@ public struct DedicatedServerHealth: Codable, Equatable, Sendable {
     /// Bytes per second to and from all clients, over the last second.
     public var bytesOutPerSecond: Double
     public var bytesInPerSecond: Double
-    /// Connected clients per transport: "udp", "websocket" (ws:// and wss://).
+    /// Connected clients per transport: "udp", "websocket" (ws:// and wss://), "webtransport".
     public var clientsByTransport: [String: Int] = [:]
     /// The WebSocket port, when there is one, and whether it is wss://.
     public var webSocketPort: UInt16?
     public var webSocketSecure: Bool?
     /// Open WebSocket connections (clients, and connections still handshaking or closing).
     public var webSocketConnections: Int?
+    /// The WebTransport port, when there is one, its open QUIC connections, and the SHA-256 of
+    /// its certificate (hex; browsers take it as `serverCertificateHashes` for self-signed ones).
+    public var webTransportPort: UInt16?
+    public var webTransportConnections: Int?
+    public var webTransportCertificateHash: String?
     /// Clients need connect tokens (false: insecure development mode).
     public var connectTokens: Bool?
     /// Packets the security layer dropped (bad tokens, forged, replayed, rate-limited...).
@@ -314,18 +325,32 @@ public final class DedicatedServer {
     // MARK: Transports
 
     /// The transport `options` ask for: UDP on `host:port` (`::`: dual-stack), plus a
-    /// WebSocket listener on `webSocketPort` (wss:// with `certificatePath` / `keyPath`) in a
-    /// `MultiTransport`, so UDP and browser clients join the same world.
+    /// WebSocket listener on `webSocketPort` (wss:// with `certificatePath` / `keyPath`) and a
+    /// WebTransport one on `webTransportPort`, in a `MultiTransport`, so UDP and browser clients
+    /// join the same world.
     public static func makeTransport(options: DedicatedServerOptions) throws -> any NetTransport {
         let udp = options.host == "::" ? try UDPTransport.dualStack(port: options.port)
             : try UDPTransport(host: options.host, port: options.port)
-        guard let wsPort = options.webSocketPort else { return udp }
+        guard options.webSocketPort != nil || options.webTransportPort != nil else { return udp }
         var certificate: NetTLSCertificate?
         switch (options.certificatePath, options.keyPath) {
         case (nil, nil): certificate = nil
         case (let chain?, let key?): certificate = NetTLSCertificate(certificateChainPath: chain, privateKeyPath: key)
         default: throw ServerError("--cert and --key go together (a PEM certificate chain and its private key)")
         }
+        var transports: [any NetTransport] = [udp]
+        if let wtPort = options.webTransportPort {
+            guard let certificate else {
+                throw ServerError("--wt-port needs --cert and --key (WebTransport is TLS 1.3; for local tests a self-signed ECDSA "
+                                  + "certificate valid at most 14 days, see docs/Server.md)")
+            }
+            do {
+                transports.append(try WebTransportServerTransport(host: options.host, port: wtPort, certificate: certificate))
+            } catch {
+                throw ServerError("couldn't open the WebTransport port \(wtPort) (\(error)); install ngtcp2 or drop --wt-port")
+            }
+        }
+        guard let wsPort = options.webSocketPort else { return transports.count == 1 ? udp : MultiTransport(transports) }
         let web: WebSocketServerTransport
         do {
             web = try WebSocketServerTransport(host: options.host, port: wsPort, certificate: certificate)
@@ -335,13 +360,16 @@ public final class DedicatedServer {
         let interval = options.webSocketPingInterval
         web.pingInterval = interval > 0 ? interval : nil
         web.idleTimeout = interval > 0 ? interval * 3 : nil
-        return MultiTransport([udp, web])
+        transports.insert(web, at: 1)
+        return MultiTransport(transports)
     }
 
     /// The UDP transport clients connect to (inside a `MultiTransport` or alone).
     public var udpTransport: UDPTransport? { Self.find(UDPTransport.self, in: net.transport) }
     /// The WebSocket listener, when there is one.
     public var webSocketTransport: WebSocketServerTransport? { Self.find(WebSocketServerTransport.self, in: net.transport) }
+    /// The WebTransport listener, when there is one.
+    public var webTransportTransport: WebTransportServerTransport? { Self.find(WebTransportServerTransport.self, in: net.transport) }
 
     private static func find<T>(_ type: T.Type, in transport: any NetTransport) -> T? {
         if let match = transport as? T { return match }
@@ -356,6 +384,7 @@ public final class DedicatedServer {
         switch transport {
         case is UDPTransport: return "udp"
         case is WebSocketServerTransport: return "websocket"
+        case is WebTransportServerTransport: return "webtransport"
         case is LoopbackTransport: return "loopback"
         default: return "other"
         }
@@ -545,6 +574,11 @@ public final class DedicatedServer {
             web.closeAll(reason: .shutdown)
             web.drain(timeout: 2)
         }
+        // WebTransport sessions get a close capsule (1001) before their QUIC connections close.
+        if let wt = webTransportTransport {
+            wt.closeAll(reason: .shutdown)
+            wt.drain(timeout: 2)
+        }
         healthEndpoint?.close()
         healthEndpoint = nil
         isStopped = true
@@ -597,6 +631,8 @@ public final class DedicatedServer {
             bytesOutPerSecond: bytesOut.rounded(toPlaces: 1), bytesInPerSecond: bytesIn.rounded(toPlaces: 1),
             clientsByTransport: clientsByTransport(), webSocketPort: webSocketTransport?.port,
             webSocketSecure: webSocketTransport?.isSecure, webSocketConnections: webSocketTransport?.connectionCount,
+            webTransportPort: webTransportTransport?.port, webTransportConnections: webTransportTransport?.connectionCount,
+            webTransportCertificateHash: webTransportTransport.map { Self.hex($0.certificateHash) },
             connectTokens: net.security.isSecure, securityDropped: net.securityStats.total)
     }
 
@@ -605,6 +641,7 @@ public final class DedicatedServer {
         var counts: [String: Int] = [:]
         if udpTransport != nil { counts["udp"] = 0 }
         if webSocketTransport != nil { counts["websocket"] = 0 }
+        if webTransportTransport != nil { counts["webtransport"] = 0 }
         for client in net.clients { counts[transportName(of: client), default: 0] += 1 }
         return counts
     }
@@ -624,6 +661,10 @@ public final class DedicatedServer {
             fields.append(("wsPort", .int(Int(web.port))))
             fields.append(("wsSecure", .bool(web.isSecure)))
         }
+        if let wt = webTransportTransport {
+            fields.append(("wtPort", .int(Int(wt.port))))
+            fields.append(("wtCertHash", .string(Self.hex(wt.certificateHash))))
+        }
         if let health = healthEndpoint { fields.append(("healthPort", .int(Int(health.port)))) }
         if let slot = options.saveSlot { fields.append(("saveSlot", .string(slot))) }
         return fields
@@ -635,7 +676,7 @@ public final class DedicatedServer {
             "uptimeSeconds": .double(health.uptimeSeconds), "ticks": .int(health.ticks), "measuredTickRate": .double(health.measuredTickRate),
             "tickMsMean": .double(health.tickMsMean), "tickMsMax": .double(health.tickMsMax), "overruns": .int(health.overruns),
             "clients": .int(health.clients), "udpClients": .int(health.clientsByTransport["udp"] ?? 0),
-            "wsClients": .int(health.clientsByTransport["websocket"] ?? 0), "entities": .int(health.entities), "cpuPercent": .double(health.cpuPercent),
+            "wsClients": .int(health.clientsByTransport["websocket"] ?? 0), "wtClients": .int(health.clientsByTransport["webtransport"] ?? 0), "entities": .int(health.entities), "cpuPercent": .double(health.cpuPercent),
             "memoryMB": .double(health.memoryMB), "bytesOutPerSecond": .double(health.bytesOutPerSecond),
             "bytesInPerSecond": .double(health.bytesInPerSecond),
         ])
@@ -658,6 +699,11 @@ public final class DedicatedServer {
         guard window.ticks > 0, elapsed > 0 else { return lastWindow ?? (0, 0, 0, 0) }
         let cpu = (Self.cpuSeconds() - window.cpu) / elapsed * 100
         return (Double(window.ticks) / elapsed, window.busy / Double(window.ticks), window.worst, cpu)
+    }
+
+    /// Lowercase hex (certificate hashes).
+    static func hex(_ bytes: [UInt8]) -> String {
+        bytes.map { $0 < 16 ? "0" + String($0, radix: 16) : String($0, radix: 16) }.joined()
     }
 
     // MARK: Saves

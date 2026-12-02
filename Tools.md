@@ -2003,8 +2003,9 @@ Verified: macOS (unit tests, `NetZone check`, the browser check with Playwright 
   server needs OpenSSL's DLLs (libssl-3-x64.dll) on PATH; untested.
 - The ACRO_NEEDS "done when" with a Windows client is not shown: `NetZone client udp://<server>:7777`
   on a Windows PC against a NetZone server with a browser connected would show it.
-- WebSocket is TCP: head-of-line blocking under loss. WebTransport (unreliable datagrams for
-  browsers) is a follow-up that needs an HTTP/3 server (MsQuic / quiche, with the encrypted-transport card).
+- ~~WebSocket is TCP: head-of-line blocking under loss; no WebTransport~~ Done: WebTransport
+  (`WebTransportServerTransport`, `WebTransportClientTransport`, `--wt-port`; see the WebTransport
+  section below and docs/Networking.md "WebTransport"). WebSocket stays the default and the fallback.
 - ~~Games don't get it for free yet~~ Fixed: dedicated servers (`GameRunner --server`, exported
   servers, the Docker image) take WebSocket clients on `--ws-port` (7778 by default; `--cert` / `--key`
   for wss://) next to UDP in one world, `/healthz` counts clients per transport; exported players and
@@ -2073,8 +2074,51 @@ WebSocket, two 30-minute release fuzz runs), Linux arm64 in Docker (`swift:6.4-n
 - Fuzzing covers the packet decoders through live endpoints and the token decoder; it is
   mutation-based (no coverage guidance like libFuzzer), and the snapshot decoder is reached only
   through insecure pairs (packets behind the encryption can't be reached by mutation).
-- The encrypted-transport alternatives in the research notes (QUIC / MsQuic, DTLS) and WebTransport
-  are still not built; browsers use WebSocket over TLS.
+- The encrypted-transport alternatives in the research notes (QUIC / MsQuic, DTLS) aren't built for
+  native clients (they use the token protocol over UDP); browsers use WebSocket over TLS or, with
+  `--wt-port`, WebTransport (see below).
+
+### WebTransport for browsers (unreliable datagrams over HTTP/3)
+
+Not a content builder (engine code: no asset, importer, MCP tool or editor tab), so the builder rule
+doesn't apply. `WebTransportServerTransport` (sessions on a UDP port, each a peer, NetConnection packets
+as QUIC DATAGRAM frames, `isChannelSecure` true so token rules match wss://, `closePeer` as a
+WT_CLOSE_SESSION capsule), `WebTransportClientTransport` (the browser's WebTransport through
+JavaScriptKit with a WebSocket fallback; natively over ngtcp2), `NetServerAddress` `https://` URLs
+(`#sha256=` certificate hashes, `,wss://` fallbacks), `DedicatedServer` `--wt-port`. QUIC is ngtcp2 1.x
+with its OpenSSL 3.5+ or GnuTLS helper, `dlopen`ed by `Sources/CQuic`; HTTP/3, QPACK and the
+WebTransport session layer are ours (`WebTransportProtocol.swift`). Why ngtcp2: docs/Networking.md
+"WebTransport". Verified: macOS (`WebTransportTests`, `DedicatedServerTests`, `game-check.mjs` with
+`TRANSPORT=webtransport` in Playwright's Chromium: browser over WebTransport by certificate hash and a
+native UDP bot in one SampleGame scene, a second tab through a 20%-loss UDP relay, a Safari-like tab
+falling back to wss://, the 1001 close), Linux in Docker (EngineNet builds; the C layer's handshake,
+stream, datagrams and close run against Debian 13's packaged ngtcp2 1.11 + GnuTLS). Gaps:
+- **Linux packaging**: Debian 13 (`libngtcp2-crypto-gnutls8`) works; Ubuntu 24.04 ships ngtcp2 0.12
+  (pre-1.0 ABI, refused) and OpenSSL 3.0 (no QUIC API), so the Docker server image (Ubuntu noble) needs
+  ngtcp2 1.x built from source with GnuTLS; the export's Dockerfile, run.sh and README don't install it
+  or expose a UDP port for WebTransport yet. A Linux server wasn't run against Chromium (only the C
+  harness, natively on Linux).
+- **Windows**: CQuic compiles for it (`LoadLibrary`, `ngtcp2_crypto_ossl.dll`), but nothing was run
+  there; DedicatedServer is POSIX-only anyway.
+- **Browsers**: only Chromium was run. Firefox (has WebTransport since 114) wasn't; Safari falls back to
+  WebSocket (checked by deleting `WebTransport` in Chromium, not in Safari). Chromium speaks
+  draft-02 (`ENABLE_WEBTRANSPORT`, `sec-webtransport-http3-draft: draft02`); newer drafts' settings
+  (`WT_MAX_SESSIONS`, flow-control capsules) aren't announced, so a browser that drops draft-02 would
+  fail the session and fall back to WebSocket.
+- **Packet sizes**: QUIC packets are 1452 bytes from the start (no MTU ramp-up) so 1200-byte game
+  packets fit a datagram; paths with an MTU under ~1500 drop the larger packets. Chromium lets a page
+  send datagrams of only ~1024 bytes at first (`maxDatagramSize`): a client reliable message near the
+  1000-byte cap would be dropped until its MTU discovery raises that.
+- **Sessions**: one per QUIC connection, datagrams only (no WebTransport streams), connections routed by
+  address (no connection migration: `disable_active_migration`, a NAT rebinding drops the session), no
+  Retry / address-validation tokens (QUIC's 3x anti-amplification limit only), `Origin` not checked
+  (the connect token is the access control), the server's QUIC timers run only when the transport is
+  polled (once per tick, 20 Hz).
+- The native client doesn't check `#sha256=` hashes (only `verifyCertificate` on / off) and doesn't fall
+  back at run time (only when ngtcp2 is missing); the browser falls back when the session fails to open.
+- The browser client's idle check is on data (45 s), like the WebSocket one; QUIC's own idle timeout is 30 s.
+- The web page's `?server=` needs the `#` URL-encoded (`%23`); `game-check.mjs` didn't run with connect
+  tokens in the browser (`DedicatedServerTests` covers tokens over WebTransport natively).
 
 ### Stats, attributes and modifiers (`Attributes`, ACRO_NEEDS item 7)
 
