@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 324 tools.
+named by its id (see README › Use the editor › AI control). 325 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -40,7 +40,7 @@ optional arguments.
 | `log` | [`log.clear`](#logclear), [`log.read`](#logread) |
 | `material` | [`material.get`](#materialget), [`material.set`](#materialset) |
 | `materialGraph` | [`materialGraph.assign`](#materialgraphassign), [`materialGraph.edit`](#materialgraphedit), [`materialGraph.get`](#materialgraphget), [`materialGraph.new`](#materialgraphnew), [`materialGraph.nodes`](#materialgraphnodes), [`materialGraph.open`](#materialgraphopen), [`materialGraph.set`](#materialgraphset) |
-| `meshBuild` | [`meshBuild.compare`](#meshbuildcompare), [`meshBuild.edit`](#meshbuildedit), [`meshBuild.examples`](#meshbuildexamples), [`meshBuild.get`](#meshbuildget), [`meshBuild.new`](#meshbuildnew), [`meshBuild.open`](#meshbuildopen), [`meshBuild.preview`](#meshbuildpreview), [`meshBuild.set`](#meshbuildset) |
+| `meshBuild` | [`meshBuild.compare`](#meshbuildcompare), [`meshBuild.edit`](#meshbuildedit), [`meshBuild.examples`](#meshbuildexamples), [`meshBuild.get`](#meshbuildget), [`meshBuild.new`](#meshbuildnew), [`meshBuild.open`](#meshbuildopen), [`meshBuild.preview`](#meshbuildpreview), [`meshBuild.set`](#meshbuildset), [`meshBuild.viewCamera`](#meshbuildviewcamera) |
 | `music` | [`music.edit`](#musicedit), [`music.exportMidi`](#musicexportmidi), [`music.exportWav`](#musicexportwav), [`music.generate`](#musicgenerate), [`music.get`](#musicget), [`music.importMidi`](#musicimportmidi), [`music.importSfz`](#musicimportsfz), [`music.importSoundFont`](#musicimportsoundfont), [`music.instruments`](#musicinstruments), [`music.new`](#musicnew), [`music.open`](#musicopen), [`music.play`](#musicplay), [`music.set`](#musicset), [`music.suggestChords`](#musicsuggestchords), [`music.useInstrument`](#musicuseinstrument) |
 | `navigation` | [`navigation.bake`](#navigationbake), [`navigation.overlay`](#navigationoverlay), [`navigation.query`](#navigationquery) |
 | `net` | [`net.overlay`](#netoverlay), [`net.setConditions`](#netsetconditions), [`net.start`](#netstart), [`net.stats`](#netstats), [`net.stop`](#netstop), [`net.view`](#netview) |
@@ -2877,7 +2877,7 @@ Result:
 
 **Open in Mesh Builder** · _idempotent_
 
-Opens a .meshbuild file in the editor's Mesh Builder tab (a viewport showing just the model, with gizmos to place parts, live animation preview and the parts form) and brings the tab to the front. view.screenshot {source: "panel", panel: "meshBuilder"} shows it.
+Opens a .meshbuild file in the editor's Mesh Builder tab (a viewport showing just the model, with gizmos to place parts, live animation preview and the parts form) and brings the tab to the front. view.screenshot {source: "panel", panel: "meshBuilder"} shows it. The first open frames the model; opening a file again (also after another one) keeps the view it was left with. meshBuild.viewCamera sets the view's camera.
 
 Arguments:
 
@@ -2892,19 +2892,25 @@ Result:
 
 **Preview Mesh Build** · _read-only_, _idempotent_, _deferred_
 
-Returns one PNG of a .meshbuild model from fixed angles, tiled: by default front (camera at -Z, the model's front; +X is on the image's left), right (from +X), top (front up) and a 3/4 perspective; `views` picks and orders them (also back, left). Front / right / top are orthographic, each auto-framed with a ground grid (spacing in the caption; red line z=0, blue x=0) and a white ground line at y=0. `size`: tile pixels (default 384). `labels`: part names at their centers. `highlight`: part names to outline (a sculpt child outlines the surface it owns: its look's mesh). `animation` + `time`: pose that animation at `time` seconds. `environment`: what lights the model, "studio" (default: a neutral photo studio with softboxes that metals reflect), "outdoor" (the procedural sky) or "flat" (plain ambient light, nothing to reflect). Also returns a summary (size in m, part count), the bounds and the same warnings as meshBuild.get. Read-only: the model is shown in a world of its own, not the scene. Finishes after a few frames. Needs the editor window.
+Returns one PNG of a .meshbuild model from fixed angles, tiled: by default front (camera at -Z, the model's front; +X is on the image's left), right (from +X), top (front up) and a 3/4 perspective; `views` picks and orders them (also back, left). Front / right / top are orthographic, each auto-framed with a ground grid (spacing in the caption; red line z=0, blue x=0) and a white ground line at y=0. `size`: tile pixels (default 384). `labels`: part names at their centers. `highlight`: part names to outline (a sculpt child outlines the surface it owns: its look's mesh). `animation` + `time`: pose that animation at `time` seconds. `environment`: what lights the model, "studio" (default: a neutral gray photo studio with a soft key light above front right, a fill and rims, and softboxes that metals reflect), "outdoor" (the procedural sky and sun) or "flat" (plain ambient light and the key, nothing to reflect). Close-ups: `focus` frames a part (its name; a sculpt child frames its sculpt's surface) or a point [x,y,z] (a 30 cm box around it) instead of the whole model; `zoom` magnifies every view (2 = half the size); `parts` draws only those parts and their children (the rest neither shows nor casts shadows); `yaw` (degrees around: 0 looks at the front from -Z, 90 from the right +X, 180 the back), `pitch` (degrees above; negative from below) and `distance` (m from the focus) place the perspective camera, and when any of them is given without `views` the picture is that one view. Face at 3/4: {focus: "Head", yaw: 35, pitch: 5}. Also returns a summary (size in m, part count), the bounds and the same warnings as meshBuild.get. Read-only: the model is shown in a world of its own, not the scene. Finishes after a few frames. Needs the editor window.
 
 Arguments:
 
 - `animation?`: string
 - `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `distance?`: number
 - `environment?`: "studio" \| "outdoor" \| "flat"
+- `focus?`: string \| number[3] — A part name (its box) or a point [x, y, z] in meters (model space).
 - `highlight?`: [string]
 - `labels?`: boolean
+- `parts?`: [string]
 - `path?`: string
+- `pitch?`: number
 - `size?`: integer
 - `time?`: number
 - `views?`: ["front" \| "right" \| "top" \| "threeQuarter" \| "back" \| "left"]
+- `yaw?`: number
+- `zoom?`: number
 
 Result:
 
@@ -2940,6 +2946,30 @@ Result:
 - `prefab`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
 - `triangles?`: integer
 - `warnings`: [string]
+
+### `meshBuild.viewCamera`
+
+**Set Mesh Builder Camera** · _idempotent_
+
+Sets the Mesh Builder tab's view camera absolutely, in meshBuild.preview's terms: `yaw` degrees around the model (0 looks at its front from -Z, 90 from its right +X, 180 the back), `pitch` degrees above (negative from below), `distance` meters from the pivot, `focus` a part name (the pivot on its center, framed to fit unless `distance` is given) or a point [x, y, z]. What isn't given stays; no arguments just returns the camera. `path` / `asset` opens that file first (as meshBuild.open). Each file keeps its own view: opening a file again (also after another one) brings back the camera it was left with; the first open frames the model. Returns the camera (yaw, pitch, distance, pivot, eye). Then view.screenshot {source: "panel", panel: "meshBuilder"} shows it. Needs the editor window.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `distance?`: number
+- `focus?`: string \| number[3] — A part name (its box) or a point [x, y, z] in meters (model space).
+- `path?`: string
+- `pitch?`: number
+- `yaw?`: number
+
+Result:
+
+- `distance`: number
+- `eye`: number[3] — [x, y, z]
+- `path`: string
+- `pitch`: number
+- `pivot`: number[3] — [x, y, z]
+- `yaw`: number
 
 ## music
 
