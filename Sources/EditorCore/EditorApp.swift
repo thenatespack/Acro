@@ -1671,6 +1671,7 @@ public final class EditorApp: Game, EditorHost {
         if let game = gameCurrentView, gameSizer.width > 0, gameWidget.isEffectivelyVisible {
             // The minimap's live top-down view where no zone map is baked (ACRO_NEEDS 30).
             session.gameWorld.gameUI?.renderMapView(renderer: sceneRenderer, frame: frame)
+            sceneRenderer.atmosphereViewSize = (gameTarget.width, gameTarget.height)
             sceneRenderer.beginViews(world: session.gameWorld, frame: frame, shadowFocus: game)
             sceneSprites.prepare(world: session.gameWorld, assets: session.assets, reversedZ: game.reversedZ)
             let sprites: (RenderPass) -> Void = { [unowned self] pass in
@@ -1688,6 +1689,7 @@ public final class EditorApp: Game, EditorHost {
             if sceneRenderer.hasProbeBakeRequests { sceneRenderer.beginViews(world: session.world, frame: frame) }
             return
         }
+        sceneRenderer.atmosphereViewSize = (target.width, target.height)
         sceneRenderer.beginViews(world: session.world, frame: frame, shadowFocus: view)
         let world = session.world
         let debugView = DebugView(view: view.view, projection: view.projection,

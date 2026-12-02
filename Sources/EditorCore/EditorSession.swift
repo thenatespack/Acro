@@ -139,6 +139,9 @@ public final class EditorSession {
     /// Post-processing in the Scene view (`view.scenePostFX`): off, on or a before/after split.
     public var scenePostFX = ScenePostFXSettings()
     public var onOpenPostFX: ((AssetID) -> Void)?
+    /// The sky profile open in the Sky tab (`sky.open`), and how the app shows it (with an hour to show, or nil).
+    public var openSky: AssetID?
+    public var onOpenSky: ((AssetID, Float?) -> Void)?
     /// The data table open in the Data Table tab (`table.open`), and how the app shows it.
     public var openTable: AssetID?
     public var onOpenTable: ((AssetID) -> Void)?

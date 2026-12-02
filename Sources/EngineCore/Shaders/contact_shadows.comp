@@ -25,11 +25,17 @@
 //   curved surfaces (cheeks) then don't shadow themselves; the lit shader also fades the result out
 //   where the surface turns away from the light.
 // - The last quarter of the ray fades out, so the shadow's tail has no hard end.
+// Cloud shadows (SkyMode.atmosphere, cloud_shadow.frag): when `cloud.z` (the map's extent) is set,
+// the visibility is multiplied by the cloud shadow map at the point's ground position along the
+// light, so the clouds' shadows reach the lit shaders through this mask (`steps` may then be 0:
+// only the clouds).
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 2, binding = 9) uniform texture2D sceneDepth;
+layout(set = 2, binding = 10) uniform texture2D cloudShadowMap;
 layout(set = 2, binding = 17) uniform sampler pointSampler;
+layout(set = 2, binding = 18) uniform sampler cloudSampler;
 layout(set = 2, binding = 24, std430) writeonly buffer ContactMask {
     uint words[];
 } mask;
@@ -44,6 +50,8 @@ layout(set = 2, binding = 2, std140) uniform Params {
     vec4 size;             // xy: depth texture size, zw: 1 / size
     vec4 linearize;        // view depth of a depth-buffer value z: |(x z + y) / (z' z + w)| (the inverse projection's z, w rows)
     vec4 mask;             // xy: the mask's size (words per row, rows), z: log2 of depth pixels per mask word along each axis
+    vec4 cloud;            // xy: cloud shadow map center (world x, z), z: its extent (0: no cloud shadows), w: its ground height
+    vec4 cloudLight;       // xyz: toward the light the clouds shadow
 } pc;
 
 // Interleaved gradient noise (Jimenez 2014), as shadows.glsl's shadowNoise, with the same per-frame shift.
@@ -150,6 +158,15 @@ void main() {
             }
         }
         visibility = 1.0 - max(hard, dot(sets, vec4(0.25)));
+    }
+    if (pc.cloud.z > 0.0 && pc.cloudLight.y > 0.02) {
+        // Back along the light to the map's ground height, then into the map.
+        vec3 g = p0 - pc.cloudLight.xyz * ((p0.y - pc.cloud.w) / pc.cloudLight.y);
+        vec2 at = (g.xz - pc.cloud.xy) / pc.cloud.z + 0.5;
+        // Faded out toward the map's edge (what lies beyond it isn't known).
+        float edge = max(abs(at.x - 0.5), abs(at.y - 0.5));
+        float cloud = textureLod(sampler2D(cloudShadowMap, cloudSampler), at, 0.0).r;
+        visibility *= mix(cloud, 1.0, smoothstep(0.4, 0.5, edge));
     }
     mask.words[index] = depthBits | uint(clamp(visibility, 0.0, 1.0) * 255.0 + 0.5);
 }
