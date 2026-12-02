@@ -63,6 +63,7 @@ extension MeshBuildPart {
         warnings += lookWarnings  // MeshBuildLookMapping.swift
         warnings += profileOptionWarnings  // MeshBuildProfileOptions.swift
         return warnings + sculptFieldWarnings + curveFieldWarnings + foliageFieldWarnings + cageFieldWarnings  // MeshBuildCage.swift
+            + paintWarnings  // MeshBuildPaint.swift
     }
 
     /// The box the part's mesh occupies in its own space: `size` centered on the origin for most

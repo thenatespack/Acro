@@ -32,6 +32,11 @@ extension MeshBuildPart {
             return eyeballGeometry()
         }
         var shaped = shapeGeometry(warnings: &warnings)
+        // Paint becomes vertex paint before deformers, which carry it (MeshBuildPaint.swift).
+        if let g = shaped, !activePaint.isEmpty {
+            var ignored: [String] = []
+            shaped = applyingPaint(to: g, cage: shape == .cage ? cageMesh(warnings: &ignored) : nil)
+        }
         // Deformers bend the finished shape before the reflection, so mirror copies match (MeshBuildDeform.swift).
         if let g = shaped, !(deform ?? []).isEmpty { shaped = deformed(g, warnings: &warnings) }
         // A leaf look on a ribbon or plane shows one sprig (MeshBuildFoliage.swift).

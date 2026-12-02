@@ -173,6 +173,7 @@ public final class MeshBuilderView {
         addDeformSection(for: part)
         addSculptSection(for: part)
         addLookSection(for: part)  // MeshBuilderView+Looks.swift
+        addPaintSection(for: part)  // MeshBuilderView+Paint.swift
         addSymmetrySection(for: part)
         addAnimationSection(for: part)
     }
