@@ -92,6 +92,8 @@ public enum EditorIcons {
         Spawner.componentName: "rotate-cw",
         EncounterArea.componentName: "circle-dot",
         Phase.componentName: "eye-off",
+        MapIcon.componentName: "map-pin",
+        MapDiscovery.componentName: "map",
         VisibleStats.componentName: "list",
         "Pulse": "gauge",
     ]
@@ -189,6 +191,7 @@ public enum EditorIcons {
         // A name line over a bar over a head: a nameplate.
         "hud-nameplate": #"<path d="M7 3h10"/><rect x="4" y="6" width="16" height="4" rx="1"/><circle cx="12" cy="16" r="3"/><path d="M7 22a5 5 0 0 1 10 0"/>"#,
         // A window with a title bar and two buttons: a dialog.
+        "hud-minimap": #"<circle cx="12" cy="12" r="9"/><path d="m12 7 3 8-3-2-3 2z"/><path d="M12 3v1.5"/>"#,
         "hud-dialog": #"<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20"/><rect x="11" y="14" width="4" height="3" rx="0.5"/><rect x="16" y="14" width="4" height="3" rx="0.5"/>"#,
         // A subdivided triangle: any other mesh (imported models, meshes games register).
         "mesh-custom": #"<path d="M12 3.5 21 19.5H3Z"/><path d="M7.5 11.5h9"/><path d="m7.5 11.5 4.5 8"/><path d="m16.5 11.5-4.5 8"/>"#,
@@ -393,6 +396,7 @@ public enum EditorIcons {
         case "table": return .model
         case "tilemap": return .texture
         case "ui": return .data
+        case "mapzone": return .texture
         case "loot", "vendor", "quest": return .data
         case "dialogue": return .text
         case "vscript": return .text

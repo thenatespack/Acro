@@ -14,11 +14,12 @@ import EngineUI
 /// - targeting: `targetNearestEnemy` / `targetPreviousEnemy` (tab-targeting from the camera),
 ///   `targetSelf`, `targetParty1`…`4`, `focusTarget` (the target becomes the focus),
 ///   `targetFocus`, `targetLastTarget`;
-/// - windows the gameplay HUD has: `toggleBags`, `toggleCharacter`, `toggleQuestLog`, `toggleSpellbook`;
+/// - windows the gameplay HUD has: `toggleBags`, `toggleCharacter`, `toggleQuestLog`, `toggleSpellbook`,
+///   `toggleMap` (the world map, ACRO_NEEDS 30);
 /// - `toggleUI` hides and shows every layout on the layer; `gameMenu` closes the top HUD
 ///   window, else clears the target, else opens the settings screen.
 ///
-/// Action bar buttons are cast by the gameplay HUD. Everything else (movement, chat, the map,
+/// Action bar buttons are cast by the gameplay HUD. Everything else (movement, chat,
 /// camera, screenshot…) is the game's: `onAction` reports every action pressed, handled or not.
 @MainActor
 public final class GameKeybindActions {
@@ -64,13 +65,14 @@ public final class GameKeybindActions {
         case "toggleCharacter": hud?.toggleWindow("character")
         case "toggleQuestLog": hud?.toggleWindow("questLog")
         case "toggleSpellbook": hud?.toggleWindow("spellbook")
+        case "toggleMap": hud?.toggleWindow("map")
         case "toggleUI":
             isInterfaceHidden.toggle()
             for view in layer.views where view !== layer.keybindSettings?.view && view !== layer.settingsScreen?.view {
                 view.isHidden = isInterfaceHidden
             }
         case "gameMenu":
-            if let hud, let open = ["loot", "vendor", "bags", "character", "questLog", "spellbook", "combatLog"].first(where: hud.isOpen) {
+            if let hud, let open = ["loot", "vendor", "map", "bags", "character", "questLog", "spellbook", "combatLog"].first(where: hud.isOpen) {
                 hud.closeWindow(open)
             } else if let hud, let player = hud.resolvedPlayer, hud.world.target(of: player) != nil {
                 setTarget(nil, hud: hud, player: player)
