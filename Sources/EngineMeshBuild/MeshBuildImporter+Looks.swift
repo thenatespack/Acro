@@ -100,8 +100,10 @@ extension MeshBuildImporter {
 
     /// `layers`: sculpt blend layers (MeshBuildSculptBlend.swift) by index: they take their look's
     /// texture coordinates as its piece does, don't occlude and copy the occlusion of the pieces they lie on.
+    /// `keepingUVs`: parts whose UVs stay (baked sculpts' atlases, MeshBuildSculptReduce.swift); `decimated`:
+    /// parts not split for occlusion (baked sculpts: their occlusion is in their texture; edge wear still splits them).
     static func finishSurfaces(_ build: MeshBuild, _ geometries: inout [MeshGeometry?], occlusion: Bool, firstIndex: [String: Int],
-                               layers: [Int: MeshBuildSculptPieces.Layer] = [:]) {
+                               layers: [Int: MeshBuildSculptPieces.Layer] = [:], keepingUVs: Set<Int> = [], decimated: Set<Int> = []) {
         let parts = build.parts
         let hasLooks = parts.contains { $0.resolvedLook != nil }
         guard occlusion || hasLooks else { return }
@@ -142,10 +144,10 @@ extension MeshBuildImporter {
             // pieces and their blend layers keep their triangles, which must stay alike. Without
             // occlusion only edge-worn parts are split: their wear band needs vertices away from the
             // edges (MeshBuildEdgeWear.swift), and everything else keeps its few triangles.
-            if (occlusion || wearsEdges(parts[i])) && parts[i].shape != .foliage && g.paint == nil {
+            if ((occlusion && !decimated.contains(i)) || wearsEdges(parts[i])) && parts[i].shape != .foliage && g.paint == nil {
                 g = g.tessellated(maxEdge: scale.edge, maxTriangles: budget)
             }
-            if parts[i].resolvedLook != nil && parts[i].material.trimmingCharacters(in: .whitespaces).isEmpty {
+            if parts[i].resolvedLook != nil && parts[i].material.trimmingCharacters(in: .whitespaces).isEmpty && !keepingUVs.contains(i) {
                 g = parts[layers[i]?.piece ?? i].applyingLookUVs(to: g)
             }
             geometries[i] = g
@@ -171,10 +173,12 @@ extension MeshBuildImporter {
 
     /// Edge coordinates (MeshBuildEdgeWear.swift) in the meshes of parts whose edges wear.
     /// `skipping`: parts that don't wear (sculpt blend layers).
-    static func finishEdgeWear(_ build: MeshBuild, _ geometries: inout [MeshGeometry?], skipping: Set<Int> = []) {
+    /// `edgeSources`: meshes to find the convex edges on instead (decimated sculpts' full meshes).
+    static func finishEdgeWear(_ build: MeshBuild, _ geometries: inout [MeshGeometry?], skipping: Set<Int> = [],
+                               edgeSources: [Int: MeshGeometry] = [:]) {
         for (i, part) in build.parts.enumerated() where wearsEdges(part) && !skipping.contains(i) {
             guard var g = geometries[i], !g.indices.isEmpty, let look = part.resolvedLook else { continue }
-            MeshBuildEdgeWear.apply(to: &g, wear: part.wear ?? 0, look: look)
+            MeshBuildEdgeWear.apply(to: &g, wear: part.wear ?? 0, look: look, edgesFrom: edgeSources[i])
             geometries[i] = g
         }
     }

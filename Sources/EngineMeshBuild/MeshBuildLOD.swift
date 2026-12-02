@@ -321,8 +321,10 @@ extension MeshBuildImporter {
     /// `materials` the materials made for them (nil for parts using a material asset).
     static func addDetailLevels(file: MeshBuild, build: MeshBuild, plant: MeshBuildPlant, geometries: [MeshGeometry?],
                                 materials: [MaterialAsset?], nodes: inout [PrefabNode], asset: inout ImportedAsset,
-                                namer: inout SubAssetNamer, context: inout ImportContext) {
+                                namer: inout SubAssetNamer, context: inout ImportContext, sculpts: MeshBuildSculptPieces? = nil) {
         guard file.makesDetailLevels else { return }
+        let bakedParts = Set(sculpts?.bakes.values.flatMap(\.parts) ?? [])
+        let layerSurfaces = sculpts?.layerSurfaces ?? [:]
         let meshed = nodes.indices.filter { nodes[$0].mesh != nil && geometries[$0] != nil }
         guard !meshed.isEmpty else { return }
         let still = build.animations.isEmpty
@@ -356,13 +358,25 @@ extension MeshBuildImporter {
         var levelMaterials: [Int: [MaterialHandle]] = [:]
         for level in 1...2 {
             var meshes: [Int: MeshGeometry] = [:]
+            var empty: Set<Int> = []
             for i in meshed {
+                // Sculpts bring their own decimations (MeshBuildSculptReduce.swift); an empty one draws nothing.
+                if let levels = sculpts?.levelMeshes[i], level - 1 < levels.count {
+                    let lookPart = build.parts[layerSurfaces[i]?.piece ?? i]
+                    if let g = finishedSculptLevel(levels[level - 1], full: geometries[i]!, part: build.parts[i], lookPart: lookPart,
+                                                   baked: bakedParts.contains(i), layer: layerSurfaces[i] != nil,
+                                                   edgesFrom: sculpts?.fullMeshes[i]) {
+                        if g.indices.count < geometries[i]!.indices.count { meshes[i] = g }
+                    } else {
+                        empty.insert(i)
+                    }
+                    continue
+                }
                 if let g = build.parts[i].detailLevel(level, full: geometries[i]!) { meshes[i] = g }
             }
-            var empty: Set<Int> = []
             for group in groups where group.count > 1 {
                 let host = group[0]
-                meshes[host] = MeshBuildLOD.merged(group.map { j in
+                meshes[host] = MeshBuildLOD.merged(group.filter { !empty.contains($0) }.map { j in
                     MeshBuildLOD.moved(meshes[j] ?? geometries[j]!, from: plant.placements[j], to: plant.placements[host])
                 })
                 empty.formUnion(group.dropFirst())

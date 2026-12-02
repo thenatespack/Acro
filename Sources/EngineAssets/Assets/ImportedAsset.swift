@@ -162,6 +162,10 @@ public struct MaterialAsset: Equatable, Sendable, Codable {
     public var edgeWear: EdgeWear?
     /// Triplanar texture mapping (see `TriplanarMapping`; mesh builds set it). Not written when nil.
     public var triplanar: TriplanarMapping?
+    /// The occlusion texture holds a baked tangent-space normal (RGB) and occlusion (A), read with
+    /// the mesh's UVs under the other textures (see `Material.bakedSurface`; baked mesh build sculpts
+    /// set it). Not written when false.
+    public var bakedSurface = false
     /// Sways in the scene's wind (see `MaterialWind`; mesh build plants set it). Not written when nil.
     public var wind: MaterialWind?
     /// Draws fur (see `MaterialFur`; the `.groom` importer sets it). Not written when nil.
@@ -239,6 +243,7 @@ public struct MaterialAsset: Equatable, Sendable, Codable {
             alphaMode: alphaMode, alphaCutoff: alphaCutoff, doubleSided: doubleSided)
         material.edgeWear = edgeWear
         material.triplanar = triplanar
+        material.bakedSurface = bakedSurface
         material.wind = wind
         material.fur = fur
         material.subsurface = subsurface
@@ -277,7 +282,7 @@ public struct MaterialAsset: Equatable, Sendable, Codable {
         case shading, baseColor, texture, filter, mipFilter, addressMode, uvScale, uvOffset, uvRotation, checker, emissive
         case specular, shininess, metallic, roughness, metallicRoughnessTexture, normalTexture, normalScale
         case occlusionTexture, occlusionStrength, emissiveColor, emissiveTexture, emissiveStrength, alphaMode, alphaCutoff
-        case doubleSided, isTransparent, graph, terrain, edgeWear, triplanar, translucency, wind, fur
+        case doubleSided, isTransparent, graph, terrain, edgeWear, triplanar, translucency, wind, fur, bakedSurface
         case subsurface, specularLobes, detailNormal, eye
     }
 
@@ -325,6 +330,7 @@ public struct MaterialAsset: Equatable, Sendable, Codable {
         terrain = try c.decodeIfPresent(TerrainSplat.self, forKey: .terrain)
         edgeWear = try c.decodeIfPresent(EdgeWear.self, forKey: .edgeWear)
         triplanar = try c.decodeIfPresent(TriplanarMapping.self, forKey: .triplanar)
+        bakedSurface = try c.decodeIfPresent(Bool.self, forKey: .bakedSurface) ?? false
         wind = try c.decodeIfPresent(MaterialWind.self, forKey: .wind)
         fur = try c.decodeIfPresent(MaterialFur.self, forKey: .fur)
         subsurface = try c.decodeIfPresent(MaterialSubsurface.self, forKey: .subsurface)
@@ -369,6 +375,7 @@ public struct MaterialAsset: Equatable, Sendable, Codable {
         try c.encodeIfPresent(terrain, forKey: .terrain)
         try c.encodeIfPresent(edgeWear, forKey: .edgeWear)
         try c.encodeIfPresent(triplanar, forKey: .triplanar)
+        if bakedSurface { try c.encode(true, forKey: .bakedSurface) }
         try c.encodeIfPresent(wind, forKey: .wind)
         try c.encodeIfPresent(fur, forKey: .fur)
         try c.encodeIfPresent(subsurface, forKey: .subsurface)

@@ -81,7 +81,14 @@ extension MeshBuildPart {
         roughness, metallic and glow mix; different textures cross-fade), e.g. moss melting into stone; smooth 0 keeps \
         a sharp line. A subtracted child with its own \
         look paints the cut it makes; without one, the cut takes the look of the child it cuts into. UVs are \
-        world-projected in meters. A sculpt is one mesh per look: animate the sculpt part, not its children. Example: \
+        world-projected in meters. A sculpt is one mesh per look: animate the sculpt part, not its children. \
+        Game-ready sculpts (on the sculpt part): simplify true (or {tolerance m, ratio 0-1 | triangles n}) decimates the mesh: \
+        flat and gently curved areas fall to a few big triangles while the surface never moves more than the tolerance \
+        (default a quarter of a cell, invisible); creases, look boundaries and blend bands are kept; turn it on for carved \
+        stone, furniture and anything with flat faces (typically 3-10x fewer triangles). bake true (or {textureSize 128-2048, \
+        default 512, ratio default 0.1}) goes further for far-away or numerous props: about ratio of the triangles plus a \
+        texture holding the full mesh's normals and occlusion, drawn under the look (needs looks or colors, not texture or \
+        material). With lod true, sculpts get coarser detail levels too. Example: \
         {"name":"Stone","shape":"sculpt","position":[0,0.4,0]}, {"name":"Block","shape":"box","parent":"Stone",\
         "size":[1,0.8,0.6],"bevel":0.05}, {"name":"Hole","shape":"cylinder","parent":"Stone","rotation":[90,0,0],\
         "size":[0.3,1,0.3],"blend":"subtract","smooth":0.03,"color":[0.1,0.1,0.1]}.
@@ -109,6 +116,7 @@ extension MeshBuildPart {
             warnings.append("noise needs a finite amount and a scale above 0 meters; it is ignored")
         }
         if let smooth, !smooth.isFinite || smooth < 0 { warnings.append("smooth must be a number of meters ≥ 0") }
+        if simplify != nil || bake != nil { warnings += sculptReductionWarnings }  // MeshBuildSculptReduce.swift
         return warnings
     }
 
@@ -121,15 +129,26 @@ extension MeshBuildPart {
     }
 
     /// The sculpt's mesh with each triangle's look group (MeshBuildSculptLooks.swift). Cached by its inputs.
-    func sculptMesh(warnings: inout [String]) -> MeshBuildSculptMesh? {
+    /// `detailLevels`: with levels 1 and 2 (MeshBuildSculptReduce.swift).
+    func sculptMesh(warnings: inout [String], detailLevels: Bool = false) -> MeshBuildSculptMesh? {
         let groups = sculptLookGroups()
-        let key = sculptCacheKey(groups: groups.childGroups)
+        // A texture or material asset is drawn with the mesh's UVs, which a bake replaces with its atlas's.
+        let unbakeable = bake == nil ? nil : groups.lookSources.indices.map { sculptLookPart(groups, group: $0) }.first { part in
+            !part.texture.trimmingCharacters(in: .whitespaces).isEmpty || !part.material.trimmingCharacters(in: .whitespaces).isEmpty
+        }
+        let reduction = MeshBuildSculptor.Reduction(simplify: simplify, bake: unbakeable == nil ? bake : nil, detailLevels: detailLevels)
+        var key = sculptCacheKey(groups: groups.childGroups)
+        if reduction.isActive { key += "|reduce \(String(describing: simplify))|\(String(describing: bake))|\(detailLevels)" }
         if let cached = MeshBuildSculptCache.shared.value(for: key) {
             warnings += cached.warnings
             return cached.mesh
         }
         var produced: [String] = []
-        let mesh = MeshBuildSculptor(sculpt: self, groups: groups.childGroups, warnings: &produced)?.mesh(warnings: &produced)
+        let mesh = MeshBuildSculptor(sculpt: self, groups: groups.childGroups, warnings: &produced)?.mesh(warnings: &produced, reduction: reduction)
+        if unbakeable != nil {
+            produced.append("bake needs looks or colors: a texture or material asset is drawn with the mesh's UVs, which the bake "
+                            + "replaces with its atlas's; it is not baked (use a look, or simplify)")
+        }
         MeshBuildSculptCache.shared.store(key, (mesh, produced))
         warnings += produced
         return mesh
@@ -817,7 +836,7 @@ struct MeshBuildSculptor {
     // MARK: Meshing
 
     /// Samples the field and dual-contours it.
-    func mesh(warnings: inout [String]) -> MeshBuildSculptMesh? {
+    func mesh(warnings: inout [String], reduction: Reduction = Reduction()) -> MeshBuildSculptMesh? {
         let extent = hi - lo
         let cell = max(max(extent.x, max(extent.y, extent.z)) / Float(resolution), 1e-5)
         let origin = lo - Vec3(repeating: cell * 2)
@@ -837,8 +856,12 @@ struct MeshBuildSculptor {
         }
         guard let geometry = assemble(positions: surface.positions, normals: surface.normals, triangles: surface.triangles,
                                       groups: owners, weights: weights) else { return nil }
-        return MeshBuildSculptMesh(geometry: geometry, triangleGroups: owners.isEmpty ? [] : owners.map { UInt16($0) },
-                                   groupCount: groupCount)
+        let full = MeshBuildSculptMesh(geometry: geometry, triangleGroups: owners.isEmpty ? [] : owners.map { UInt16($0) },
+                                       groupCount: groupCount)
+        // Decimation, a baked low mesh and detail levels (MeshBuildSculptReduce.swift); without them, exactly as before.
+        guard reduction.isActive else { return full }
+        return reduced(full, surface: surface, owners: owners, weights: weights, active: active, origin: origin, cell: cell,
+                       reduction: reduction)
     }
 
     /// A contoured surface before its final vertices: positions and field normals in the
@@ -1146,8 +1169,9 @@ struct MeshBuildSculptor {
     /// The final mesh: scaled by the sculpt's size, normals split at sharp creases, box-projected
     /// UVs, and vertices split where the triangles' look `groups` (one per triangle, or empty) change.
     /// `weights` (one per position, or nil) become the vertices' paint.
+    /// `charts`: texture charts (MeshBuildAtlas.swift) and each triangle's, whose UVs replace the box projection.
     func assemble(positions rawPositions: [Vec3], normals rawNormals: [Vec3], triangles: [SIMD3<Int32>], groups: [Int32] = [],
-                  weights: [VertexPaint]? = nil) -> MeshGeometry? {
+                  weights: [VertexPaint]? = nil, charts: (charts: [MeshBuildAtlas.Chart], triangleCharts: [Int32])? = nil) -> MeshGeometry? {
         guard !triangles.isEmpty else { return nil }
         let inverseScale = Vec3(scale.x > 0 ? 1 / scale.x : 0, scale.y > 0 ? 1 / scale.y : 0, scale.z > 0 ? 1 / scale.z : 0)
         let positions = rawPositions.map { $0 * scale }
@@ -1218,22 +1242,26 @@ struct MeshBuildSculptor {
             let f = faceNormals[ti]
             let a = vabs(f)
             let face = a.x >= a.y && a.x >= a.z ? (f.x > 0 ? 0 : 1) : a.y >= a.z ? (f.y > 0 ? 2 : 3) : (f.z > 0 ? 4 : 5)
+            let chart = charts.map { Int($0.triangleCharts[ti]) }
             for k in 0..<3 {
                 let v = Int(t[k]), c = ti * 3 + k
                 let owner = groups.isEmpty ? 0 : Int(groups[ti])
-                let key = ((v * 64 + min(Int(cornerGroup[c]), 63)) * 6 + face) * groupCount + owner
+                let key = chart.map { ((v * 64 + min(Int(cornerGroup[c]), 63)) * charts!.charts.count + $0) * groupCount + owner }
+                    ?? ((v * 64 + min(Int(cornerGroup[c]), 63)) * 6 + face) * groupCount + owner
                 if let existing = made[key] {
                     geometry.indices.append(existing)
                     continue
                 }
                 let p = positions[v]
-                let uv: Vec2 = switch face {
+                let uv: Vec2 = if let chart, let charts { charts.charts[chart].uv(rawPositions[v]) } else {
+                    switch face {
                 case 0: Vec2(-p.z, -p.y)
                 case 1: Vec2(p.z, -p.y)
                 case 2: Vec2(p.x, p.z)
                 case 3: Vec2(p.x, -p.z)
                 case 4: Vec2(p.x, -p.y)
                 default: Vec2(-p.x, -p.y)
+                }
                 }
                 let index = UInt32(geometry.vertices.count)
                 geometry.vertices.append(MeshVertex(position: p, normal: cornerNormal[c], uv: uv))
