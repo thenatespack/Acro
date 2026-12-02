@@ -93,6 +93,13 @@ public struct Material {
     /// mesh's UVs (see `TriplanarMapping`): nil (the default) uses the UVs. Not used by material
     /// graphs, terrain splats or the alpha-tested shadow pass.
     public var triplanar: TriplanarMapping?
+    /// `occlusionTexture` holds a baked tangent-space normal in RGB and ambient occlusion in A
+    /// (baked mesh build sculpts, EngineMeshBuild/MeshBuildBake.swift), read with the mesh's own UVs
+    /// (not the UV transform, not triplanar): the normal becomes the surface the normal map (or a
+    /// triplanar look's maps) is applied over, and the occlusion multiplies the occlusion read from
+    /// R of `metallicRoughnessTexture` (a look's ORM). false (the default) draws as before; not used
+    /// by material graphs or with a planar reflection.
+    public var bakedSurface = false
     /// Sways in the scene's wind (`SceneEnvironment.wind`, see Wind.swift): drawn with the wind
     /// vertex shaders in every pass. nil (the default) draws as before; not used by material graphs.
     public var wind: MaterialWind?

@@ -171,6 +171,10 @@ public struct MeshBuildPart: Codable, Equatable, Sendable {
     public var resolution: Int? = nil
     /// A sculpt's surface bumps.
     public var noise: MeshBuildNoise? = nil
+    /// A sculpt's decimation (MeshBuildSculptOptions.swift, EngineMeshBuild/MeshBuildSimplify.swift).
+    public var simplify: MeshBuildSimplify? = nil
+    /// A sculpt baked onto a low mesh with normal and occlusion textures (EngineMeshBuild/MeshBuildBake.swift).
+    public var bake: MeshBuildBake? = nil
     /// Not in the file: a sculpt's children in its space, set by `MeshBuild.gatheringSculpts`; `geometry()` meshes them.
     public var sculptChildren: [MeshBuildSculptChild] = []
 
@@ -240,7 +244,7 @@ public struct MeshBuildPart: Codable, Equatable, Sendable {
          "mirror": FieldHints(hidden: true), "repeat": FieldHints(hidden: true),
          // Edited in the Mesh Builder's Sculpt rows.
          "blend": FieldHints(hidden: true), "smooth": FieldHints(hidden: true), "resolution": FieldHints(hidden: true),
-         "noise": FieldHints(hidden: true),
+         "noise": FieldHints(hidden: true), "simplify": FieldHints(hidden: true), "bake": FieldHints(hidden: true),
          // Curves and deformers: edited in the Mesh Builder's own rows.
          "path": FieldHints(hidden: true), "radius": FieldHints(hidden: true), "radii": FieldHints(hidden: true),
          "closed": FieldHints(hidden: true), "straight": FieldHints(hidden: true), "sections": FieldHints(hidden: true),
@@ -312,7 +316,7 @@ public struct MeshBuildPart: Codable, Equatable, Sendable {
              metallic, roughness, glow, glowStrength, material, bevel, profile, mirror
         case repetition = "repeat"
         // Sculpt fields (MeshBuildSculpt.swift).
-        case blend, smooth, resolution, noise
+        case blend, smooth, resolution, noise, simplify, bake
         // Curves and deformers.
         case path, radius, radii, closed, straight, sections, axis, deform, subdivide
         // Looks.
@@ -374,6 +378,8 @@ public struct MeshBuildPart: Codable, Equatable, Sendable {
         smooth = try c.decodeIfPresent(Float.self, forKey: .smooth)
         resolution = try c.decodeIfPresent(Int.self, forKey: .resolution)
         noise = try c.decodeIfPresent(MeshBuildNoise.self, forKey: .noise)
+        simplify = (try? c.decodeIfPresent(MeshBuildSimplify.self, forKey: .simplify)) ?? nil
+        bake = (try? c.decodeIfPresent(MeshBuildBake.self, forKey: .bake)) ?? nil
         // Foliage and ribbons: lenient; `on` is a name or a list of names.
         cardSize = (try? c.decodeIfPresent(Float.self, forKey: .cardSize)) ?? nil
         count = (try? c.decodeIfPresent(Int.self, forKey: .count)) ?? nil

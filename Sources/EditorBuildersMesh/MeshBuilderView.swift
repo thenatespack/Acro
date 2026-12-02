@@ -691,6 +691,16 @@ public final class MeshBuilderView {
                 row.append(field)
             }
             view.addChild(HStack(spacing: 4, row))
+            // Game-ready sculpts (EngineMeshBuild/MeshBuildSculptReduce.swift): fewer triangles, or a baked low mesh.
+            let simplify = Checkbox("Simplify", isOn: part.simplify != nil, name: "meshBuildSculptSimplify") { [unowned self] on in
+                updatePart(name, label: "Sculpt Simplify") { p in p.simplify = on ? (p.simplify ?? MeshBuildSimplify()) : nil }
+            }
+            simplify.tooltip = "Fewer triangles where the surface is flat or gently curved, never more than a quarter of a cell off"
+            let bake = Checkbox("Bake", isOn: part.bake != nil, name: "meshBuildSculptBake") { [unowned self] on in
+                updatePart(name, label: "Sculpt Bake") { p in p.bake = on ? (p.bake ?? MeshBuildBake()) : nil }
+            }
+            bake.tooltip = "About a tenth of the triangles, with the full mesh's normals and occlusion baked into a texture under the look"
+            view.addChild(HStack(spacing: 12, [simplify, bake]))
             view.addChild(note("Its children melt into one surface, in list order: each adds, subtracts or intersects, smoothed by its Smooth. "
                                + "The sculpt's look covers the children that set none; a child with its own color or look keeps it. Size multiplies the mesh."))
             var warnings: [String] = []

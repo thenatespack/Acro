@@ -141,12 +141,63 @@ closed and outward; cached; children stay pivot nodes without meshes; spatial ch
 starter), Resolution / Noise rows, Blend / Smooth rows on children, wireframe ghost of a
 selected child. Examples: Armchair, Stone Arch. Importer version 3. About 0.6 s for a 20-child
 sculpt at resolution 64 (debug build, loaded machine).
-Not done: no decimation of flat regions (a carved box has as many triangles as a curved one), no
-per-child noise, ellipsoids and oval round shapes use approximate fields (smooth radii vary a
+Not done: no per-child noise (decimation: see "Game-ready sculpts" below), ellipsoids and oval round shapes use approximate fields (smooth radii vary a
 little around them), thin features under about a cell vanish or may leave non-manifold edges,
 the ghost is a wireframe of the shape (not the blended result), import of a large sculpt at
 resolution 128 takes seconds in a debug build, and `segments` of analytic children is ignored
 (fields are exact).
+Game-ready sculpts (importer version 16; roadmap 17A for the Mesh Builder; MeshBuildSimplify.swift,
+MeshBuildSculptReduce.swift, MeshBuildAtlas.swift, MeshBuildBake.swift, MeshBuildImporter+Bake.swift,
+EngineAssets MeshBuildSculptOptions.swift; every key optional, files without them build byte-identically, a
+macOS digest test of sculpt meshes taken before the change guards it): a sculpt's `simplify` (true, or
+{tolerance m, ratio | triangles}) decimates the contoured surface before its vertices are made: half-edge
+collapses ordered by Garland-Heckbert quadric error (as in meshoptimizer: kept vertices are original ones
+with their field normals and paint), look boundaries and the 40° creases are feature lines whose vertices
+only slide along them (boundary planes in the quadrics), blend bands keep every vertex (exact paint), the
+link condition keeps it manifold, and every new edge midpoint and face center must lie within the tolerance
+of the true surface (the distance field) and every new face within 20° of its normal there (no bridges over
+concave corners, small bumps keep their shading); UVs are projected afterwards. Default tolerance: a quarter
+of a cell. With the file's `lod`, sculpts get detail levels 1 and 2 from the same run (0.5% and 1.2% of
+the sculpt's size, 35°), finished like the full mesh (look UVs, occlusion and paint copied by position, edge
+wear). `bake` ({textureSize 128-2048, default 512; ratio, default 0.1}): decimated to about ratio within 1%
+of the size (bands may thin: paint within 0.1 merges), charted (region growing within 45° of the chart's
+normal, 60° of the seed's, planar projection turned to its smallest rectangle, one texel density, shelf
+packed with gutters, sized down until it fits), and one RGBA texture baked: the full mesh's interpolated
+normals in the low mesh's tangent frames exactly as mesh_surface.glsl rebuilds them from the drawn mesh's
+tangents (rays both ways along the low normal, front faces only, nearest hit within 3 x tolerance + a cell;
+flat areas bake to (0.5, 0.5, 1)), and occlusion from MeshBuildAO run on the full mesh (with the model's
+other parts when `ao` is on; the low mesh's vertex occlusion is then cleared), interpolated at the hit;
+gutters dilated, the rest the average. The low mesh keeps its atlas UVs (no look UVs), isn't split for
+occlusion, and finds edge wear's convex edges on the full mesh. Simplify and Bake checkboxes in the sculpt
+rows; `sculptDoc` explains both. Armchair, Teapot and Mossy Stone simplify.
+Before -> after (triangles of the whole import at full detail; import time from MeshBuildSculptReduceToolsTests,
+debug test build; release from a release editor, `meshBuild.set` round trip), simplify / bake:
+Armchair 121,261 -> 18,151 / ~13.9k; Stone Arch 80,976 -> 12,640 / 8,096; Teapot 50,194 -> 6,112 / 5,018;
+Mossy Stone 68,714 -> 31,594 (its wide moss band keeps every vertex) / 7,134. Import, debug (full / simplify /
+bake): Armchair 4.6 / 10.4 / 12.9 s, Stone Arch 2.6 / 5.1 / 6.2 s, Teapot 1.5 / 2.7 / 3.7 s, Mossy Stone 1.8 /
+3.3 / 4.0 s; release: Armchair 0.25 / 0.56 / 0.59 s, Stone Arch 0.12 / 0.20 / 0.23 s, Teapot 0.14 / 0.21 /
+0.25 s, Mossy Stone 0.13 / 0.15 / 0.18 s (bake texture 512 px).
+Previews (full | simplify | bake, 3/4 and front, and 3x crops) checked by eye: Armchair and Teapot hold
+up (a little smoother shading in the Armchair's crevices), Mossy Stone is indistinguishable, the Stone Arch's
+plain-color noisy faces lose their fine mottling under simplify (so it stays off there) but keep it baked.
+Shared rendering changes: `Material.bakedSurface` / `MaterialAsset.bakedSurface` (not written when false),
+`MaterialUniforms.flags.w` = -1 for it (1 is still the planar reflection; never both), and two branches in
+mesh_surface.glsl (not material graphs) that only run when flags.w < 0: the occlusion slot read with vUV as
+tangent-space normal + occlusion, that normal used as the base under the normal map (for triplanar looks it
+replaces triN, so each projection is reoriented onto it), and the look's occlusion read from the ORM
+(metallic-roughness slot's R) times the baked one. Demo scenes pbr, gltf, textures and facades render
+byte-identical before/after on Metal and Vulkan.
+Game-ready sculpts not done: bakes only happen in the `.meshbuild` importer (terrain scatter and character
+attachments draw the low mesh with its look but without the baked texture); a sculpt with a `texture` or
+`material` asset isn't baked (warning: they use the UVs the atlas replaces); the bake's 1% tolerance makes
+small features lumpy (the Teapot's knob) and thins blend bands (some splotching on the knob's glaze line);
+charts are planar projections (no LSCM, up to 2x stretch, a folded chart isn't detected) packed in shelves
+(no rotation into gaps); mip maps are box filtered across chart gutters (fine for the first few levels); no
+per-sculpt bake tolerance or ray distance key; the baked AO uses the vertex AO bake on the full mesh (no
+per-texel rays); simplify locks whole blend bands (wide bands, like the Mossy Stone's, keep their density);
+noisy plain-color sculpts lose sub-cell mottling under simplify; debug imports pay for the decimation
+(about 2x in a debug build: distance-field and normal checks, and edge wear finding its edges on the full mesh; release adds 0.05-0.3 s); LOD level meshes of a baked sculpt reuse level 0's
+texture (normals baked for level 0's frames); simplify doesn't apply to non-sculpt parts.
 Sculpt looks and mesh fields (importer version 6): sculpt children that set any look field
 (color, look, wear, roughness, metallic, glow, texture, material…) keep their own look; the rest
 inherit the sculpt's. After dual contouring each vertex is owned by the owning child whose
@@ -271,7 +322,7 @@ trunk bend along the wind ∝ h² / height from the plant's base, a bend²/2h dr
 from a noise of the object position, gusts and sway phased by the plant base's world position;
 previous-frame sway for motion vectors; shadows and depth prepasses use the same displacement.
 Detail levels at import (`lod`, default on for plants; `lodDistances`): level 1 half the cards
-(1.3x, about their stems) and other parts (not sculpts) at half the segments and sweep rings, without AO tessellation (or trunk noise)
+(1.3x, about their stems) and other parts (sculpts: their own decimations, since importer version 16) at half the segments and sweep rings, without AO tessellation (or trunk noise)
 (AO copied from the nearest full-detail vertex), level 2 a quarter (1.75x, nested subset) and a third
 of the segments, level 3 a CPU-baked impostor (3 crossed quads, 512 px albedo + tangent-space normal
 atlas; importers can't use the GPU); parts with equal materials merge at levels 1+; all parts

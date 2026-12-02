@@ -140,8 +140,10 @@ public enum MeshBuildExamples {
 
 extension MeshBuildPart {
     /// This part with its sculpt fields set (for building examples in code).
-    func sculpting(blend: MeshBuildBlend? = nil, smooth: Float? = nil, resolution: Int? = nil, noise: MeshBuildNoise? = nil) -> MeshBuildPart {
+    func sculpting(blend: MeshBuildBlend? = nil, smooth: Float? = nil, resolution: Int? = nil, noise: MeshBuildNoise? = nil,
+                   simplify: MeshBuildSimplify? = nil) -> MeshBuildPart {
         var part = self
+        part.simplify = simplify
         part.blend = blend
         part.smooth = smooth
         part.resolution = resolution
@@ -163,9 +165,9 @@ extension MeshBuildExamples {
             p.lookScale = 0.3
             return p
         }
-        return MeshBuildExample(name: "Armchair", about: "0.9 m wide, seat 0.47 m high, front at -Z. One sculpt: the frame (base, back tilted 8° back, arms and rolled arm tops mirrored on x) melts together with small smooth radii (0.02-0.04 m; larger radii on faces that line up bulge at the seam) and has the sculpt's own look (green fabric with a little wear); the cushions (a bevelled box plus a flattened sphere smoothed in for a puffy top, front and back) are children that set their own look (linen-colored fabric), so the sculpt draws a mesh per look; the seat and back cushions join the frame with smooth 0.015, so the two fabrics blend softly over about 2 cm where they meet instead of at a hard line. The tapered legs are wooden lathes mirrored on x and z, touching the frame's underside at y=0.1.", build: MeshBuild(parts: [
+        return MeshBuildExample(name: "Armchair", about: "0.9 m wide, seat 0.47 m high, front at -Z. One sculpt: the frame (base, back tilted 8° back, arms and rolled arm tops mirrored on x) melts together with small smooth radii (0.02-0.04 m; larger radii on faces that line up bulge at the seam) and has the sculpt's own look (green fabric with a little wear); the cushions (a bevelled box plus a flattened sphere smoothed in for a puffy top, front and back) are children that set their own look (linen-colored fabric), so the sculpt draws a mesh per look; the seat and back cushions join the frame with smooth 0.015, so the two fabrics blend softly over about 2 cm where they meet instead of at a hard line. The tapered legs are wooden lathes mirrored on x and z, touching the frame's underside at y=0.1. The sculpt sets simplify: true, which keeps its look at a fraction of the triangles (flat and gently curved areas get big triangles).", build: MeshBuild(parts: [
             MeshBuildPart(name: "Armchair", shape: .sculpt, position: Vec3(0, 0.1, 0), color: fabric, look: "fabric", wear: 0.3)
-                .sculpting(resolution: 96),
+                .sculpting(resolution: 96, simplify: MeshBuildSimplify()),
             MeshBuildPart(name: "Base", parent: "Armchair", position: Vec3(0, 0.125, 0), size: Vec3(0.8, 0.25, 0.78), bevel: 0.05),
             MeshBuildPart(name: "Back", parent: "Armchair", position: Vec3(0, 0.42, 0.32), rotation: Vec3(-8, 0, 0), size: Vec3(0.84, 0.82, 0.16),
                           bevel: 0.07).sculpting(smooth: 0.04),

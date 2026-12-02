@@ -600,6 +600,22 @@ void main() {
         n = normalize(gt * m.x + gb * m.y + n * m.z);
     }
 #else
+    // Baked sculpts (`Material.bakedSurface`, flags.w < 0; EngineMeshBuild/MeshBuildBake.swift): the
+    // occlusion slot holds the full mesh's normal in this mesh's tangent space (RGB, the same frame
+    // as below) and its occlusion (A), read with the mesh's own UVs. That normal is the surface the
+    // look's normal map (triplanar or not) is then applied over.
+    bool baked = material.flags.w < -0.5;
+    vec4 bakedTexel = vec4(0.5, 0.5, 1.0, 1.0);
+    if (baked) {
+        bakedTexel = texture(sampler2D(occlusionMap, materialSampler), vUV);
+        vec3 t = vTangent.xyz - n * dot(n, vTangent.xyz);
+        if (dot(t, t) > 1e-12) {
+            t = normalize(t);
+            vec3 b = cross(n, t) * (vTangent.w < 0.0 ? -1.0 : 1.0);
+            n = normalize(t * (bakedTexel.x * 2.0 - 1.0) + b * (bakedTexel.y * 2.0 - 1.0) + n * (bakedTexel.z * 2.0 - 1.0));
+        }
+        if (triplanar) triN = normalize(transpose(mat3(vModel0, vModel1, vModel2)) * n);
+    }
     if (material.flags.y > 0.5 && triplanar) {
         n = triplanarSurfaceNormal();
     } else if (material.flags.y > 0.5) {
@@ -648,6 +664,11 @@ void main() {
 #else
     float ao = material.flags.w > 0.5 ? 1.0
         : 1.0 + material.surface.w * ((triplanar ? triplanarTexture(occlusionMap) : texture(sampler2D(occlusionMap, materialSampler), uv)).r - 1.0);
+    // Baked: the look's occlusion from its ORM (R of the metallic-roughness texture), times the baked one.
+    if (baked) {
+        ao = (1.0 + material.surface.w * ((triplanar ? triplanarTexture(metallicRoughnessMap)
+                                                     : texture(sampler2D(metallicRoughnessMap, materialSampler), uv)).r - 1.0)) * bakedTexel.a;
+    }
 #endif
     // Baked vertex occlusion (mesh builds, MeshBuildAO.swift): |tangent.w| below 1. Other meshes
     // have |w| = 1 (or 0 without tangents), which leaves ao as it is.
