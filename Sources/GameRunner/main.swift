@@ -14,7 +14,7 @@ import Foundation
 
 let usage = """
     Usage: GameRunner <target | module.dylib> [scene.json] [--package <folder>] [--no-build] [--backend metal|vulkan]
-           GameRunner <target | module.dylib> [scene.json] --server [--port 7777] [--host 0.0.0.0]
+           GameRunner <target | module.dylib> [scene.json] --server [--port 7777] [--host ::]
            GameRunner <target | module.dylib> [scene.json] --connect <host:port> [--headless]
            GameRunner <target | module.dylib> --check
            GameRunner <target | module.dylib | none> [scene.json] --playtest <file.playtest.json | folder> [--playtest …] [--report <out.json>]

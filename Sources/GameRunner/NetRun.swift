@@ -5,11 +5,11 @@ import Foundation
 
 // Networked runs (card 671, phase 6):
 //
-//   GameRunner SampleGame --server [--port 7777] [--host 0.0.0.0]
+//   GameRunner SampleGame --server [--port 7777] [--host ::]
 //       runs the game headless (no window, no GPU) as a UDP server: the module's systems (and
 //       physics, when the world has colliders) at 60 Hz, snapshots at 30 Hz, a line of stats
 //       per client every two seconds.
-//   GameRunner SampleGame --connect 127.0.0.1:7777 [--headless]
+//   GameRunner SampleGame --connect 127.0.0.1:7777 [--headless]   (or [::1]:7777, or a host name)
 //       a client: a window showing the replicated world, with the network stats in the debug
 //       overlay (` toggles it); --headless prints them instead.
 //
@@ -26,7 +26,7 @@ struct NetRunOptions {
     enum Replication: String { case auto, all, marked }
     var role: Role
     var port: UInt16 = 7777
-    var host = "0.0.0.0"
+    var host = "::" // dual-stack: IPv6 and IPv4 clients
     var headless = false
     var duration: Double?
     var replication = Replication.auto
@@ -123,8 +123,8 @@ enum NetRun {
     // MARK: Client
 
     static func makeClient(world: World, host: String, port: UInt16) throws -> NetClient {
-        let transport = try UDPTransport(host: "0.0.0.0", port: 0)
-        let server = try transport.peer(host: host == "localhost" ? "127.0.0.1" : host, port: port)
+        let transport = try UDPTransport.dualStack()
+        let server = try transport.peer(host: host, port: port)
         return NetClient(world: world, transport: transport, server: server)
     }
 
