@@ -195,7 +195,7 @@ package enum EditorBuilderRegistry {
     /// frame updates.
     package static let panelOrder = [
         EditorLayout.meshBuilder, EditorLayout.vfxBuilder, EditorLayout.soundBuilder, EditorLayout.postFXBuilder,
-        EditorLayout.dataTable, EditorLayout.visualScript, EditorLayout.terrainBuilder, EditorLayout.spriteBuilder,
+        EditorLayout.skyBuilder, EditorLayout.dataTable, EditorLayout.visualScript, EditorLayout.terrainBuilder, EditorLayout.spriteBuilder,
         EditorLayout.tilemapBuilder, EditorLayout.gridMapBuilder, EditorLayout.pathBuilder, EditorLayout.behaviorTree,
         EditorLayout.uiBuilder, EditorLayout.dialogueBuilder, EditorLayout.timeline, EditorLayout.animationGraph,
         EditorLayout.characterBuilder, EditorLayout.materialBuilder, EditorLayout.groomBuilder, EditorLayout.musicBuilder,
@@ -262,7 +262,34 @@ extension EditorApp {
 /// The builder tabs still in EditorCore.
 @MainActor
 enum EditorCoreBuilders {
-    static var modules: [EditorBuilderModule] { [sound, postFX, dataTable] }
+    static var modules: [EditorBuilderModule] { [sound, postFX, sky, dataTable] }
+
+    static var sky: EditorBuilderModule {
+        EditorBuilderModule(panelID: EditorLayout.skyBuilder, title: "Sky", passesPointerThrough: true, commands: EditorSkyCommands.all,
+                            asset: EditorBuilderAsset(isFile: { $0.isSkyFile($1) }, newTitle: "New Sky", newCommand: SkyNewCommand.id,
+                                                      create: { $0.run(SkyNewCommand.self, .init(folder: $1))?.asset },
+                                                      open: { $0.run(SkyOpenCommand.self, .init(asset: AssetReference($1))) }),
+                            inspector: { context in
+            let session = context.session, id = context.asset
+            guard session.isSkyFile(id) else { return nil }
+            let open = Button("Open in Sky Builder", role: .primary, name: "openSkyBuilder") { [unowned session] in
+                session.run(SkyOpenCommand.self, .init(asset: AssetReference(id)))
+            }
+            open.command = SkyOpenCommand.id.rawValue
+            open.tooltip = "Edit this sky in the Sky tab (or double-click it in the Assets panel)"
+            return [HStack(spacing: 6, [open, Spacer()]),
+                    context.note("A physically based sky with clouds and tints by hour. Use it with sky.assign, SceneEnvironment.skyProfile or a SkyVolume.")]
+        }) { app in
+            let workspace = SkyWorkspace(session: app.session)
+            return .viewport(workspace, app: app) { [unowned app, unowned workspace] in
+                app.session.onOpenSky = { [unowned app] id, hour in
+                    guard workspace.open(id) else { return }
+                    if let hour { workspace.setHour(hour) }
+                    app.showBuilderPanel(EditorLayout.skyBuilder)
+                }
+            }
+        }
+    }
 
     static var sound: EditorBuilderModule {
         EditorBuilderModule(panelID: EditorLayout.soundBuilder, title: "Sound Builder", commands: EditorSoundBuildCommands.all,

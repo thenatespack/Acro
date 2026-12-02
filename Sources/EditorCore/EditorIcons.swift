@@ -23,6 +23,8 @@ public enum EditorIcons {
         SceneEnvironment.componentName: "globe",
         PostProcessSettings.componentName: "aperture",
         PostFXVolume.componentName: "aperture",
+        SkyVolume.componentName: "cloud-sun",
+        TimeOfDay.componentName: "sun-moon",
         PlanarReflection.componentName: "reflection",
         ReflectionProbe.componentName: "reflection-probe",
         IrradianceVolume.componentName: "irradiance-volume",
@@ -324,6 +326,8 @@ public enum EditorIcons {
         if world.has(SceneEnvironment.self, for: entity) { return (.environment, SceneEnvironment.componentName) }
         if world.has(PostProcessSettings.self, for: entity) { return (.postProcess, PostProcessSettings.componentName) }
         if world.has(PostFXVolume.self, for: entity) { return (.postProcess, PostFXVolume.componentName) }
+        if world.has(SkyVolume.self, for: entity) { return (.environment, SkyVolume.componentName) }
+        if world.has(TimeOfDay.self, for: entity) { return (.environment, TimeOfDay.componentName) }
         if world.has(PlanarReflection.self, for: entity) { return (.postProcess, PlanarReflection.componentName) }
         if world.has(ReflectionProbe.self, for: entity) { return (.postProcess, ReflectionProbe.componentName) }
         if world.has(IrradianceVolume.self, for: entity) { return (.postProcess, IrradianceVolume.componentName) }
@@ -410,6 +414,7 @@ public enum EditorIcons {
         case "material": return .material
         case "groom": return .material
         case "postfx": return .material
+        case "sky": return .material
         case "prefab": return .prefab
         case "scene": return .scene
         case "wav", "ogg", "mp3", "flac", "sfx", "music": return .audio
@@ -471,6 +476,7 @@ public enum EditorIcons {
         EditorLayout.vfxBuilder: "sparkles",
         EditorLayout.soundBuilder: "volume-2",
         EditorLayout.postFXBuilder: "aperture",
+        EditorLayout.skyBuilder: "cloud-sun",
         EditorLayout.dataTable: "layout-grid",
         EditorLayout.terrainBuilder: "layers",
         EditorLayout.spriteBuilder: "palette",

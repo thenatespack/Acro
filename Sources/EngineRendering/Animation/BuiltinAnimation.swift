@@ -31,7 +31,7 @@ public struct Spin: Component, Equatable, Sendable {
 
 extension World {
     /// Registers the data-driven animation systems: `Spin`, `FieldAnimator`, `LightFlicker`
-    /// (all in `.update`), `CameraPath` (`.lateUpdate`, after gameplay moved its targets) and
+    /// (all in `.update`), `TimeOfDay` (the "timeOfDay" system), `CameraPath` (`.lateUpdate`, after gameplay moved its targets) and
     /// `TilemapMotion` (`.lateUpdate`, after the camera moved: placed tilemaps' parallax and tiles).
     /// They need no game module, so every host that runs a scene's systems calls this: the
     /// editor's play mode (`addEditorSystems`), `GamePlayer` (built games) and `GameRunner`.
@@ -49,5 +49,7 @@ extension World {
         addSystem("builtin.lightFlicker", stage: .update) { world in world.runLightFlickers() }
         addSystem("builtin.cameraPath", stage: .lateUpdate) { world in world.runCameraPaths() }
         addSystem("builtin.tilemapMotion", stage: .lateUpdate) { world in world.runTilemapMotion() }
+        // The world's clock (`TimeOfDay`), which moves the sun and the sky.
+        addTimeOfDaySystem()
     }
 }

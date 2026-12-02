@@ -99,6 +99,7 @@ extension DemoScene {
     PostScene.self,
     SpritesScene.self,
     SkyScene.self,
+    AtmosphereScene.self,
     PhysicsScene.self,
     Audio3DScene.self,
     CharacterScene.self,

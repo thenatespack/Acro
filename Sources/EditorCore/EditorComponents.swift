@@ -61,6 +61,9 @@ public enum EditorComponentCatalog {
         register(SceneEnvironment.self) { SceneEnvironment() }
         register(PostProcessSettings.self) { PostProcessSettings() }
         register(PostFXVolume.self) { PostFXVolume() }
+        ComponentRegistry.register(SkyVolume.self, TimeOfDay.self)
+        register(SkyVolume.self) { SkyVolume(profile: "preset:pale") }
+        register(TimeOfDay.self) { TimeOfDay() }
         register(PlanarReflection.self) { PlanarReflection() }
         register(ReflectionProbe.self) { ReflectionProbe() }
         register(IrradianceVolume.self) { IrradianceVolume() }
