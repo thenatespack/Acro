@@ -2496,7 +2496,7 @@ Not done:
   loot code (`Health.removeAfter` / spawners do that).
 - Need is refused only by the item's `classes` (not level or armor type). Roll values come from the
   server's `world.loot.random`, not shown as verifiable rolls.
-- Quest drops use the `world.loot.hasQuest` hook: nothing fills it until item 12 (quests) does.
+- Quest drops use the `world.loot.hasQuest` hook, which quests (item 12) fill when the game hasn't.
 - One currency (`Inventory.money`, the smallest coin; display as gold / silver / copper is the
   game's). Vendor stock and buyback lists live in memory (`world.vendors`): a server restart
   restocks everything and forgets buyback; item 14 will persist them. Money split among a group is
@@ -2508,6 +2508,66 @@ Not done:
   discounts, faction requirements and "sold out for you" per-player stock aren't modelled.
 - No game-module or `GameRunner --server` hook creates `NetLootServer` / `NetVendorServer` (as with
   inventories and abilities); games construct them next to `NetInventoryServer`.
+
+### Quests, objectives and per-player phasing (`.quest`, `Phase`, ACRO_NEEDS item 12)
+
+`.quest` files (`QuestImporter`; every key optional): id (else the file name), texts, giver and
+turn-in NPCs by name or tag, a dialogue link, objectives (kill, collect, gather, interact, deliver,
+escort, reach, use item, custom event; optional ones, group credit), prerequisites (quests, level,
+classes, factions, flags, a stat formula), chains (`next`, `autoAcceptNext`), repeatable and daily,
+rewards (xp to a pool or base stat, money, items, a choice of items, reputation as
+`reputation.<faction>` base stats, a `.loot` roll, flags). Warnings at import and in tools for
+impossible counts, objectives missing what they need, unparsable formulas, unknown items, files and
+quests, duplicate ids, a dialogue without quest event nodes. Per-player `PlayerQuests` records by
+`Inventory.owner` through a `QuestStore` (`MemoryQuestStore`, `SaveGameQuestStore`), one commit per
+change; log limit 25. World API `acceptQuest`, `abandonQuest`, `shareQuest`, `turnInQuest`
+(dry-run inventory edit, record commit, then the edit; rolled back if it fails), `questStatus`,
+`questEvent`, `setQuestFlag`, `creditKill`, `creditInteraction`, `deliverQuestItems`; the "quests"
+system credits kills (`mobs.onDeath` tapper, else the killing `Health` hit, shared with `LootGroup`
+members within 100 m), item uses, collected items, places and escorts, and fills loot's `hasQuest`
+/ `hasFlag`. `Phase` components (quest state, flag, stat formula) and `world.isVisible(entity,
+toPlayer:)`, used by interaction, targeting, tab-targeting, unit casts, mob aggro, looting and
+quest NPCs. `QuestDialogueBridge` (dialogue events `quest.accept` / `turnIn` / `abandon` / `share` /
+`event`, variables `quest.<id>`). Networking: `NetQuestServer` / `NetQuestClient` (`QuestRequest`,
+`QuestReply`, owner-only `QuestLogUpdate`, `QuestOffer`). Tools `quest.new`, `.get`, `.set`,
+`.edit`, `.open`, `.preview`, `.examples`, `.state`; an Inspector section with a preview. See
+docs/Gameplay.md. Tests: `QuestTests` (format and warnings, requirements, log limit, kill credit
+through both paths and to the group, collect / choice / reputation turn-in, full bags, stores and
+outages, quest drops, every other objective type, dailies, phasing across interaction, targeting,
+casting and aggro, dialogue actions), `QuestToolsTests` (the chain made over MCP and checked by the
+tools; play-mode `quest.state`; the networked chain with phasing over a lossy link).
+
+Not done:
+- **Relevance:** phased entities are still replicated to every client: per-client relevance is
+  item 2, which must call `world.isVisible(entity, toPlayer:)` (documented in Gameplay.md). Until
+  it lands the server ignores phased entities for out-of-phase players, but their clients receive
+  them if they are `Replicated`.
+- No quest tab or form: `quest.open` shows the Inspector section (summary, outline, warnings,
+  preview); edits go through `quest.edit` or JSON. No quest log, tracker, quest markers ("!" / "?"
+  over NPCs) or reward-choice `.ui` for players (HUD kit, item 27); no Visual Script nodes (code
+  calls `world.questEvent`).
+- No agent playtest of the networked chain: playtest files can't call tools or drive editor network
+  play, which has no typed messages; the chain runs as `QuestToolsTests` instead, and agents can use
+  `quest.state` in a play session.
+- Interactions aren't networked on their own: clients credit interact / gather / deliver objectives
+  with `QuestRequest` op `interact` (range and phase checked), and doors or containers used over the
+  network don't credit anything.
+- Escort moves nothing: the game (a behavior tree, a `PathFollower`) walks the NPC; the quest only
+  watches it. No timed quests, no failure for other reasons, no "fail when you leave the area".
+- Group credit and sharing use the minimal `LootGroup` (item 18 owns groups). Kill credit goes to
+  group members near the corpse even if dead; a raid's credit rules aren't modelled.
+- XP is a number on a pool or base stat: no levels or level-up. Reputation is a placeholder base
+  stat per faction: no standings, discounts or gating beyond `requires`. Attribute changes aren't
+  in the quest store (item 14 persists characters).
+- Turn-in commits the quest store and the inventory store separately (dry run, record, edit,
+  rollback on failure): a crash between the two can leave a quest turned in without its rewards.
+  One database transaction (item 14) fixes it.
+- Matching NPCs by name or tag is a scan of `Name` / `Tag` components (no index; fine for a zone,
+  slow for a continent). Kill objectives match spawner prefabs only for mobs the "mobs" system runs.
+- Quest NPC validation (item 33) checks the open scene and project prefabs in `quest.preview`, not
+  every scene; quest hubs aren't validated as a set.
+- Area effects (AoE abilities, chained effects) still hit out-of-phase units; only unit-targeted
+  casts check phase. Vendors don't check phase.
 
 ## Follow-ups
 

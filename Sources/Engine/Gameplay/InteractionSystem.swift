@@ -127,6 +127,8 @@ public final class InteractionSystem {
         view = length(view) > 1e-6 ? normalize(view) : Vec3(0, 0, -1)
         var candidates: [(Entity, Interactable)] = []
         world.query(Interactable.self) { e, i in if i.enabled, e != interactor { candidates.append((e, i)) } }
+        // Out of the interactor's phase (Phase, ACRO_NEEDS 12): not there for it.
+        candidates.removeAll { !world.isVisible($0.0, toPlayer: interactor) }
         var best: (entity: Entity, score: Float, distance: Float)?
         for (entity, interactable) in candidates {
             if world.isAncestor(interactor, of: entity) { continue }
@@ -153,7 +155,8 @@ public final class InteractionSystem {
     /// container or pickup behavior and logs the use. Returns nil when it can't be used.
     @discardableResult
     public func interact(_ interactor: Entity, with target: Entity, in world: World) -> InteractEvent? {
-        guard world.isAlive(target), let interactable = world.get(Interactable.self, for: target), interactable.enabled else { return nil }
+        guard world.isAlive(target), let interactable = world.get(Interactable.self, for: target), interactable.enabled,
+              world.isVisible(target, toPlayer: interactor) else { return nil }
         let verb = Self.verb(for: target, interactor: interactor, in: world)
         var result = "used"
         if var door = world.get(Door.self, for: target) {
@@ -201,6 +204,8 @@ public final class InteractionSystem {
         let event = InteractEvent(sequence: lastSequence, interactor: interactor, target: target, action: interactable.action, verb: verb, result: result)
         events.append(event)
         if events.count > 128 { events.removeFirst(events.count - 128) }
+        // Quest interact, gather and deliver objectives (ACRO_NEEDS 12).
+        world.creditInteraction(target, by: interactor)
         if result == "picked up" {
             unhighlight(target, in: world)
             world.despawn(target)
