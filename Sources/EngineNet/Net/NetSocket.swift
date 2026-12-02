@@ -328,6 +328,15 @@ final class NetSocket {
     #endif
     #endif
 
+    /// Sleeps the calling thread (a drain loop between polls).
+    static func pause(milliseconds: Int) {
+        #if os(Windows)
+        Sleep(DWORD(milliseconds))
+        #else
+        usleep(UInt32(milliseconds * 1000))
+        #endif
+    }
+
     // MARK: Datagrams
 
     /// Sends one datagram; false when the system refused it (full buffer, unreachable).

@@ -357,6 +357,14 @@ private struct TestProject {
         #expect(options.width == 640 && options.height == 360)
         #expect(throws: GamePlayerError.self) { try GamePlayer.Options.parse(["--size", "big"]) }
         #expect(throws: GamePlayerError.self) { try GamePlayer.Options.parse(["--nope"]) }
+        // Joining a dedicated server (NetPlayerGame).
+        let client = try GamePlayer.Options.parse(["--connect", "wss://play.example.com:7778", "--bot", "--insecure"])
+        #expect(client.connect == "wss://play.example.com:7778" && client.bot && client.insecure && !client.offline)
+        #expect(try GamePlayer.Options.parse(["--offline"]).offline)
+        #expect(throws: GamePlayerError.self) { try GamePlayer.Options.parse(["--connect", "nohost"]) }
+        #expect(ProjectRuntimeSettings(network: .init(serverURL: "wss://h:7778")).validationError() == nil)
+        #expect(ProjectRuntimeSettings(network: .init(serverURL: "nonsense")).validationError() != nil)
+        #expect(ProjectRuntimeSettings(network: .init(serverURL: "")).isEmpty)
         #expect(try GamePlayer.findPack(explicit: "/x/y.pack").path == "/x/y.pack")
         // A module's entry point, called the way a statically linked one is.
         let module = try GamePlayer.register { raw in

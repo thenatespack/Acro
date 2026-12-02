@@ -310,7 +310,7 @@ public enum SettingsSetProjectCommand: EditorCommand {
         public var game: GameModuleSettings?
         /// Replaces the `build` section (Build Game's scenes, include, name, output, textureFamily, textures, enginePackage).
         public var build: GameBuildSettings?
-        /// Replaces the `runtime` section: `window` (title, width, height, vsync, quality, showDebugOverlay, renderResolution, upscaler, upscalerSharpness, msaa, backend, minWidth, minHeight, allowLargerThanScreen) and `physics` (gravity, gravity2D, fixedTimestep).
+        /// Replaces the `runtime` section: `window` (title, width, height, vsync, quality, showDebugOverlay, renderResolution, upscaler, upscalerSharpness, msaa, backend, minWidth, minHeight, allowLargerThanScreen), `physics` (gravity, gravity2D, fixedTimestep) and `network` (serverURL: the dedicated server exported games join, ws://host:7778, wss://… or host:7777).
         public var runtime: ProjectRuntimeSettings?
         /// Sections to remove: "game", "build", "runtime".
         public var clear: [String]?
@@ -335,7 +335,9 @@ public enum SettingsSetProjectCommand: EditorCommand {
         performance|ultraperformance|<factor>x, upscaler bilinear|fsr1|metalfx|metalfx-temporal|taau|fsr3, \
         upscalerSharpness 0-4 stops, msaa 1|2|4|8, backend metal|vulkan, minWidth, minHeight, allowLargerThanScreen) \
         applies to exported games; `runtime.physics` (gravity [x,y,z], \
-        gravity2D [x,y], fixedTimestep in seconds) applies in play mode and exported games. AI clients can't change \
+        gravity2D [x,y], fixedTimestep in seconds) applies in play mode and exported games; `runtime.network.serverURL` \
+        (ws://host:7778, wss://host:7778 or host:7777) makes exported games join that dedicated server as clients \
+        (web builds need ws:// or wss://). AI clients can't change \
         `game`, `build.enginePackage` or `build.output` (they decide what code runs and where files go): change those \
         in the editor. Not while playing.
         """

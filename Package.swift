@@ -201,7 +201,7 @@ let wasmSpikeTargets: [Target] = wasmBuild
                          path: "Spikes/WebInputSmoke", exclude: ["index.html", "smoke.mjs"], swiftSettings: wasmFoundationSettings),
        // Browser client of the NetZone transport check (see Spikes/WebNetClient/main.swift).
        .executableTarget(name: "WebNetClient", dependencies: ["NetZoneKit", "EngineNet"] + webDependencies,
-                         path: "Spikes/WebNetClient", exclude: ["index.html", "check.mjs"], swiftSettings: wasmFoundationSettings),
+                         path: "Spikes/WebNetClient", exclude: ["index.html", "check.mjs", "game-check.mjs"], swiftSettings: wasmFoundationSettings),
        // WebGPU backend smoke test: renders frames in a browser (see Spikes/WebGPUSmoke/main.swift).
        .executableTarget(name: "WebGPUSmoke", dependencies: ["EngineRendering", "EngineMeshBuild", "EngineUI", "EngineBackends"] + webDependencies,
                          path: "Spikes/WebGPUSmoke", exclude: ["web"], swiftSettings: wasmFoundationSettings)]
