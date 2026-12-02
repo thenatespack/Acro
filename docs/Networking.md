@@ -586,6 +586,12 @@ Abilities use them (EngineNet/Net/AbilityNet.swift, [Gameplay.md](Gameplay.md#ne
 `CastBarEvent`, `AuraEvent`, `CooldownEvent` and `CombatLogEvent`; `NetAbilityClient` predicts
 the cast start and global cooldown at the press and rolls back casts the server refuses.
 
+Inventories use them too (EngineNet/Net/InventoryNet.swift, [Gameplay.md](Gameplay.md#networking-1)):
+`NetInventoryServer` handles `InventoryRequest` (move, split, equip, unequip, destroy, use, sort,
+drop, loot; request numbers must increase, so replays are refused) and sends `InventoryReply` and,
+to the owner only, `InventoryUpdate` (changed slots or the whole inventory); `NetInventoryClient`
+keeps the mirror and predicts nothing.
+
 
 ## Phased plan (suggested cards)
 

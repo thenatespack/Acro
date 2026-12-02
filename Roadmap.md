@@ -106,6 +106,14 @@ Table and Visual Script.
   that attaches to character bones, crafting recipes, and pickups. Inventories save through
   `SaveGame`. Includes `items.*` MCP tools and Visual Script nodes. The default inventory UI is a
   `.ui` layout.
+- **Status (2026-12-02):** items, inventory and equipment done (ACRO_NEEDS 10, docs/Gameplay.md
+  "Items, inventory and equipment"): item tables (Data Table Builder, `item.newTable`), item
+  instances, bags in bag slots, stacking / splitting / merging / sorting, equipment stats through
+  `Attributes` and a basic `.meshbuild`-on-a-bone visual hook, loot and drops (`Loot`),
+  server-authoritative requests (`NetInventoryServer`), an `InventoryStore` with in-memory and
+  `SaveGame` stores, `inventory.*` tools. Still to do: crafting recipes, weight, Visual Script
+  nodes, the default inventory `.ui` layout, and `Pickup` / `Container` interactables granting
+  real items.
 
 ### 5C. Game UI and accessibility kit
 

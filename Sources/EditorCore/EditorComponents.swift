@@ -131,6 +131,10 @@ public enum EditorComponentCatalog {
         // Targeting (Gameplay/Targeting): a unit's selected targets; an NPC's threat table.
         register(Target.self) { Target() }
         register(Threat.self) { Threat() }
+        // Items (Gameplay/Items): a character's bags and equipment, what others see of it, items to loot.
+        register(Inventory.self) { Inventory() }
+        register(EquipmentVisuals.self) { EquipmentVisuals() }
+        register(Loot.self) { Loot() }
         ComponentRegistry.register(VisualScript.self)
         register(VisualScript.self) { VisualScript() }
         // Visual scripts list component fields from the same defaults Add Component uses.
