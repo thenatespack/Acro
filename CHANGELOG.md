@@ -4,6 +4,14 @@ Notable changes to Acro are listed here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+- `meshBuild.preview` close-ups: `focus` (a part name or a point [x, y, z]) frames that instead of the whole model, `zoom` magnifies every view, `parts` draws only those parts and their children, and `yaw` / `pitch` / `distance` place the perspective camera (with any of them and no `views`, the picture is that one view). `MeshBuildPreviewCamera`, `MeshBuildPreviewFocus`.
+- `meshBuild.viewCamera` sets the Mesh Builder tab's view camera absolutely (yaw, pitch, distance, focus on a part or point; optionally opening a file first) and returns it. `MeshBuilderWorkspace.setCamera`, `cameraAngles`.
+
+### Changed
+- The Mesh Builder preview and tab light: the key light shone from behind the model (so faces were lit at grazing angles, showing soft light blotches on smooth skin and long ear shadows down the jaw); it now comes from the front right, 50 degrees up, inside the studio's bigger key softbox, as a three-point lookdev setup (fill front left, rims behind and above, out of close-up backgrounds), dimmer in the studio so the softbox carries most of the key. Its shadow map is fitted to the model instead of cascades over 60 m. `MeshBuildPreviewEnvironment.spawnLights`, `fitShadows`, `towardKey`.
+- The Mesh Builder tab keeps each file's camera: opening a file again (after another one or after Close) brings back its view; only the first open frames the model.
+
 ## [0.45.1] - 2026-12-01
 
 ### Added

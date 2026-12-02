@@ -68,6 +68,13 @@ public final class MeshBuilderWorkspace {
     /// The part last agreed on by the form and the view's selection.
     private var syncedPart: String?
     private var needsFraming = false
+    /// The view each file was last shown with (restored when it is opened again).
+    private var cameras: [AssetID: EditorCamera] = [:]
+    /// The tab of each session, for `meshBuild.viewCamera`.
+    nonisolated(unsafe) private static var workspaces: [ObjectIdentifier: WeakWorkspace] = [:]
+    private struct WeakWorkspace { weak var workspace: MeshBuilderWorkspace? }
+    /// The Mesh Builder tab showing `session`'s files (nil: no window).
+    static func of(_ session: EditorSession) -> MeshBuilderWorkspace? { workspaces[ObjectIdentifier(session)]?.workspace }
 
     private var renderer: SceneRenderer?
     /// Seconds the tab has been shown: plants sway by it (`SceneRenderer.windClock`) even while
@@ -89,14 +96,52 @@ public final class MeshBuilderWorkspace {
     public init(session: EditorSession) {
         self.session = session
         undo = UndoStack(world: world)
-        world.spawn(Transform(rotation: Quat(eulerDegrees: Vec3(-55, 35, 0))), Name("Light"),
-                    DirectionalLight(intensity: 2.2, castsShadows: true))
+        MeshBuildPreviewEnvironment.studio.spawnLights(in: world)
         world.spawn(Name("Environment"), MeshBuildPreviewEnvironment.studio.sceneEnvironment)
         world.addBuiltinAnimationSystems()
         view = VStack(spacing: 0, name: "meshBuilderWorkspace")
         handleTool.workspace = self
         layOutChrome()
         showEmpty()
+        Self.workspaces[ObjectIdentifier(session)] = WeakWorkspace(workspace: self)
+    }
+
+    // MARK: Camera
+
+    /// The view camera in `meshBuild.preview`'s terms: yaw degrees around the model (0 from the
+    /// front at -Z, 90 from the right at +X), pitch degrees above, distance from the pivot.
+    public var cameraAngles: (yaw: Float, pitch: Float, distance: Float, pivot: Vec3) {
+        let c = viewport.camera
+        var yaw = (Float.pi - c.yaw) * 180 / .pi
+        yaw = (yaw + 180).truncatingRemainder(dividingBy: 360)
+        if yaw < 0 { yaw += 360 }
+        return (yaw - 180, c.pitch * 180 / .pi, c.distance, c.pivot)
+    }
+
+    /// Sets the view camera (`meshBuild.viewCamera`): what isn't given stays. `focus` puts the
+    /// pivot on a part's center (framing it unless `distance` is given) or on a point. Throws for
+    /// an unknown part.
+    public func setCamera(yaw: Float?, pitch: Float?, distance: Float?, focus: MeshBuildPreviewFocus?) throws {
+        if let asset, let assets = session.assets, assets.revision(of: asset) != shownRevision { rebuildModel() }
+        if needsFraming, !partEntities.isEmpty { frameModel() }  // a file just opened: start from its framing
+        var camera = viewport.camera
+        switch focus {
+        case .part(let name)?:
+            let owner = builder?.build.gatheringSculpts().sculptOf[name] ?? name
+            guard let box = modelBox(only: name) ?? modelBox(only: owner) else {
+                throw CommandError.failed("No part named \(name) with a mesh in the Mesh Builder view (parts: \(partEntities.keys.sorted().joined(separator: ", ")))")
+            }
+            camera.frame(Bounds(center: (box.lo + box.hi) / 2, halfExtent: pointwiseMax((box.hi - box.lo) / 2, Vec3(repeating: 0.01))))
+        case .point(let p)?:
+            camera.pivot = p
+        case nil:
+            break
+        }
+        if let yaw { camera.yaw = Float.pi - yaw * .pi / 180 }
+        if let pitch { camera.pitch = min(max(pitch * .pi / 180, -EditorCamera.pitchLimit), EditorCamera.pitchLimit) }
+        if let distance { camera.distance = min(max(distance, EditorCamera.distanceRange.lowerBound), EditorCamera.distanceRange.upperBound) }
+        viewport.camera = camera
+        needsFraming = false
     }
 
     // MARK: Opening
@@ -106,12 +151,19 @@ public final class MeshBuilderWorkspace {
     public func open(_ id: AssetID) -> Bool {
         guard session.isMeshBuildFile(id), let builder = MeshBuilderView(session: session, asset: id, showsTitle: false) else { return false }
         if asset != id {
+            // Each file keeps its own view: reopened, it comes back as it was left.
+            if let asset { cameras[asset] = viewport.camera }
             asset = id
             self.builder = builder
             selection.clear()
             syncedPart = nil
             shownRevision = -1
-            needsFraming = true
+            if let saved = cameras[id] {
+                viewport.camera = saved
+                needsFraming = false
+            } else {
+                needsFraming = true
+            }
             sidebar.removeAllChildren()
             sidebar.addChild(builder.view)
         }
@@ -122,6 +174,7 @@ public final class MeshBuilderWorkspace {
 
     /// Closes the file (the panel shows how to open one).
     public func close() {
+        if let asset { cameras[asset] = viewport.camera }
         asset = nil
         builder = nil
         if let root { world.despawn(root) }
@@ -362,6 +415,7 @@ public final class MeshBuilderWorkspace {
             }
         }
         world.propagateTransforms()
+        if let box = modelBox() { MeshBuildPreviewEnvironment.fitShadows(in: world, lo: box.lo, hi: box.hi) }
         selection.set(syncedPart.flatMap { partEntities[$0] }.flatMap { world.ensureID(of: $0) }.map { [$0] } ?? [])
     }
 
@@ -455,16 +509,21 @@ public final class MeshBuilderWorkspace {
 
     /// Fits the camera to the model.
     public func frameModel() {
+        guard let (lo, hi) = modelBox() else { return }
+        viewport.frame(Bounds(center: (lo + hi) / 2, halfExtent: pointwiseMax((hi - lo) / 2, Vec3(repeating: 0.1))))
+    }
+
+    /// The box of the shown parts (`only`: just that part's), nil when nothing has a mesh.
+    func modelBox(only part: String? = nil) -> (lo: Vec3, hi: Vec3)? {
         var lo = Vec3(repeating: .infinity), hi = Vec3(repeating: -.infinity)
-        for entity in partEntities.values {
+        for (name, entity) in partEntities where part == nil || name == part {
             guard let renderer = world.get(MeshRenderer.self, for: entity), let bounds = meshBounds(renderer.mesh) else { continue }
             let matrix = world.get(GlobalTransform.self, for: entity)?.matrix ?? world.worldMatrix(of: entity)
             let b = bounds.transformed(by: matrix)
             lo = pointwiseMin(lo, b.center - b.halfExtent)
             hi = pointwiseMax(hi, b.center + b.halfExtent)
         }
-        guard lo.x <= hi.x else { return }
-        viewport.frame(Bounds(center: (lo + hi) / 2, halfExtent: pointwiseMax((hi - lo) / 2, Vec3(repeating: 0.1))))
+        return lo.x <= hi.x ? (lo, hi) : nil
     }
 
     // MARK: Handles and the profile panel
@@ -564,7 +623,7 @@ public enum MeshBuildOpenCommand: EditorCommand {
 
     public static let id: CommandID = "meshBuild.open"
     public static let title = "Open in Mesh Builder"
-    public static let doc = "Opens a .meshbuild file in the editor's Mesh Builder tab (a viewport showing just the model, with gizmos to place parts, live animation preview and the parts form) and brings the tab to the front. view.screenshot {source: \"panel\", panel: \"meshBuilder\"} shows it."
+    public static let doc = "Opens a .meshbuild file in the editor's Mesh Builder tab (a viewport showing just the model, with gizmos to place parts, live animation preview and the parts form) and brings the tab to the front. view.screenshot {source: \"panel\", panel: \"meshBuilder\"} shows it. The first open frames the model; opening a file again (also after another one) keeps the view it was left with. meshBuild.viewCamera sets the view's camera."
     public static let isIdempotent = true
     public static func isAvailable(in session: EditorSession) -> Bool { hasProject(session) }
     public static func unavailableReason(in session: EditorSession) -> String? { noProjectReason }
@@ -573,5 +632,63 @@ public enum MeshBuildOpenCommand: EditorCommand {
         session.openMeshBuild = id
         session.onOpenMeshBuild?(id)
         return PathResult(path: session.assets?.path(of: id) ?? "")
+    }
+}
+
+public enum MeshBuildViewCameraCommand: EditorCommand {
+    public struct Arguments: Codable, Equatable, Sendable {
+        /// Opens this file first (as meshBuild.open); default: the file open in the tab.
+        public var asset: AssetReference?
+        public var path: String?
+        /// Degrees around the model: 0 looks at its front (from -Z), 90 from its right (+X).
+        public var yaw: Float?
+        /// Degrees above the horizontal (negative: from below).
+        public var pitch: Float?
+        /// Meters from the pivot.
+        public var distance: Float?
+        /// A part (the pivot on its center, framed unless `distance` is given) or a point [x, y, z].
+        public var focus: MeshBuildPreviewFocus?
+
+        public init(asset: AssetReference? = nil, path: String? = nil, yaw: Float? = nil, pitch: Float? = nil, distance: Float? = nil,
+                    focus: MeshBuildPreviewFocus? = nil) {
+            self.asset = asset
+            self.path = path
+            self.yaw = yaw
+            self.pitch = pitch
+            self.distance = distance
+            self.focus = focus
+        }
+    }
+
+    public struct Result: Codable, Equatable, Sendable {
+        public var path: String
+        public var yaw: Float
+        public var pitch: Float
+        public var distance: Float
+        public var pivot: Vec3
+        public var eye: Vec3
+    }
+
+    public static let id: CommandID = "meshBuild.viewCamera"
+    public static let title = "Set Mesh Builder Camera"
+    public static let doc = "Sets the Mesh Builder tab's view camera absolutely, in meshBuild.preview's terms: `yaw` degrees around the model (0 looks at its front from -Z, 90 from its right +X, 180 the back), `pitch` degrees above (negative from below), `distance` meters from the pivot, `focus` a part name (the pivot on its center, framed to fit unless `distance` is given) or a point [x, y, z]. What isn't given stays; no arguments just returns the camera. `path` / `asset` opens that file first (as meshBuild.open). Each file keeps its own view: opening a file again (also after another one) brings back the camera it was left with; the first open frames the model. Returns the camera (yaw, pitch, distance, pivot, eye). Then view.screenshot {source: \"panel\", panel: \"meshBuilder\"} shows it. Needs the editor window."
+    public static let isIdempotent = true
+    public static func isAvailable(in session: EditorSession) -> Bool { hasProject(session) }
+    public static func unavailableReason(in session: EditorSession) -> String? { noProjectReason }
+
+    public static func run(_ arguments: Arguments, in session: EditorSession) throws -> Result {
+        if arguments.asset != nil || arguments.path != nil {
+            _ = try MeshBuildOpenCommand.run(MeshBuildOpenCommand.Arguments(asset: arguments.asset, path: arguments.path), in: session)
+        }
+        guard let workspace = MeshBuilderWorkspace.of(session) else {
+            throw CommandError.failed("\(title): the Mesh Builder tab needs the editor window (the editor is running headless)")
+        }
+        guard let asset = workspace.asset else {
+            throw CommandError.failed("\(title): no file is open in the Mesh Builder (pass `path`, or call meshBuild.open first)")
+        }
+        try workspace.setCamera(yaw: arguments.yaw, pitch: arguments.pitch, distance: arguments.distance, focus: arguments.focus)
+        let angles = workspace.cameraAngles
+        return Result(path: session.assets?.path(of: asset) ?? "", yaw: angles.yaw, pitch: angles.pitch, distance: angles.distance,
+                      pivot: angles.pivot, eye: workspace.viewport.camera.eye)
     }
 }
