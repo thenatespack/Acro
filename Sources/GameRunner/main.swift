@@ -3,6 +3,11 @@ import Foundation
 #if canImport(EngineDB)
 import EngineDB
 #endif
+#if canImport(AcroBotKit)
+import AcroBotKit
+/// `--load-world`: serve the load-test world (AcroBotKit/LoadTestWorld.swift) instead of a scene.
+var loadWorldOptions: LoadTestWorldOptions?
+#endif
 
 // Runs a game module standalone, the way the editor's play mode runs it:
 // `swift run GameRunner SampleGame [scene.json]` builds the SampleGame target, links it into a
@@ -37,6 +42,8 @@ let usage = """
            GameRunner world run | seed | verify --world <world.json> …   (a multi-zone world's service: docs/Server.md "Multi-zone worlds")
            GameRunner <target> [scene.json] --server --world <world.json> --zone <id> …   (one zone server of it)
            GameRunner <target> [scene.json] --zone-bot --world-service <url> --owner <key> --name <name> [bot options]   (ZoneRun.swift)
+           GameRunner none --server --avatars --load-world [--load-camps 16] [--load-per-camp 10] [--load-map 600] [--load-hubs 150] …
+                      (the load-test world for AcroBots: docs/Server.md "Load testing")
            GameRunner --version
     """
 
@@ -151,6 +158,14 @@ while !arguments.isEmpty {
     case "--zone-bot":
         zoneBotArguments = arguments
         arguments = []
+    #if canImport(AcroBotKit)
+    case "--load-world":
+        loadWorldOptions = loadWorldOptions ?? LoadTestWorldOptions()
+    case "--load-camps", "--load-per-camp", "--load-map", "--load-hubs", "--load-seed":
+        var options = loadWorldOptions ?? LoadTestWorldOptions()
+        _ = options.apply(flag: argument) { value(argument) }
+        loadWorldOptions = options
+    #endif
     case "--host":
         host = value("--host")
     case "--bot":
