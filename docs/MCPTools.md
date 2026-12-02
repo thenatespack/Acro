@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 390 tools.
+named by its id (see README › Use the editor › AI control). 391 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -52,7 +52,7 @@ optional arguments.
 | `mob` | [`mob.get`](#mobget) |
 | `music` | [`music.edit`](#musicedit), [`music.exportMidi`](#musicexportmidi), [`music.exportWav`](#musicexportwav), [`music.generate`](#musicgenerate), [`music.get`](#musicget), [`music.importMidi`](#musicimportmidi), [`music.importSfz`](#musicimportsfz), [`music.importSoundFont`](#musicimportsoundfont), [`music.instruments`](#musicinstruments), [`music.new`](#musicnew), [`music.open`](#musicopen), [`music.play`](#musicplay), [`music.set`](#musicset), [`music.suggestChords`](#musicsuggestchords), [`music.useInstrument`](#musicuseinstrument) |
 | `navigation` | [`navigation.bake`](#navigationbake), [`navigation.overlay`](#navigationoverlay), [`navigation.query`](#navigationquery) |
-| `net` | [`net.overlay`](#netoverlay), [`net.setConditions`](#netsetconditions), [`net.start`](#netstart), [`net.stats`](#netstats), [`net.stop`](#netstop), [`net.view`](#netview) |
+| `net` | [`net.overlay`](#netoverlay), [`net.relevance`](#netrelevance), [`net.setConditions`](#netsetconditions), [`net.start`](#netstart), [`net.stats`](#netstats), [`net.stop`](#netstop), [`net.view`](#netview) |
 | `panel` | [`panel.close`](#panelclose), [`panel.dock`](#paneldock), [`panel.focus`](#panelfocus), [`panel.list`](#panellist), [`panel.open`](#panelopen), [`panel.popOut`](#panelpopout) |
 | `path` | [`path.edit`](#pathedit), [`path.flattenTerrain`](#pathflattenterrain), [`path.get`](#pathget), [`path.new`](#pathnew), [`path.open`](#pathopen), [`path.sample`](#pathsample), [`path.set`](#pathset) |
 | `physics` | [`physics.materialAt`](#physicsmaterialat) |
@@ -4384,6 +4384,28 @@ Result:
 - `replicatesAll`: boolean
 - `view`: string
 
+### `net.relevance`
+
+**Client Relevance**
+
+What `client` gets during network play (the network debugger): each entity in its view, closest first, with its name, distance from the viewpoint (m), why it is relevant ("radius", "always", "own", "relevantTo", "parent"; "everything" without interest management), the components it receives (owner-only ones only for the owner), its update interval by distance band and whether the client acknowledged it; plus the client's relevance stats (relevant count, spawns and despawns, entities dropped by the bandwidth budget or held by their band, snapshot bytes per second by component). `viewpoint` [x, y, z] moves the client's viewpoint (it follows the scene's camera otherwise). Turn interest management on with net.start {relevanceRadius}.
+
+Arguments:
+
+- `client`: integer
+- `limit?`: integer
+- `viewpoint?`: [number]
+
+Result:
+
+- `client`: integer
+- `entities`: [{acknowledged: boolean, components: [string], distance?: number, id: string, name?: string, reason: string, updateInterval: number}]
+- `radius?`: number
+- `relevance`: boolean
+- `stats`: {bytesByComponent: object, bytesPerSecondByComponent: object, droppedByBudget: integer, entered: integer, heldByRate: integer, lastDroppedByBudget: integer, left: integer, relevantEntities: integer}
+- `truncated`: boolean
+- `viewpoint?`: [number]
+
 ### `net.setConditions`
 
 **Set Network Conditions** · _idempotent_
@@ -4411,15 +4433,17 @@ Result:
 
 **Play with Clients**
 
-Plays the scene as a server with `clients` client worlds (1-8, default 2) in this process, on a simulated network (`latencyMs` one way, `jitterMs`, `loss` and `duplicate` fractions; default perfect). Starts play mode if needed; each client loaded the scene as play started, so entities are matched by id, and what the server does reaches them as snapshots (30 Hz, interpolated 100 ms behind). Clients only display: systems, physics and input run on the server. `replicate`: "marked" sends entities with a Replicated component; "all" gives every entity with a Transform one (Transform, MeshRenderer, Name), also ones spawned later; "auto" (default) is "marked" when the scene has Replicated components, else "all". Restarts network play when it runs. Then: net.view, net.setConditions, net.stats; play.stop ends it.
+Plays the scene as a server with `clients` client worlds (1-8, default 2) in this process, on a simulated network (`latencyMs` one way, `jitterMs`, `loss` and `duplicate` fractions; default perfect). Starts play mode if needed; each client loaded the scene as play started, so entities are matched by id, and what the server does reaches them as snapshots (30 Hz, interpolated 100 ms behind). Clients only display: systems, physics and input run on the server. `replicate`: "marked" sends entities with a Replicated component; "all" gives every entity with a Transform one (Transform, MeshRenderer, Name), also ones spawned later; "auto" (default) is "marked" when the scene has Replicated components, else "all". `relevanceRadius` turns on interest management (each client gets the entities within that many meters of its viewpoint, the scene's camera unless net.relevance sets one; 20/10/5 Hz by distance); `bandwidth` caps snapshot bytes per second per client. Restarts network play when it runs. Then: net.view, net.setConditions, net.stats, net.relevance; play.stop ends it.
 
 Arguments:
 
+- `bandwidth?`: integer
 - `clients?`: integer
 - `duplicate?`: number
 - `jitterMs?`: number
 - `latencyMs?`: number
 - `loss?`: number
+- `relevanceRadius?`: number
 - `replicate?`: string
 
 Result:
@@ -4434,15 +4458,15 @@ Result:
 
 **Network Stats** · _read-only_, _idempotent_
 
-Every connection's numbers during network play: for each client as the server sees it and as the client does, RTT (ms), loss (%), bytes in / out per second (last second) and in total, packets, snapshots, the last snapshot's size and deferred entities (server), the interpolation delay, what is buffered and starved frames (client), its replicated entities and those waiting for their parent; plus the simulated network's totals.
+Every connection's numbers during network play: for each client as the server sees it and as the client does, RTT (ms), loss (%), bytes in / out per second (last second) and in total, packets, snapshots, the last snapshot's size and deferred entities (server), the interpolation delay, what is buffered and starved frames (client), its replicated entities and those waiting for their parent; plus the simulated network's totals. The server's side is the network debugger: entities relevant to the client, changed entities dropped by the bandwidth budget, and snapshot bytes per second by component. net.relevance lists one client's entities.
 
 Arguments: none.
 
 Result:
 
-- `clients`: [{bufferedMs?: number, bufferedSnapshots?: integer, bytesIn: integer, bytesInPerSecond: number, bytesOut: integer, bytesOutPerSecond: number, connected: boolean, corrections?: integer, deferredEntities?: integer, entities?: integer, interpolationDelayMs?: number, lastCorrection?: number, lastSnapshotBytes?: integer, lossPercent: number, missingBaseline?: integer, name: string, packetsIn: integer, packetsOut: integer, reconciliations?: integer, rttMs?: number, snapshots: integer, starvedFrames?: integer, unresolvedParents?: integer}]
+- `clients`: [{bufferedMs?: number, bufferedSnapshots?: integer, bytesIn: integer, bytesInPerSecond: number, bytesOut: integer, bytesOutPerSecond: number, bytesPerSecondByComponent?: object, connected: boolean, corrections?: integer, deferredEntities?: integer, droppedByBudget?: integer, entities?: integer, interpolationDelayMs?: number, lastCorrection?: number, lastSnapshotBytes?: integer, lossPercent: number, missingBaseline?: integer, name: string, packetsIn: integer, packetsOut: integer, reconciliations?: integer, relevantEntities?: integer, rttMs?: number, snapshots: integer, starvedFrames?: integer, unresolvedParents?: integer}]
 - `network`: {bytesSent: integer, packetsDelivered: integer, packetsDropped: integer, packetsSent: integer}
-- `server`: [{bufferedMs?: number, bufferedSnapshots?: integer, bytesIn: integer, bytesInPerSecond: number, bytesOut: integer, bytesOutPerSecond: number, connected: boolean, corrections?: integer, deferredEntities?: integer, entities?: integer, interpolationDelayMs?: number, lastCorrection?: number, lastSnapshotBytes?: integer, lossPercent: number, missingBaseline?: integer, name: string, packetsIn: integer, packetsOut: integer, reconciliations?: integer, rttMs?: number, snapshots: integer, starvedFrames?: integer, unresolvedParents?: integer}]
+- `server`: [{bufferedMs?: number, bufferedSnapshots?: integer, bytesIn: integer, bytesInPerSecond: number, bytesOut: integer, bytesOutPerSecond: number, bytesPerSecondByComponent?: object, connected: boolean, corrections?: integer, deferredEntities?: integer, droppedByBudget?: integer, entities?: integer, interpolationDelayMs?: number, lastCorrection?: number, lastSnapshotBytes?: integer, lossPercent: number, missingBaseline?: integer, name: string, packetsIn: integer, packetsOut: integer, reconciliations?: integer, relevantEntities?: integer, rttMs?: number, snapshots: integer, starvedFrames?: integer, unresolvedParents?: integer}]
 - `time`: number
 
 ### `net.stop`

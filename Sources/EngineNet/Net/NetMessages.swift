@@ -414,7 +414,12 @@ public final class NetServerMessages {
         "Update required: the server runs protocol version \(server), this client has \(client). Please update the game."
     }
     /// Each client's player entity, if the game sets one; handed to handlers in the context.
-    public var players: [NetClientID: Entity] = [:]
+    /// The same dictionary as `NetServer.players`: the client's viewpoint for interest
+    /// management and the owner of its owner-only components.
+    public var players: [NetClientID: Entity] {
+        get { server.players }
+        set { server.players = newValue }
+    }
     /// Called for every problem with an incoming message.
     public var onProblem: ((NetClientID, NetMessageProblem) -> Void)?
 
@@ -511,6 +516,31 @@ public final class NetServerMessages {
     @discardableResult
     public func broadcast<M: NetMessage>(_ message: M, except: NetClientID? = nil) -> Bool {
         send(message, to: verifiedClients.filter { $0 != except })
+    }
+
+    /// Sends `message` to the verified clients that entity `id` is relevant to (all of them
+    /// without `NetServer.relevance`; with it, those that have the entity or own it; see
+    /// `NetServer.isRelevant`), but `except`. For events about a world entity: cast bars,
+    /// auras, threat. A client that gets the entity later is caught up by the event's server
+    /// (`NetServer.addRelevanceObserver`).
+    @discardableResult
+    public func send<M: NetMessage>(_ message: M, toClientsRelevantTo id: EntityID, except: NetClientID? = nil) -> Bool {
+        send(message, to: verifiedClients.filter { $0 != except && server.isRelevant(id, to: $0) })
+    }
+
+    /// Sends each verified client the message `make` builds from the items relevant to it
+    /// (`relevant(item, client)`), encoding each distinct subset once; clients with none get
+    /// nothing. For batches about many entities (combat log lines, combat state changes).
+    public func send<Item, M: NetMessage>(_ items: [Item], relevant: (Item, NetClientID) -> Bool, _ make: ([Item]) -> M) {
+        guard !items.isEmpty else { return }
+        var groups: [[Int]: [NetClientID]] = [:]
+        for client in verifiedClients {
+            let picked = items.indices.filter { relevant(items[$0], client) }
+            if !picked.isEmpty { groups[picked, default: []].append(client) }
+        }
+        for (picked, clients) in groups.sorted(by: { $0.value[0] < $1.value[0] }) {
+            send(make(picked.map { items[$0] }), to: clients)
+        }
     }
 
     /// Polls the server's events, handles typed messages and returns the rest. `.connected`

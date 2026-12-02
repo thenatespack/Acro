@@ -47,7 +47,7 @@ public struct TargetReply: NetMessage, Equatable {
     public var target: EntityID?
 }
 
-/// Server → everyone: an NPC's threat table (no units: it has none any more).
+/// Server → the clients the NPC is relevant to: its threat table (no units: it has none any more).
 public struct ThreatListEvent: NetMessage, Equatable {
     public var npc: EntityID
     public var victim: EntityID?
@@ -58,7 +58,7 @@ public struct ThreatListEvent: NetMessage, Equatable {
     public var threat: [Float]
 }
 
-/// Server → everyone: units that entered (`inCombat` true) or left combat.
+/// Server → the clients each unit is relevant to: units that entered (`inCombat` true) or left combat.
 public struct CombatStateEvent: NetMessage, Equatable {
     public var units: [EntityID]
     public var inCombat: [Bool]
@@ -85,9 +85,22 @@ public final class NetTargetServer {
     public init(messages: NetServerMessages, world: World, rateLimit: NetRateLimit = NetRateLimit(perSecond: 10, burst: 20)) {
         self.messages = messages
         self.world = world
+        messages.server.addRelevanceObserver { [weak self] change in self?.catchUp(change) }
         messages.on(TargetRequest.self, rateLimit: rateLimit) { [unowned self] request, context in
             try handle(request, context)
         }
+    }
+
+    /// A client that just got units (they came into its relevance) learns their threat tables
+    /// and combat state, sent before it had them.
+    private func catchUp(_ change: NetRelevanceChange) {
+        guard messages.isVerified(change.client) else { return }
+        var fighting: [EntityID] = []
+        for id in change.entered {
+            if let table = sentTables[id] { messages.send(table, to: change.client) }
+            if sentCombat.contains(id) { fighting.append(id) }
+        }
+        if !fighting.isEmpty { messages.send(CombatStateEvent(units: fighting, inCombat: fighting.map { _ in true }), to: change.client) }
     }
 
     private func handle(_ request: TargetRequest, _ context: NetMessageContext) throws {
@@ -136,12 +149,13 @@ public final class NetTargetServer {
                     deferred = true   // sent a moment ago: again on a later update
                     continue
                 }
-                messages.broadcast(event)
+                messages.send(event, toClientsRelevantTo: npcID)
                 sentTables[npcID] = event
                 sentAt[npcID] = now
             }
             for npcID in sentTables.keys.sorted() where current[npcID] == nil {
-                messages.broadcast(ThreatListEvent(npc: npcID, victim: nil, fixate: nil, fixateRemaining: 0, units: [], threat: []))
+                messages.send(ThreatListEvent(npc: npcID, victim: nil, fixate: nil, fixateRemaining: 0, units: [], threat: []),
+                              toClientsRelevantTo: npcID)
                 sentTables[npcID] = nil
                 sentAt[npcID] = nil
             }
@@ -149,7 +163,11 @@ public final class NetTargetServer {
         let combat = Set(state.inCombat.compactMap { id($0) })
         if combat != sentCombat {
             let entered = combat.subtracting(sentCombat).sorted(), left = sentCombat.subtracting(combat).sorted()
-            messages.broadcast(CombatStateEvent(units: entered + left, inCombat: entered.map { _ in true } + left.map { _ in false }))
+            let changes = entered.map { ($0, true) } + left.map { ($0, false) }
+            let server = messages.server
+            messages.send(changes, relevant: { server.isRelevant($0.0, to: $1) }) { picked in
+                CombatStateEvent(units: picked.map(\.0), inCombat: picked.map(\.1))
+            }
             sentCombat = combat
         }
     }
