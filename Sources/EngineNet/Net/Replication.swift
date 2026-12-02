@@ -707,6 +707,9 @@ public final class NetServer {
         var grid: NetRelevanceGrid?
         /// The tick each entity's captured value (components, parent, owner) last changed.
         var changeTick: [EntityID: UInt32] = [:]
+        /// Per-player phasing (item 12): nil when nothing is phased (no `Phase` and no visibility
+        /// rules); else the entities `World.isVisible(_:toPlayer:)` must be asked about.
+        var phased: [(id: EntityID, entity: Entity)]?
     }
 
     /// Each entity's components as last captured: an unchanged (Equatable-equal) component
@@ -814,6 +817,16 @@ public final class NetServer {
                 captured.large.append(index)
             }
         }
+        // Phasing: with visibility rules every entity is asked about, else only phased ones.
+        if !world.quests.visibilityRules.isEmpty || world.count(of: Phase.self) > 0 {
+            let all = world.quests.visibilityRules.isEmpty == false
+            var phased: [(id: EntityID, entity: Entity)] = []
+            for (entity, _) in replicatedEntities {
+                guard let id = world.id(of: entity), captured.state[id] != nil, all || world.phase(of: entity) != nil else { continue }
+                phased.append((id, entity))
+            }
+            captured.phased = phased
+        }
         if captureCache.count > captured.state.count {
             captureCache = captureCache.filter { $0.value.seen == tick }
         }
@@ -870,6 +883,7 @@ public final class NetServer {
                 view[id] = RelevantEntry(distance: distance(i), reason: .relevantTo)
             }
         }
+        if let player = players[c.id] { Self.removePhasedOut(&view, captured: captured, player: player, own: own, world: world) }
         if let isVisible {
             for id in Array(view.keys) where !own.contains(id) {
                 if let i = captured.indexByID[id], !isVisible(c.id, captured.entities[Int(i)]) { view[id] = nil }
@@ -889,6 +903,16 @@ public final class NetServer {
             pending.append(parentID)
         }
         return view
+    }
+
+    /// Per-player phasing (item 12): removes what `player` can't see (`World.isVisible(_:toPlayer:)`)
+    /// from a client's view, but never its own entities.
+    private static func removePhasedOut<Value>(_ view: inout [EntityID: Value], captured: Captured, player: Entity, own: Set<EntityID>,
+                                               world: World) {
+        guard let phased = captured.phased, world.isAlive(player) else { return }
+        for (id, entity) in phased where view[id] != nil && !own.contains(id) {
+            if !world.isVisible(entity, toPlayer: player) { view[id] = nil }
+        }
     }
 
     /// Captures the state and sends every client its delta.
@@ -924,8 +948,9 @@ public final class NetServer {
                 for id in view.keys { state[id] = captured.state[id] }
             } else {
                 state = captured.state
-                // Everything is relevant (the debugger reads the capture).
+                // Everything is relevant (the debugger reads the capture), but phasing still hides.
                 if !c.relevant.isEmpty { c.relevant = [:] }
+                if let player = players[client] { Self.removePhasedOut(&state, captured: captured, player: player, own: c.own, world: world) }
             }
             if !captured.ownerOnly.isEmpty {
                 // Walk whichever is smaller: this client's entities or the ones with owner-only parts.

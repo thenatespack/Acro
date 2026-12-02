@@ -15,8 +15,8 @@ What there is:
 | The exported server's `main` | `GameServer.main` |
 | Server export (Linux x86_64 / arm64 in Docker, or macOS) with a Dockerfile | `Editor --build-server`, MCP `game.buildServer`, `GameServerExport` |
 | Running a module as a server without exporting | `GameRunner <module> [scene] --server` |
-| Test clients | `GameRunner <module> [scene] --connect host:port \| ws://host:7778 --headless --bot` |
-| Game clients: exported players and web builds | `--connect`, the web page's `?server=wss://host:7778`, or the project's `runtime.network.serverURL` (`NetPlayerGame`) |
+| Test clients | `GameRunner <module> [scene] --connect host:port \| ws://host:7778 \| https://host:7779 --headless --bot` |
+| Game clients: exported players and web builds | `--connect`, the web page's `?server=wss://host:7778` or `?server=https://host:7779` (WebTransport), or the project's `runtime.network.serverURL` (`NetPlayerGame`) |
 
 ## Running one
 
@@ -27,12 +27,17 @@ swift run GameRunner SampleGame --server --avatars              # UDP 7777, WebS
 swift run GameRunner SampleGame --connect 127.0.0.1:7777          # a client with a window
 swift run GameRunner SampleGame --connect 127.0.0.1:7777 --headless --bot --duration 30
 swift run GameRunner SampleGame --connect ws://127.0.0.1:7778 --headless --bot --duration 30   # over WebSocket
+# WebTransport for browsers (needs ngtcp2: brew install libngtcp2) with a local self-signed certificate:
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout key.pem -out cert.pem -days 10 \
+    -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1
+swift run GameRunner SampleGame --server --avatars --cert cert.pem --key key.pem --wt-port 7779   # logs wtCertHash=<hex>
+# a web build: ?server=https://127.0.0.1:7779/%23sha256=<hex>,wss://localhost:7778/   (URL-encoded #)
 ```
 
 Exported (see "Building the server" below), in its folder:
 
 ```sh
-./run.sh [--port 7777] [--ws-port 7778 | --no-ws] [--cert chain.pem --key key.pem] [--tick-rate 20] [--max-clients 16] [--health-port 8080 | --no-health]
+./run.sh [--port 7777] [--ws-port 7778 | --no-ws] [--wt-port 7779] [--cert chain.pem --key key.pem] [--tick-rate 20] [--max-clients 16] [--health-port 8080 | --no-health]
          [--log json|text] [--avatars] [--save-slot world] [--autosave 300] [--bandwidth 6000] [--relevance 100]
 ./SampleGameServer --check-health          # exit 0 when the local /healthz answers 200
 ```
@@ -44,6 +49,7 @@ Flags (`DedicatedServerOptions`, the same for GameRunner `--server` and an expor
 | `--host`, `--port` | `::` (dual-stack IPv6 + IPv4), 7777 | The UDP address clients connect to |
 | `--ws-port` / `--no-ws` | 7778 | The WebSocket port (TCP, on `--host`) for browsers and `ws://` / `wss://` clients; UDP and WebSocket clients join the same world (`MultiTransport`). 0 picks a free port |
 | `--cert`, `--key` | none | A PEM certificate chain and its private key: the WebSocket port is then wss:// (TLS through the system's OpenSSL, loaded at run time). A web build served over https can only open wss:// |
+| `--wt-port` | off | The WebTransport port (UDP, on `--host`; 7779 by convention): browsers get unreliable HTTP/3 datagrams instead of WebSocket's TCP (no head-of-line blocking). Needs `--cert` / `--key` and ngtcp2 with its OpenSSL 3.5+ or GnuTLS helper at run time (docs/Networking.md "WebTransport"); 0 picks a free port. The certificate's SHA-256 is logged (`wtCertHash`) and in `/healthz`, for browsers' `serverCertificateHashes` with a self-signed certificate (ECDSA, valid at most 14 days) |
 | `--ws-ping` | 15 s | Seconds between WebSocket keep-alive pings; a connection silent for three intervals is closed. 0: no pings |
 | `--tick-rate` | 20 | Simulation ticks per second (1-240). Each tick runs `world.update` with the tick's dt (the module's systems, physics in its fixed steps), the network, the health endpoint |
 | `--snapshot-rate` | the tick rate | Snapshots per second to each client |
@@ -85,9 +91,11 @@ runs scenes and module systems directly.
  "webSocketSecure":false}
 ```
 
-`clientsByTransport` counts connected clients per transport (`udp`, `websocket`: ws:// and wss://);
+`clientsByTransport` counts connected clients per transport (`udp`, `websocket`: ws:// and wss://,
+`webtransport`); with `--wt-port`, `webTransportPort`, `webTransportConnections` (open QUIC connections)
+and `webTransportCertificateHash` (hex SHA-256 of the certificate) are there too;
 `webSocketConnections` counts the WebSocket port's open connections, including ones still
-handshaking or closing. The `server.stats` log line has `udpClients` and `wsClients`, and
+handshaking or closing. The `server.stats` log line has `udpClients`, `wsClients` and `wtClients`, and
 `client.connected` says which `transport` the client came over.
 
 HTTP 200 while running, 503 with `"status":"stopping"` during a shutdown (so a load balancer
@@ -208,15 +216,18 @@ clients never hold).
 An exported game joins a dedicated server instead of playing alone when it is given a server:
 
 - **Web builds** (`Editor --build-game <project> --platform web`): the page's `?server=ws://host:7778`
-  (or `wss://`; a page served over https can only open wss://), else the project's
+  (or `wss://`; a page served over https can only open wss://), or `?server=https://host:7779/`
+  for WebTransport (the server's `--wt-port`; `#sha256=<hex>` for a self-signed certificate,
+  `,wss://host:7778/` for a WebSocket fallback where the browser has no WebTransport, e.g. Safari, or
+  UDP is blocked; docs/Networking.md "WebTransport"), else the project's
   `runtime.network.serverURL` (Project.json; MCP `settings.setProject`). `?offline=1` plays alone,
   `?bot=1` walks the avatar on its own. Browsers can't send UDP, so web builds need the server's
-  WebSocket port.
+  WebSocket or WebTransport port.
 - **Native exported players**: `--connect ws://host:7778`, `wss://…` or `host:7777` (UDP), else the
   same project setting; `--offline`, `--bot`, `--insecure` (self-signed wss:// certificates),
   `--token <hex>` for a server that requires connect tokens.
-- **GameRunner**: `--connect host:port | ws://… | wss://…` (`--insecure`, `--token <hex>`), as above.
-- Web builds take `?token=<hex>` (wss:// only, see "Connect tokens").
+- **GameRunner**: `--connect host:port | ws://… | wss://… | https://…` (`--insecure`, `--token <hex>`), as above.
+- Web builds take `?token=<hex>` (wss:// or WebTransport, see "Connect tokens").
 
 The client (`NetPlayerGame`) loads the pack's start scene into a world numbered like the server's,
 so scene entities are matched by id, and shows the server's replicated state (no gameplay systems
@@ -235,6 +246,15 @@ the WebSocket close (1001). Result (SampleGame release Web export, 19.4 MB wasm,
 joined over ws:// as client 1, walked 8.7 m in its first seconds and saw the UDP client's avatar walk;
 the UDP client saw the browser's avatar walk 89 m in its 30 s; the stop showed "closed (1001 server
 shutting down)" on the page. The same with `SECURE=1` (wss:// with a self-signed certificate) passed.
+
+With `TRANSPORT=webtransport` the check runs the server with `--wt-port 0` and a throwaway ECDSA
+certificate, and the page joins with `?server=https://127.0.0.1:<port>/#sha256=<hash>` (no
+`--ignore-certificate-errors`: the hash must do). Result: the browser joined over WebTransport,
+walked 10-15 m and saw the UDP bot walk; the bot saw it walk 89 m; a second tab through a UDP relay
+dropping 20% of the packets both ways kept getting 14.5-17 of the 20 snapshots per second with its
+avatar walking (lost datagrams are never resent, so nothing waits for them); a third tab without
+`WebTransport` (deleted, as in Safari) joined over the `,wss://` fallback; the stop showed "closed (1001
+server shutting down)" on the page.
 
 ## Building the server
 
@@ -336,7 +356,9 @@ without it the server is plaintext (see "Connect tokens").
 - Lobbies, matchmaking, invites, host migration, NAT punch-through and relays (the rest of 8B).
 - Windows servers: the transports run on Winsock now, but `DedicatedServer` (the tick loop, signals,
   the health endpoint) is still POSIX-only.
-- WebSocket is TCP (head-of-line blocking under loss); WebTransport for browsers (QUIC) isn't built.
+- WebTransport (`--wt-port`) needs ngtcp2 1.x installed on the server (Homebrew; Debian 13's GnuTLS
+  build; on Ubuntu 24.04, which ships ngtcp2 0.12, built from source); the export's Dockerfile doesn't
+  install it or expose a UDP port for it yet. WebSocket stays the default for browsers.
 - No login service to issue connect tokens (ACRO_NEEDS 15), so tokens are opt-in (a key turns
   them on) rather than always required; key rotation (two keys at once) isn't supported.
 - Scene switching on a server: `context.loadScene` isn't applied (clients would need to follow).

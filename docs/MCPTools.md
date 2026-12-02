@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 368 tools.
+named by its id (see README › Use the editor › AI control). 391 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -45,13 +45,14 @@ optional arguments.
 | `layout` | [`layout.reset`](#layoutreset) |
 | `lighting` | [`lighting.bake`](#lightingbake), [`lighting.debug`](#lightingdebug) |
 | `log` | [`log.clear`](#logclear), [`log.read`](#logread) |
+| `loot` | [`loot.edit`](#lootedit), [`loot.examples`](#lootexamples), [`loot.get`](#lootget), [`loot.group`](#lootgroup), [`loot.new`](#lootnew), [`loot.preview`](#lootpreview), [`loot.set`](#lootset), [`loot.state`](#lootstate) |
 | `material` | [`material.get`](#materialget), [`material.set`](#materialset) |
 | `materialGraph` | [`materialGraph.assign`](#materialgraphassign), [`materialGraph.edit`](#materialgraphedit), [`materialGraph.get`](#materialgraphget), [`materialGraph.new`](#materialgraphnew), [`materialGraph.nodes`](#materialgraphnodes), [`materialGraph.open`](#materialgraphopen), [`materialGraph.set`](#materialgraphset) |
 | `meshBuild` | [`meshBuild.compare`](#meshbuildcompare), [`meshBuild.edit`](#meshbuildedit), [`meshBuild.examples`](#meshbuildexamples), [`meshBuild.get`](#meshbuildget), [`meshBuild.new`](#meshbuildnew), [`meshBuild.open`](#meshbuildopen), [`meshBuild.preview`](#meshbuildpreview), [`meshBuild.set`](#meshbuildset), [`meshBuild.viewCamera`](#meshbuildviewcamera) |
 | `mob` | [`mob.get`](#mobget) |
 | `music` | [`music.edit`](#musicedit), [`music.exportMidi`](#musicexportmidi), [`music.exportWav`](#musicexportwav), [`music.generate`](#musicgenerate), [`music.get`](#musicget), [`music.importMidi`](#musicimportmidi), [`music.importSfz`](#musicimportsfz), [`music.importSoundFont`](#musicimportsoundfont), [`music.instruments`](#musicinstruments), [`music.new`](#musicnew), [`music.open`](#musicopen), [`music.play`](#musicplay), [`music.set`](#musicset), [`music.suggestChords`](#musicsuggestchords), [`music.useInstrument`](#musicuseinstrument) |
 | `navigation` | [`navigation.bake`](#navigationbake), [`navigation.overlay`](#navigationoverlay), [`navigation.query`](#navigationquery) |
-| `net` | [`net.overlay`](#netoverlay), [`net.setConditions`](#netsetconditions), [`net.start`](#netstart), [`net.stats`](#netstats), [`net.stop`](#netstop), [`net.view`](#netview) |
+| `net` | [`net.overlay`](#netoverlay), [`net.relevance`](#netrelevance), [`net.setConditions`](#netsetconditions), [`net.start`](#netstart), [`net.stats`](#netstats), [`net.stop`](#netstop), [`net.view`](#netview) |
 | `panel` | [`panel.close`](#panelclose), [`panel.dock`](#paneldock), [`panel.focus`](#panelfocus), [`panel.list`](#panellist), [`panel.open`](#panelopen), [`panel.popOut`](#panelpopout) |
 | `path` | [`path.edit`](#pathedit), [`path.flattenTerrain`](#pathflattenterrain), [`path.get`](#pathget), [`path.new`](#pathnew), [`path.open`](#pathopen), [`path.sample`](#pathsample), [`path.set`](#pathset) |
 | `physics` | [`physics.materialAt`](#physicsmaterialat) |
@@ -61,6 +62,7 @@ optional arguments.
 | `postfx` | [`postfx.assign`](#postfxassign), [`postfx.edit`](#postfxedit), [`postfx.get`](#postfxget), [`postfx.new`](#postfxnew), [`postfx.open`](#postfxopen), [`postfx.set`](#postfxset) |
 | `prefab` | [`prefab.apply`](#prefabapply), [`prefab.create`](#prefabcreate), [`prefab.createVariant`](#prefabcreatevariant), [`prefab.overrides`](#prefaboverrides), [`prefab.revert`](#prefabrevert), [`prefab.unpack`](#prefabunpack) |
 | `project` | [`project.close`](#projectclose), [`project.new`](#projectnew), [`project.open`](#projectopen), [`project.recent.list`](#projectrecentlist), [`project.recent.locate`](#projectrecentlocate), [`project.recent.pin`](#projectrecentpin), [`project.recent.remove`](#projectrecentremove), [`project.recent.reveal`](#projectrecentreveal) |
+| `quest` | [`quest.edit`](#questedit), [`quest.examples`](#questexamples), [`quest.get`](#questget), [`quest.new`](#questnew), [`quest.open`](#questopen), [`quest.preview`](#questpreview), [`quest.set`](#questset), [`quest.state`](#queststate) |
 | `scene` | [`scene.discardRecovery`](#scenediscardrecovery), [`scene.hierarchy`](#scenehierarchy), [`scene.listRecovery`](#scenelistrecovery), [`scene.new`](#scenenew), [`scene.open`](#sceneopen), [`scene.raycast`](#sceneraycast), [`scene.recover`](#scenerecover), [`scene.save`](#scenesave), [`scene.saveAs`](#scenesaveas) |
 | `script` | [`script.list`](#scriptlist), [`script.new`](#scriptnew), [`script.open`](#scriptopen), [`script.save`](#scriptsave) |
 | `selection` | [`selection.clear`](#selectionclear), [`selection.get`](#selectionget), [`selection.set`](#selectionset) |
@@ -79,6 +81,7 @@ optional arguments.
 | `transform` | [`transform.lookAt`](#transformlookat), [`transform.set`](#transformset) |
 | `ui` | [`ui.click`](#uiclick), [`ui.drag`](#uidrag), [`ui.find`](#uifind), [`ui.hover`](#uihover), [`ui.key`](#uikey), [`ui.scroll`](#uiscroll), [`ui.snapshot`](#uisnapshot), [`ui.type`](#uitype) |
 | `uiLayout` | [`uiLayout.edit`](#uilayoutedit), [`uiLayout.get`](#uilayoutget), [`uiLayout.new`](#uilayoutnew), [`uiLayout.open`](#uilayoutopen), [`uiLayout.place`](#uilayoutplace), [`uiLayout.set`](#uilayoutset) |
+| `vendor` | [`vendor.edit`](#vendoredit), [`vendor.examples`](#vendorexamples), [`vendor.get`](#vendorget), [`vendor.new`](#vendornew), [`vendor.set`](#vendorset), [`vendor.trade`](#vendortrade) |
 | `vfx` | [`vfx.edit`](#vfxedit), [`vfx.get`](#vfxget), [`vfx.new`](#vfxnew), [`vfx.open`](#vfxopen), [`vfx.set`](#vfxset) |
 | `view` | [`view.animateInEditMode`](#viewanimateineditmode), [`view.appearance`](#viewappearance), [`view.frameSelection`](#viewframeselection), [`view.gameCamera`](#viewgamecamera), [`view.goTo`](#viewgoto), [`view.home`](#viewhome), [`view.pick`](#viewpick), [`view.scenePostFX`](#viewscenepostfx), [`view.screenshot`](#viewscreenshot) |
 | `vscript` | [`vscript.attach`](#vscriptattach), [`vscript.edit`](#vscriptedit), [`vscript.get`](#vscriptget), [`vscript.new`](#vscriptnew), [`vscript.nodes`](#vscriptnodes), [`vscript.open`](#vscriptopen), [`vscript.set`](#vscriptset), [`vscript.step`](#vscriptstep), [`vscript.validate`](#vscriptvalidate) |
@@ -3292,6 +3295,178 @@ Result:
 - `entries`: [{level: "info" \| "warning" \| "error", message: string, sequence: integer, time: number}]
 - `next`: integer
 
+## loot
+
+### `loot.edit`
+
+**Edit Loot Table** · _undoable_
+
+Changes part of a .loot file in one undoable step, in this order: fields (top-level keys), updateEntries (by entry path: "0", or "1.2" inside entry 1's group), removeEntries (paths), addEntries (appended to the top level or to the group at `addTo`). Returns the table, its outline and warnings. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `addEntries?`: [{chance?: number, classes?: [string], count?: integer, entries?: [object], flag?: string, item?: string, level?: integer, money?: integer, perPlayer?: boolean, pick?: integer, properties?: object, quest?: string, requires?: string, table?: string, weight?: number}]
+- `addTo?`: string
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `fields?`: any — Any JSON value.
+- `path?`: string
+- `removeEntries?`: [string]
+- `updateEntries?`: object
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `outline`: [string]
+- `path`: string
+- `summary`: string
+- `table`: {description?: string, entries?: [object], itemTable?: string, money?: integer, moneyChance?: number, name?: string, pick?: integer, rolls?: integer}
+- `warnings`: [string]
+
+### `loot.examples`
+
+**Loot Examples** · _read-only_, _idempotent_
+
+Returns .loot tables to copy or adapt, written for the starter item table (item.newTable): Wolf (chances, counts, money), Common Drops (one of N by weight with a weighted nothing), Ogre Boss (a pick group, a reference to Common Drops, a per-player quest item, money), Class Loot (class, level, stat and flag conditions). Pass `name` for one; loot.new {example} writes one.
+
+Arguments:
+
+- `name?`: string
+
+Result:
+
+- `examples`: [{description: string, name: string, table: object}]
+
+### `loot.get`
+
+**Get Loot Table** · _read-only_, _idempotent_
+
+Reads a .loot file as stored (defaults left out), with a summary, an outline of its entries and warnings (impossible chances and counts, entries giving two things, formulas that don't parse, referenced tables missing or the file itself, items missing from its itemTable).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `outline`: [string]
+- `path`: string
+- `summary`: string
+- `table`: {description?: string, entries?: [object], itemTable?: string, money?: integer, moneyChance?: number, name?: string, pick?: integer, rolls?: integer}
+- `warnings`: [string]
+
+### `loot.group`
+
+**Set Loot Group**
+
+While playing: makes a loot group (members are Inventory owners; a member leaves any other group), its mode (freeForAll, roundRobin, masterLooter, needBeforeGreed) and quality threshold, or removes it with empty `members`. Groups proper are ACRO_NEEDS 18; this is the minimal LootGroup they will own. Returns loot.state.
+
+Arguments:
+
+- `id`: string
+- `masterLooter?`: string
+- `members?`: [string]
+- `mode?`: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed"
+- `rollTimeout?`: number
+- `threshold?`: "poor" \| "common" \| "uncommon" \| "rare" \| "epic" \| "legendary" \| "artifact"
+
+Result:
+
+- `corpse?`: {entity: entity id, items: [string], locked: [integer], looters: [string], money: integer, personal: object, rolled: boolean, table: string, tagger: string}
+- `events`: [string]
+- `groups`: [{id: string, masterLooter: string, members: [string], mode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", nextRoundRobin: integer, threshold: string (7 cases)}]
+- `rolls`: [{choices: object, eligible: [string], id: integer, item: string, quality: string, secondsLeft: number}]
+
+### `loot.new`
+
+**New Loot Table**
+
+Writes a .loot file in `folder` (default: the Assets root) and imports it: `table` as given, else the example `example` (loot.examples), else Wolf. Returns the table, a summary, an outline of its entries and warnings. Change it with loot.edit, check its drop rates with loot.preview, and give a mob a LootDropper {table: path}. A .loot file (every key optional): name, description, itemTable (a .table, for warnings), rolls (1: times the entries roll), pick (0: each entry rolls its own chance; n: n entries chosen by weight), money (a range: 5, "10-20" or {min, max}; the smallest coin) + moneyChance (%), entries [{item | money | table (another .loot, rolled count times) | entries (a nested group, with its own pick), chance (% , default 100), weight (in a pick group, default 1; an entry with nothing is a weighted "nothing"), count (a range), properties (per-instance data), conditions on the looter: level (a range on the `level` stat), classes ("warrior, paladin" or a list), requires (a stat formula: "strength >= 20"), quest (the looter has the quest: item 12's hook, world.loot.hasQuest), flag (world.loot.hasFlag), perPlayer (each eligible player rolls it for themselves and only they see it; quest entries are per player)}]. A LootDropper component makes a mob roll it on death (shared items and money for the tagger's group, per-player items for each member); world.rollLootTable(path, for:) rolls it for chests and rewards. Problems come back as `warnings`.
+
+Arguments:
+
+- `example?`: string
+- `folder?`: string
+- `name?`: string
+- `table?`: {description?: string, entries?: [object], itemTable?: string, money?: integer, moneyChance?: number, name?: string, pick?: integer, rolls?: integer}
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `outline`: [string]
+- `path`: string
+- `summary`: string
+- `table`: {description?: string, entries?: [object], itemTable?: string, money?: integer, moneyChance?: number, name?: string, pick?: integer, rolls?: integer}
+- `warnings`: [string]
+
+### `loot.preview`
+
+**Preview Loot** · _read-only_, _idempotent_
+
+Simulates `rolls` rolls (1000) of a .loot file (or an inline `table`) and reports how often each item drops (rate 0-1), its count range and average, how often money drops and its average, and how often nothing does. Referenced tables are followed. Give level / class / stats / quests / flags to check conditions as that looter (none: every condition passes), and pass "shared" or "personal" to see only the group's or one player's part. Deterministic for a `seed`.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `class?`: string
+- `flags?`: [string]
+- `level?`: number
+- `pass?`: string
+- `path?`: string
+- `quests?`: [string]
+- `rolls?`: integer
+- `seed?`: integer
+- `stats?`: object
+- `table?`: {description?: string, entries?: [object], itemTable?: string, money?: integer, moneyChance?: number, name?: string, pick?: integer, rolls?: integer}
+
+Result:
+
+- `lines`: [string]
+- `preview`: {averageMoney: number, emptyRate: number, items: [object], moneyRate: number, rolls: integer}
+- `warnings`: [string]
+
+### `loot.set`
+
+**Set Loot Table** · _undoable_, _idempotent_
+
+Replaces a .loot file's whole contents and reimports it (running games pick it up for the next corpse). Undoable. For a few changes, loot.edit is shorter. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+- `table`: {description?: string, entries?: [object], itemTable?: string, money?: integer, moneyChance?: number, name?: string, pick?: integer, rolls?: integer}
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `outline`: [string]
+- `path`: string
+- `summary`: string
+- `table`: {description?: string, entries?: [object], itemTable?: string, money?: integer, moneyChance?: number, name?: string, pick?: integer, rolls?: integer}
+- `warnings`: [string]
+
+### `loot.state`
+
+**Loot State**
+
+While playing: the loot groups, rolls in progress (item, quality, who may roll, choices, seconds left), the last loot events and, with `entity`, a corpse's table, tagger, items (locked ones being rolled for or held for the master looter), per-player items, looters and money. With roll + choice + by it first makes that player's need / greed / pass choice. Players take items with world.lootItem (an index into what they see: the shared items, then their own) or, on a server, NetInventoryClient.loot.
+
+Arguments:
+
+- `by?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `choice?`: "need" \| "greed" \| "pass"
+- `entity?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `roll?`: integer
+
+Result:
+
+- `corpse?`: {entity: entity id, items: [string], locked: [integer], looters: [string], money: integer, personal: object, rolled: boolean, table: string, tagger: string}
+- `events`: [string]
+- `groups`: [{id: string, masterLooter: string, members: [string], mode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", nextRoundRobin: integer, threshold: string (7 cases)}]
+- `rolls`: [{choices: object, eligible: [string], id: integer, item: string, quality: string, secondsLeft: number}]
+
 ## material
 
 ### `material.get`
@@ -4209,6 +4384,28 @@ Result:
 - `replicatesAll`: boolean
 - `view`: string
 
+### `net.relevance`
+
+**Client Relevance**
+
+What `client` gets during network play (the network debugger): each entity in its view, closest first, with its name, distance from the viewpoint (m), why it is relevant ("radius", "always", "own", "relevantTo", "parent"; "everything" without interest management), the components it receives (owner-only ones only for the owner), its update interval by distance band and whether the client acknowledged it; plus the client's relevance stats (relevant count, spawns and despawns, entities dropped by the bandwidth budget or held by their band, snapshot bytes per second by component). `viewpoint` [x, y, z] moves the client's viewpoint (it follows the scene's camera otherwise). Turn interest management on with net.start {relevanceRadius}.
+
+Arguments:
+
+- `client`: integer
+- `limit?`: integer
+- `viewpoint?`: [number]
+
+Result:
+
+- `client`: integer
+- `entities`: [{acknowledged: boolean, components: [string], distance?: number, id: string, name?: string, reason: string, updateInterval: number}]
+- `radius?`: number
+- `relevance`: boolean
+- `stats`: {bytesByComponent: object, bytesPerSecondByComponent: object, droppedByBudget: integer, entered: integer, heldByRate: integer, lastDroppedByBudget: integer, left: integer, relevantEntities: integer}
+- `truncated`: boolean
+- `viewpoint?`: [number]
+
 ### `net.setConditions`
 
 **Set Network Conditions** · _idempotent_
@@ -4236,15 +4433,17 @@ Result:
 
 **Play with Clients**
 
-Plays the scene as a server with `clients` client worlds (1-8, default 2) in this process, on a simulated network (`latencyMs` one way, `jitterMs`, `loss` and `duplicate` fractions; default perfect). Starts play mode if needed; each client loaded the scene as play started, so entities are matched by id, and what the server does reaches them as snapshots (30 Hz, interpolated 100 ms behind). Clients only display: systems, physics and input run on the server. `replicate`: "marked" sends entities with a Replicated component; "all" gives every entity with a Transform one (Transform, MeshRenderer, Name), also ones spawned later; "auto" (default) is "marked" when the scene has Replicated components, else "all". Restarts network play when it runs. Then: net.view, net.setConditions, net.stats; play.stop ends it.
+Plays the scene as a server with `clients` client worlds (1-8, default 2) in this process, on a simulated network (`latencyMs` one way, `jitterMs`, `loss` and `duplicate` fractions; default perfect). Starts play mode if needed; each client loaded the scene as play started, so entities are matched by id, and what the server does reaches them as snapshots (30 Hz, interpolated 100 ms behind). Clients only display: systems, physics and input run on the server. `replicate`: "marked" sends entities with a Replicated component; "all" gives every entity with a Transform one (Transform, MeshRenderer, Name), also ones spawned later; "auto" (default) is "marked" when the scene has Replicated components, else "all". `relevanceRadius` turns on interest management (each client gets the entities within that many meters of its viewpoint, the scene's camera unless net.relevance sets one; 20/10/5 Hz by distance); `bandwidth` caps snapshot bytes per second per client. Restarts network play when it runs. Then: net.view, net.setConditions, net.stats, net.relevance; play.stop ends it.
 
 Arguments:
 
+- `bandwidth?`: integer
 - `clients?`: integer
 - `duplicate?`: number
 - `jitterMs?`: number
 - `latencyMs?`: number
 - `loss?`: number
+- `relevanceRadius?`: number
 - `replicate?`: string
 
 Result:
@@ -4259,15 +4458,15 @@ Result:
 
 **Network Stats** · _read-only_, _idempotent_
 
-Every connection's numbers during network play: for each client as the server sees it and as the client does, RTT (ms), loss (%), bytes in / out per second (last second) and in total, packets, snapshots, the last snapshot's size and deferred entities (server), the interpolation delay, what is buffered and starved frames (client), its replicated entities and those waiting for their parent; plus the simulated network's totals.
+Every connection's numbers during network play: for each client as the server sees it and as the client does, RTT (ms), loss (%), bytes in / out per second (last second) and in total, packets, snapshots, the last snapshot's size and deferred entities (server), the interpolation delay, what is buffered and starved frames (client), its replicated entities and those waiting for their parent; plus the simulated network's totals. The server's side is the network debugger: entities relevant to the client, changed entities dropped by the bandwidth budget, and snapshot bytes per second by component. net.relevance lists one client's entities.
 
 Arguments: none.
 
 Result:
 
-- `clients`: [{bufferedMs?: number, bufferedSnapshots?: integer, bytesIn: integer, bytesInPerSecond: number, bytesOut: integer, bytesOutPerSecond: number, connected: boolean, corrections?: integer, deferredEntities?: integer, entities?: integer, interpolationDelayMs?: number, lastCorrection?: number, lastSnapshotBytes?: integer, lossPercent: number, missingBaseline?: integer, name: string, packetsIn: integer, packetsOut: integer, reconciliations?: integer, rttMs?: number, snapshots: integer, starvedFrames?: integer, unresolvedParents?: integer}]
+- `clients`: [{bufferedMs?: number, bufferedSnapshots?: integer, bytesIn: integer, bytesInPerSecond: number, bytesOut: integer, bytesOutPerSecond: number, bytesPerSecondByComponent?: object, connected: boolean, corrections?: integer, deferredEntities?: integer, droppedByBudget?: integer, entities?: integer, interpolationDelayMs?: number, lastCorrection?: number, lastSnapshotBytes?: integer, lossPercent: number, missingBaseline?: integer, name: string, packetsIn: integer, packetsOut: integer, reconciliations?: integer, relevantEntities?: integer, rttMs?: number, snapshots: integer, starvedFrames?: integer, unresolvedParents?: integer}]
 - `network`: {bytesSent: integer, packetsDelivered: integer, packetsDropped: integer, packetsSent: integer}
-- `server`: [{bufferedMs?: number, bufferedSnapshots?: integer, bytesIn: integer, bytesInPerSecond: number, bytesOut: integer, bytesOutPerSecond: number, connected: boolean, corrections?: integer, deferredEntities?: integer, entities?: integer, interpolationDelayMs?: number, lastCorrection?: number, lastSnapshotBytes?: integer, lossPercent: number, missingBaseline?: integer, name: string, packetsIn: integer, packetsOut: integer, reconciliations?: integer, rttMs?: number, snapshots: integer, starvedFrames?: integer, unresolvedParents?: integer}]
+- `server`: [{bufferedMs?: number, bufferedSnapshots?: integer, bytesIn: integer, bytesInPerSecond: number, bytesOut: integer, bytesOutPerSecond: number, bytesPerSecondByComponent?: object, connected: boolean, corrections?: integer, deferredEntities?: integer, droppedByBudget?: integer, entities?: integer, interpolationDelayMs?: number, lastCorrection?: number, lastSnapshotBytes?: integer, lossPercent: number, missingBaseline?: integer, name: string, packetsIn: integer, packetsOut: integer, reconciliations?: integer, relevantEntities?: integer, rttMs?: number, snapshots: integer, starvedFrames?: integer, unresolvedParents?: integer}]
 - `time`: number
 
 ### `net.stop`
@@ -5320,6 +5519,183 @@ Arguments:
 Result:
 
 - `path`: string
+
+## quest
+
+### `quest.edit`
+
+**Edit Quest** · _undoable_
+
+Changes part of a .quest file in one undoable step, in this order: fields (top-level keys), rewards (reward keys), updateObjectives (by index), removeObjectives (indices), addObjectives (appended). Returns the quest, its outline and warnings. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `addObjectives?`: [{area?: string, count?: integer, event?: string, groupCredit?: boolean, item?: string, keep?: boolean, optional?: boolean, position?: number[3], radius?: number, range?: number, target?: string, text?: string, type?: string (9 cases)}]
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `fields?`: any — Any JSON value.
+- `id?`: string
+- `path?`: string
+- `removeObjectives?`: [integer]
+- `rewards?`: any — Any JSON value.
+- `updateObjectives?`: object
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `outline`: [string]
+- `path`: string
+- `quest`: {autoAcceptNext?: boolean, classes?: [string], completion?: string, daily?: boolean, description?: string, dialogue?: string, factions?: [string], flags?: [string], giver?: string, id?: string, itemTable?: string, level?: integer, next?: string, objectives?: [object], prerequisites?: [string], repeatable?: boolean, requires?: string, rewards?: {choices?: [object], flags?: [string], items?: [object], loot?: string, money?: integer, reputation?: object, xp?: integer}, shareable?: boolean, summary?: string, title?: string, turnIn?: string}
+- `summary`: string
+- `warnings`: [string]
+
+### `quest.examples`
+
+**Quest Examples** · _read-only_, _idempotent_
+
+Returns .quest files to copy or adapt, written for the starter item table (item.newTable): a three-step chain (Wolf Cull: kill; Pelts for Ilsa: collect a quest drop, a reward choice, auto-accepting the next; Brann's Delivery: deliver to an NPC phased in after step 2), Errands (gather, interact, reach, an optional use item), Escort, Daily Bounty (a daily with class / faction requirements and a custom event). Pass `name` for one; quest.new {example} writes one.
+
+Arguments:
+
+- `name?`: string
+
+Result:
+
+- `examples`: [{description: string, name: string, quest: object}]
+
+### `quest.get`
+
+**Get Quest** · _read-only_, _idempotent_
+
+Reads a .quest file (by asset, path or quest id) as stored (defaults left out), with a summary, an outline and warnings (no objectives, impossible counts, objectives missing a target / item / area, formulas that don't parse, items missing from its itemTable, files and quests that aren't in the project, a duplicate id, a dialogue without quest.accept / quest.turnIn nodes for it). quest.preview also checks the names it uses against the open scene.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `id?`: string
+- `path?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `outline`: [string]
+- `path`: string
+- `quest`: {autoAcceptNext?: boolean, classes?: [string], completion?: string, daily?: boolean, description?: string, dialogue?: string, factions?: [string], flags?: [string], giver?: string, id?: string, itemTable?: string, level?: integer, next?: string, objectives?: [object], prerequisites?: [string], repeatable?: boolean, requires?: string, rewards?: {choices?: [object], flags?: [string], items?: [object], loot?: string, money?: integer, reputation?: object, xp?: integer}, shareable?: boolean, summary?: string, title?: string, turnIn?: string}
+- `summary`: string
+- `warnings`: [string]
+
+### `quest.new`
+
+**New Quest**
+
+Writes a .quest file in `folder` (default: the Assets root) and imports it: `quest` as given, else the example `example` (quest.examples), else Wolf Cull. Returns the quest, a summary, an outline and warnings (including next / prerequisite quests no file defines yet: make the chain's files and the warnings go). Change it with quest.edit, check it with quest.preview. A .quest file (every key optional): id (what loot `quest` entries, Phase components, dialogues and other quests call it; default the file name), title, description, summary, completion, itemTable (for warnings), giver (the NPC offering it: a Name or Tag; empty: anywhere), turnIn (default the giver), dialogue (a .dialogue whose event nodes quest.accept / quest.turnIn {quest} offer and complete it), objectives [{type: kill (target: a creature's name, tag or spawner prefab) | collect (item; counted from the bags, taken at turn-in unless keep) | gather (target interactable, optional item given per use) | interact (target) | deliver (item to the NPC target; at turn-in when it is the turn-in NPC) | escort (target NPC to area; its death fails the quest) | reach (area entity or position, radius 5) | useItem (item, optionally near area) | event (event: fired by world.questEvent / Visual Script), count (1), text, optional, groupCredit (true: kills and events count for group members near)}], prerequisites (quest ids turned in), level, classes, factions (Health.team), flags ("name" or "!name"), requires (a stat formula), next (the chain's next quest), autoAcceptNext, repeatable, daily, shareable (true), rewards {xp (the xp pool, else xp base stat), money, items [{item, count}], choices [{item, count}] (pick one at turn-in), reputation {faction: amount} (reputation.<faction> base stat), loot (a .loot rolled for the player), flags (set at turn-in)}. A Phase component {quest, state: inLog/notInLog/active/ready/turnedIn/notTurnedIn/accepted/notAccepted, flag, requires} shows an entity only to players who meet it. Problems come back as `warnings`.
+
+Arguments:
+
+- `example?`: string
+- `folder?`: string
+- `name?`: string
+- `quest?`: {autoAcceptNext?: boolean, classes?: [string], completion?: string, daily?: boolean, description?: string, dialogue?: string, factions?: [string], flags?: [string], giver?: string, id?: string, itemTable?: string, level?: integer, next?: string, objectives?: [object], prerequisites?: [string], repeatable?: boolean, requires?: string, rewards?: {choices?: [object], flags?: [string], items?: [object], loot?: string, money?: integer, reputation?: object, xp?: integer}, shareable?: boolean, summary?: string, title?: string, turnIn?: string}
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `outline`: [string]
+- `path`: string
+- `quest`: {autoAcceptNext?: boolean, classes?: [string], completion?: string, daily?: boolean, description?: string, dialogue?: string, factions?: [string], flags?: [string], giver?: string, id?: string, itemTable?: string, level?: integer, next?: string, objectives?: [object], prerequisites?: [string], repeatable?: boolean, requires?: string, rewards?: {choices?: [object], flags?: [string], items?: [object], loot?: string, money?: integer, reputation?: object, xp?: integer}, shareable?: boolean, summary?: string, title?: string, turnIn?: string}
+- `summary`: string
+- `warnings`: [string]
+
+### `quest.open`
+
+**Open Quest** · _idempotent_
+
+Selects a .quest file in the asset browser and shows it in the Inspector: its summary, objectives, requirements, rewards, chain, the names it uses and where they are in the open scene, warnings and a Preview button. Edit it with quest.edit / quest.set or the JSON. view.screenshot {source: "panel", panel: "inspector"} shows it.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `id?`: string
+- `path?`: string
+
+Result:
+
+- `path`: string
+
+### `quest.preview`
+
+**Preview Quest** · _read-only_, _idempotent_
+
+Checks a quest (by asset, path or id, or an inline `quest`) without playing: its chain through prerequisites and next with the total xp and money, each collect or deliver objective's quest drops (.loot tables with a per-player entry for this quest and item: items per kill and kills expected, simulated), where every NPC, creature and area name it uses is found (entities in the open scene by name or tag, spawners and prefabs; phased ones say so), and warnings, including names found nowhere.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `id?`: string
+- `path?`: string
+- `quest?`: {autoAcceptNext?: boolean, classes?: [string], completion?: string, daily?: boolean, description?: string, dialogue?: string, factions?: [string], flags?: [string], giver?: string, id?: string, itemTable?: string, level?: integer, next?: string, objectives?: [object], prerequisites?: [string], repeatable?: boolean, requires?: string, rewards?: {choices?: [object], flags?: [string], items?: [object], loot?: string, money?: integer, reputation?: object, xp?: integer}, shareable?: boolean, summary?: string, title?: string, turnIn?: string}
+- `rolls?`: integer
+
+Result:
+
+- `chain`: [string]
+- `chainMoney`: integer
+- `chainXP`: integer
+- `drops`: [{expectedKills: number, item: string, objective: integer, perKill: number, table: string}]
+- `outline`: [string]
+- `references`: [{found: [string], name: string, role: string}]
+- `summary`: string
+- `warnings`: [string]
+
+### `quest.set`
+
+**Set Quest** · _undoable_, _idempotent_
+
+Replaces a .quest file's whole contents and reimports it (a running game reads it for the next request; players' progress is kept by objective index). Undoable. For a few changes, quest.edit is shorter. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `id?`: string
+- `path?`: string
+- `quest`: {autoAcceptNext?: boolean, classes?: [string], completion?: string, daily?: boolean, description?: string, dialogue?: string, factions?: [string], flags?: [string], giver?: string, id?: string, itemTable?: string, level?: integer, next?: string, objectives?: [object], prerequisites?: [string], repeatable?: boolean, requires?: string, rewards?: {choices?: [object], flags?: [string], items?: [object], loot?: string, money?: integer, reputation?: object, xp?: integer}, shareable?: boolean, summary?: string, title?: string, turnIn?: string}
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `outline`: [string]
+- `path`: string
+- `quest`: {autoAcceptNext?: boolean, classes?: [string], completion?: string, daily?: boolean, description?: string, dialogue?: string, factions?: [string], flags?: [string], giver?: string, id?: string, itemTable?: string, level?: integer, next?: string, objectives?: [object], prerequisites?: [string], repeatable?: boolean, requires?: string, rewards?: {choices?: [object], flags?: [string], items?: [object], loot?: string, money?: integer, reputation?: object, xp?: integer}, shareable?: boolean, summary?: string, title?: string, turnIn?: string}
+- `summary`: string
+- `warnings`: [string]
+
+### `quest.state`
+
+**Quest State**
+
+While playing: a player's quest log (status and each objective's progress), what it turned in, its flags, every quest's status for it (unavailable, available, active, ready, failed, done) and its last quest events. With `op` it first acts as that player through the same World API a server runs: accept (quest, at npc or any giver in range), abandon, turnIn (quest, choice, at npc), share (to its loot group), event (name: a custom objective event), flag (name, on), interact (npc: credits interact / gather / deliver).
+
+Arguments:
+
+- `choice?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `name?`: string
+- `npc?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `on?`: boolean
+- `op?`: string
+- `quest?`: string
+
+Result:
+
+- `completed`: object
+- `events`: [string]
+- `failure?`: string
+- `flags`: [string]
+- `granted`: [string]
+- `log`: [{objectives: [string], quest: string, status: string}]
+- `message`: string
+- `ok`: boolean
+- `owner`: string
+- `statuses`: object
 
 ## scene
 
@@ -7525,6 +7901,132 @@ Result:
 - `valueKeys`: [string]
 - `warnings`: [string]
 - `widgets`: [string]
+
+## vendor
+
+### `vendor.edit`
+
+**Edit Vendor** · _undoable_
+
+Changes part of a .vendor file in one undoable step: fields (top-level keys), updateItems (offer index → fields), removeItems (indices), addItems (appended). Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `addItems?`: [{cost?: [object], count?: integer, item?: string, price?: integer, restock?: number, stock?: integer}]
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `fields?`: any — Any JSON value.
+- `path?`: string
+- `removeItems?`: [integer]
+- `updateItems?`: object
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `offers`: [string]
+- `path`: string
+- `vendor`: {buyback?: integer, greeting?: string, itemTable?: string, items?: [object], name?: string, range?: number, repairCost?: number, repairs?: boolean, sellRate?: number}
+- `warnings`: [string]
+
+### `vendor.examples`
+
+**Vendor Examples** · _read-only_, _idempotent_
+
+Returns .vendor files to copy or adapt, for the starter item table: General Goods (stacks for money, a limited item that restocks) and Blacksmith (repairs, an offer that costs items as well as money). Pass `name` for one; vendor.new {example} writes one.
+
+Arguments:
+
+- `name?`: string
+
+Result:
+
+- `examples`: [{description: string, name: string, vendor: object}]
+
+### `vendor.get`
+
+**Get Vendor** · _read-only_, _idempotent_
+
+Reads a .vendor file as stored, one line per offer and warnings (negative numbers, free offers, restock without stock, items missing from its itemTable).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `offers`: [string]
+- `path`: string
+- `vendor`: {buyback?: integer, greeting?: string, itemTable?: string, items?: [object], name?: string, range?: number, repairCost?: number, repairs?: boolean, sellRate?: number}
+- `warnings`: [string]
+
+### `vendor.new`
+
+**New Vendor**
+
+Writes a .vendor file in `folder` and imports it: `vendor` as given, else the example `example` (vendor.examples), else General Goods. Give an NPC a Vendor {file: path} to make it sell. Returns the file, one line per offer and warnings. A .vendor file (every key optional): name, greeting, itemTable (for warnings), items [{item, price (money per purchase), cost [{item, count}] (items taken per purchase), count (items per purchase, 1), stock (purchases before it sells out; 0 unlimited), restock (seconds after the first purchase from full until it refills)}], buyback (12: sold items each player can buy back), repairs (false), repairCost (money per durability point, 1), sellRate (× an item's sellPrice, 1), range (6 m). A Vendor component {file, items} makes an entity sell it; servers run NetVendorServer.
+
+Arguments:
+
+- `example?`: string
+- `folder?`: string
+- `name?`: string
+- `vendor?`: {buyback?: integer, greeting?: string, itemTable?: string, items?: [object], name?: string, range?: number, repairCost?: number, repairs?: boolean, sellRate?: number}
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `offers`: [string]
+- `path`: string
+- `vendor`: {buyback?: integer, greeting?: string, itemTable?: string, items?: [object], name?: string, range?: number, repairCost?: number, repairs?: boolean, sellRate?: number}
+- `warnings`: [string]
+
+### `vendor.set`
+
+**Set Vendor** · _undoable_, _idempotent_
+
+Replaces a .vendor file's whole contents and reimports it (vendors using it pick it up while playing). Undoable. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+- `vendor`: {buyback?: integer, greeting?: string, itemTable?: string, items?: [object], name?: string, range?: number, repairCost?: number, repairs?: boolean, sellRate?: number}
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `offers`: [string]
+- `path`: string
+- `vendor`: {buyback?: integer, greeting?: string, itemTable?: string, items?: [object], name?: string, range?: number, repairCost?: number, repairs?: boolean, sellRate?: number}
+- `warnings`: [string]
+
+### `vendor.trade`
+
+**Trade with Vendor**
+
+While playing: trades as `entity` with `vendor` through the same World API a server runs for clients (one atomic edit of money and items): op offers (report only), buy (offer `index`, `count` purchases), sell (the item `at` a bag slot, `count` of it), buyback (`index` of the player's buyback list) or repair. Returns the result, the player's money, the offers with stock left, the buyback list and the repair cost.
+
+Arguments:
+
+- `at?`: string
+- `count?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `index?`: integer
+- `op?`: string
+- `vendor`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `balance`: integer
+- `buyback`: [{item: object, price: integer}]
+- `failure?`: string
+- `message`: string
+- `money`: integer
+- `offers`: [{index: integer, item: object, left: integer, restockIn: number}]
+- `ok`: boolean
+- `repairCost?`: integer
+- `warnings`: [string]
 
 ## vfx
 

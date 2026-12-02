@@ -14,12 +14,12 @@ import Foundation
 
 let usage = """
     Usage: GameRunner <target | module.dylib> [scene.json] [--package <folder>] [--no-build] [--backend metal|vulkan|null]
-           GameRunner <target | module.dylib> [scene.json] --server [--port 7777] [--host ::] [--ws-port 7778 | --no-ws] [--cert <pem> --key <pem>]
+           GameRunner <target | module.dylib> [scene.json] --server [--port 7777] [--host ::] [--ws-port 7778 | --no-ws] [--wt-port 7779] [--cert <pem> --key <pem>]
                       [--ws-ping 15] [--tick-rate 20] [--health-port 8080 | --no-health]
                       [--log text|json] [--avatars] [--max-clients 16] [--snapshot-rate <hz>] [--save-slot <name>] [--autosave <s>]
                       [--stats-interval <s>] [--bandwidth <bytes/s>]   (a dedicated server: docs/Server.md)
                       [--token-key <hex> (or ACRO_TOKEN_KEY) | --insecure-dev] [--token-protocol <id>] [--token-address <host:port>]
-           GameRunner <target | module.dylib> [scene.json] --connect <host:port | ws://host:7778 | wss://host:7778> [--insecure] [--headless [--bot]]
+           GameRunner <target | module.dylib> [scene.json] --connect <host:port | ws://host:7778 | wss://host:7778 | https://host:7779> [--insecure] [--headless [--bot]]
                       [--token <hex> (or ACRO_CONNECT_TOKEN)]
            GameRunner <target | module.dylib> --check
            GameRunner <target | module.dylib | none> [scene.json] --playtest <file.playtest.json | folder> [--playtest …] [--report <out.json>]
@@ -83,7 +83,7 @@ while !arguments.isEmpty {
     case "--bot":
         bot = true
     case "--tick-rate", "--snapshot-rate", "--max-clients", "--health-port", "--health-host", "--no-health", "--log", "--avatars",
-         "--stats-interval", "--save-slot", "--autosave", "--bandwidth", "--ws-port", "--no-ws", "--cert", "--key", "--ws-ping",
+         "--stats-interval", "--save-slot", "--autosave", "--bandwidth", "--ws-port", "--no-ws", "--wt-port", "--cert", "--key", "--ws-ping",
          "--token-key", "--insecure-dev", "--token-protocol", "--token-address":
         do {
             _ = try serverOptions.apply(flag: argument) { value(argument) }
@@ -92,7 +92,7 @@ while !arguments.isEmpty {
         }
     case "--connect":
         let address = value("--connect")
-        guard let parsed = NetServerAddress(address) else { fail("--connect needs host:port (UDP), ws://host:port or wss://host:port, not '\(address)'") }
+        guard let parsed = NetServerAddress(address) else { fail("--connect needs host:port (UDP), ws:// or wss://host:port (WebSocket) or https://host:port (WebTransport), not '\(address)'") }
         connect = parsed
     case "--insecure":
         insecure = true
