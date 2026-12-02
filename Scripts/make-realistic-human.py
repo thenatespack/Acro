@@ -411,13 +411,13 @@ LID_R = EYE_R + 0.0019
 
 # Head sections, y: front z at x = 0 (no nose or lips), half width, z where widest, back z, exponents.
 HEAD_TABLE = [
-    (1.497, -0.066, 0.014, -0.052, -0.036, 2.0, 2.0),
-    (1.505, -0.083, 0.031, -0.052, -0.012, 2.0, 2.0),
-    (1.516, -0.0925, 0.043, -0.036, 0.008, 2.1, 2.1),
-    (1.530, -0.0915, 0.0485, -0.016, 0.026, 2.15, 2.15),
-    (1.545, -0.0965, 0.0535, 0.003, 0.048, 2.2, 2.2),
-    (1.560, -0.0995, 0.0585, 0.013, 0.069, 2.25, 2.25),
-    (1.575, -0.0975, 0.0630, 0.016, 0.085, 2.3, 2.3),
+    (1.5050, -0.072, 0.020, -0.048, -0.030, 2.0, 2.0),
+    (1.5125, -0.084, 0.033, -0.048, -0.008, 2.0, 2.0),
+    (1.5230, -0.0945, 0.044, -0.034, 0.010, 2.1, 2.1),
+    (1.5327, -0.0928, 0.0497, -0.016, 0.026, 2.15, 2.15),
+    (1.5463, -0.0985, 0.0547, 0.003, 0.048, 2.2, 2.2),
+    (1.560, -0.1012, 0.0597, 0.013, 0.069, 2.25, 2.25),
+    (1.575, -0.0975, 0.0642, 0.016, 0.085, 2.3, 2.3),
     (1.590, -0.0935, 0.0682, 0.016, 0.095, 2.35, 2.35),
     (1.610, -0.0905, 0.0702, 0.015, 0.101, 2.4, 2.4),
     (1.630, -0.0895, 0.0726, 0.013, 0.104, 2.45, 2.45),
@@ -431,10 +431,13 @@ def head_base():
     sections = section_field(HEAD_TABLE, HEAD_TOP)
     neck = capsule((0, 1.36, 0.024), (0, 1.585, 0.02), 0.0575, 0.0525)
     scm = capsule((0.047, 1.585, 0.036), (0.016, 1.43, -0.03), 0.0095, 0.008)
+    # Under the chin: fills the corner between the jaw's underside and the throat a little.
+    submental = ellipsoid((0, 1.497, -0.045), (0.034, 0.016, 0.03))
 
     def f(p):
         q = (abs(p[0]), p[1], p[2])
         d = smin(sections(p), neck(p), 0.028)
+        d = smin(d, submental(p), 0.014)
         return smin(d, scm(q), 0.024)
     return f
 
@@ -445,22 +448,25 @@ def head_sdf():
         ridge((0.010, 1.6445, -0.091), (0.045, 1.6475, -0.075), 0.0075, 0.0028),  # brow ridge
         bump((0.049, 1.606, -0.056), (0.019, 0.013, 0.019), 0.0027),             # cheekbone
         bump((0.067, 1.652, -0.036), (0.014, 0.018, 0.018), -0.0012),             # temple
-        bump((0.042, 1.566, -0.068), (0.018, 0.02, 0.018), 0.0018),               # cheek fullness
+        bump((0.042, 1.566, -0.066), (0.02, 0.022, 0.02), 0.0032),                # cheek fullness
+        ridge((0.051, 1.541, 0.012), (0.021, 1.52, -0.08), 0.0085, 0.0009),       # jaw line
+        ridge((0.0292, 1.5535, -0.0872), (0.0305, 1.5425, -0.0855), 0.0026, 0.0010),  # beside the mouth corner
         bump((0.052, 1.537, 0.017), (0.012, 0.011, 0.014), 0.0028),               # jaw angle
-        bump((0.0, 1.517, -0.091), (0.013, 0.009, 0.01), 0.0026),                 # chin
+        bump((0.0, 1.5235, -0.0915), (0.014, 0.0095, 0.01), 0.0034),              # chin
         ridge((0.0, 1.5305, -0.092), (0.014, 1.531, -0.089), 0.0045, -0.0018),    # under the lower lip
         ridge((0.0185, 1.582, -0.092), (0.0285, 1.5545, -0.088), 0.005, -0.0008),  # nasolabial fold
         ridge((0.027, 1.585, -0.087), (0.037, 1.557, -0.081), 0.009, 0.0016),     # cheek beside it
-        bump((0.0268, 1.5505, -0.0895), (0.004, 0.004, 0.004), -0.0014),         # mouth corner
+        bump((0.0266, 1.5502, -0.0895), (0.0035, 0.0035, 0.004), -0.0024),       # mouth corner (the fold)
         ridge((0.0, 1.5735, -0.0985), (0.0, 1.5625, -0.1012), 0.0032, -0.0007),   # philtrum groove
         ridge((0.0055, 1.5735, -0.098), (0.0055, 1.5625, -0.1005), 0.0026, 0.0006),  # philtrum columns
     ]
     socket = ellipsoid((0.0325, 1.6255, -0.0815), (0.0175, 0.0122, 0.0115))
     lids = ellipsoid(EYE_C, (LID_R, LID_R, LID_R))
-    bridge = capsule((0, 1.6345, -0.0895), (0, 1.5935, -0.1125), 0.005, 0.0068)
+    bridge = capsule((0, 1.6345, -0.0895), (0, 1.5935, -0.1100), 0.005, 0.0066)
     nose_side = capsule((0.003, 1.628, -0.0866), (0.0085, 1.5885, -0.0985), 0.0042, 0.0058)
-    tip = ellipsoid((0, 1.5895, -0.1102), (0.0092, 0.0082, 0.0086))
-    ala = ellipsoid((0.0125, 1.5835, -0.0975), (0.0058, 0.0066, 0.0074))
+    tip = ellipsoid((0, 1.5895, -0.1078), (0.0092, 0.0082, 0.0084))
+    septum = capsule((0, 1.63, -0.087), (0, 1.586, -0.1), 0.0062, 0.0066)
+    ala = ellipsoid((0.0138, 1.5838, -0.0968), (0.0066, 0.0069, 0.0079))
 
     def upper_lip(p):  # forward bulge of the upper lip's red, tapering to the corners
         x = abs(p[0])
@@ -486,10 +492,11 @@ def head_sdf():
         d -= 0.25 * (upper_lip(p) + lower_lip(p))
         d = smax(d, -socket(q), 0.0055)
         d = smin(d, lids(q), 0.003)
-        nose = smin(bridge(p), nose_side(q), 0.007)
+        nose = smin(bridge(p), nose_side(q), 0.009)
         nose = smin(nose, tip(p), 0.0045)
-        nose = smin(nose, ala(q), 0.0035)
-        d = smin(d, nose, 0.0075)
+        nose = smin(nose, septum(p), 0.004)
+        nose = smin(nose, ala(q), 0.0026)
+        d = smin(d, nose, 0.009)
         return d
     return f
 
@@ -528,10 +535,10 @@ def lip_cage(stations, protrude):
     return cage
 
 
-UPPER_LIP = [(0.0, 1.5562, 0.0050), (0.005, 1.5567, 0.0049), (0.01, 1.5563, 0.0044), (0.015, 1.5554, 0.0036),
-             (0.0195, 1.5543, 0.0026), (0.0232, 1.5532, 0.0016), (0.0258, 1.5523, 0.0008)]
-LOWER_LIP = [(0.0, 1.5440, 0.0053), (0.0055, 1.5442, 0.0051), (0.011, 1.5449, 0.0045), (0.016, 1.5464, 0.0035),
-             (0.0205, 1.5482, 0.0024), (0.0242, 1.5502, 0.0011)]
+UPPER_LIP = [(0.0, 1.5548, 0.0050), (0.005, 1.5553, 0.0049), (0.01, 1.5549, 0.0044), (0.015, 1.5540, 0.0036),
+             (0.0195, 1.5529, 0.0026), (0.0232, 1.5518, 0.0016), (0.0258, 1.5509, 0.0008)]
+LOWER_LIP = [(0.0, 1.5456, 0.0053), (0.0055, 1.5458, 0.0051), (0.011, 1.5465, 0.0045), (0.016, 1.5480, 0.0035),
+             (0.0205, 1.5498, 0.0024), (0.0242, 1.5518, 0.0011)]
 
 
 def gradient(f, p, h=0.0005):
@@ -551,7 +558,7 @@ def shoot(sdf, base, p0, depth=0.018):
 
 
 # Columns: degrees round the vertical axis from the front (0) to the back (180).
-HEAD_COLS = [0, 4, 8, 11.5, 15, 18.5, 22, 25.5, 29, 33, 38, 44, 51, 59, 68, 78, 90, 106, 124, 143, 162, 180]
+HEAD_COLS = [0, 2.5, 5, 7.5, 10, 12.5, 15.5, 18.5, 22, 25.5, 29, 33, 38, 44, 51, 59, 68, 78, 90, 106, 124, 143, 162, 180]
 CRANIUM_C = (1.652, 0.009)
 
 
@@ -560,8 +567,8 @@ def head_rows():
     rows = []
     for phi in (76, 63, 51, 40, 30):
         rows.append(((CRANIUM_C, phi), (CRANIUM_C, phi)))
-    for y in (1.684, 1.669, 1.656, 1.6455, 1.6365, 1.628, 1.616, 1.6065, 1.5975, 1.589, 1.5815, 1.5745,
-              1.5665, 1.5600, 1.5535, 1.5470, 1.5405, 1.5340, 1.5270, 1.5185, 1.5095):
+    for y in (1.684, 1.669, 1.656, 1.6455, 1.6365, 1.628, 1.616, 1.6065, 1.5975, 1.589, 1.5855, 1.5815, 1.578, 1.5745,
+              1.5665, 1.5600, 1.5535, 1.5470, 1.5405, 1.5345, 1.5285, 1.5235, 1.5160):
         rows.append((((y, 0.0), 0), ((y, 0.0), 0)))
     rows.append((((1.540, -0.02), -50), ((1.50, 0.02), 0)))
     rows.append((((1.525, -0.02), -62), ((1.487, 0.02), 0)))
@@ -570,8 +577,13 @@ def head_rows():
     return rows
 
 
+# Rows under the nose tip: their heights -> the elevation (degrees) of rays from inside the nose.
+NOSE_C = (0.0, 1.5965, -0.0975)
+NOSE_UNDERSIDE = {1.589: -12.0, 1.5855: -34.0, 1.5815: -54.0, 1.578: -70.0, 1.5745: -84.0}
+# The nostrils: cage points on the nose's underside pushed up and back into a pocket.
+NOSTRIL_PUSH = [(16, 2, (0.0, 0.0028, 0.0012)), (16, 3, (-0.0004, 0.0026, 0.0012))]
 EYE_ROWS = (10, 11)     # the eye hole between these rows (1.628 and 1.616)
-EYE_COLS = (3, 8)       # and these columns (11.5 and 29 degrees)
+EYE_COLS = (5, 10)      # and these columns (12.5 and 29 degrees)
 
 
 def eye_border(t, upper):
@@ -614,6 +626,17 @@ def head_cage():
             if seam:
                 p0 = (0.0, p0[1], p0[2])
             p = shoot(sdf, base, p0)
+            # Under the nose tip, rays fan down from inside the nose so the rows spread over its
+            # underside (the columella, nostrils and wings) instead of bunching at the tip.
+            y_row = front[0][0]
+            if y_row in NOSE_UNDERSIDE and theta < 20.0:
+                el = math.radians(NOSE_UNDERSIDE[y_row])
+                ta = math.radians(min(theta * 4.0, 75.0))
+                dn = (math.sin(ta), math.cos(ta) * math.sin(el), -math.cos(ta) * math.cos(el))
+                hit = raycast(sdf, NOSE_C, norm(dn), tmax=0.05, step=0.0004)
+                wgt = smoothstep(19.0, 9.0, theta)
+                if hit:
+                    p = lerp(p, hit, wgt)
             if seam:
                 p = (0.0, p[1], p[2])
             line.append(p)
@@ -644,6 +667,8 @@ def head_cage():
                 p = sub(p, mul(gradient(sdf, p), sink * fade))
             grid[row][c0 + k] = p
 
+    for (r, c, push) in NOSTRIL_PUSH:
+        grid[r][c] = add(grid[r][c], push)
     index = [[cage.point(p) for p in line] for line in grid]
     holes = {(r0, c) for c in range(c0, c1)}
     # The crown (under the hair) closes with a pole; the hair's shell gets a quad-grid cap.
@@ -1198,98 +1223,178 @@ def arm_sdf():
     return f
 
 
-def arm_cage():
-    sdf = arm_sdf()
-    centers = []
-    for t in (0.04, 0.09, 0.15, 0.21, 0.26, 0.30):
-        centers.append(add(SHOULDER, mul(UPPER_DIR, t)))
-    centers.append(ELBOW)
-    for t in (0.03, 0.07, 0.12, 0.17, 0.215, 0.255):
-        centers.append(add(ELBOW, mul(FORE_DIR, t)))
-    for t in (0.022, 0.045, 0.066, 0.082):
-        centers.append(add(WRIST, mul(FORE_DIR, t)))
-    around = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330]
-    cage = tube(sdf, centers, around, hint=HAND_W, radius_hint=0.12, caps=(True, False))
-    # The palm's end rounds off under the finger bases (the knuckles), toward their middle.
-    last = cage.rings[-1]
-    pts = [cage.points[i] for i in last]
-    mid = mul(add(add((0.0, 0.0, 0.0), pts[0]), pts[len(pts) // 2]), 0.5)
-    mid = add(mid, mul(PALM_N, -0.003))
-    end = [cage.point(add(lerp(p, mid, 0.45), mul(FORE_DIR, 0.008))) for p in pts]
-    n = len(last)
-    for k in range(n):
-        cage.quad(last[k], last[(k + 1) % n], end[(k + 1) % n], end[k])
-    cage.faces.append(list(end))
-    if orient_check(cage) < 0:
-        cage.faces = [list(reversed(f)) for f in cage.faces]
-    return cage
+def boundary_loop(faces):
+    """The boundary of a patch of faces as one loop, in the faces' winding."""
+    directed = {}
+    for f in faces:
+        for k in range(len(f)):
+            directed[(f[k], f[(k + 1) % len(f)])] = True
+    nxt = {a: b for (a, b) in directed if (b, a) not in directed}
+    start = next(iter(nxt))
+    loop = [start]
+    while nxt[loop[-1]] != start:
+        loop.append(nxt[loop[-1]])
+    return loop
 
 
-FINGERS = [  # (offset across the knuckles toward the thumb, segment lengths, radius, spread degrees)
-    ("Index", 0.0232, (0.041, 0.024, 0.019), 0.0093, 2),
-    ("Middle", 0.0077, (0.045, 0.027, 0.021), 0.0095, 0),
-    ("Ring", -0.0077, (0.042, 0.026, 0.020), 0.0089, -2),
-    ("Pinky", -0.0222, (0.032, 0.019, 0.017), 0.0078, -5),
+def extrude(cage, faces, rings_for):
+    """Replaces `faces` (a patch of the cage) by a tube grown out of its boundary loop and capped:
+    rings_for(loop points) returns the new rings' points, each in the loop's order."""
+    loop = boundary_loop(faces)
+    for f in faces:
+        cage.faces.remove(f)
+    prev = loop
+    for ring in rings_for([cage.points[i] for i in loop]):
+        idx = [cage.point(p) for p in ring]
+        n = len(prev)
+        for k in range(n):
+            cage.quad(prev[k], prev[(k + 1) % n], idx[(k + 1) % n], idx[k])
+        prev = idx
+    cage.faces.append(list(prev))
+
+
+def digit_rings(base, direction, bend_toward, stations, joints, curl, across):
+    """Rings for a finger or thumb grown out of the loop `base`: the loop's points keep their angle
+    round the digit; stations are (distance along the digit, half width, half thickness); the
+    digit bends toward `bend_toward` by `curl` degrees at each of the `joints` (distances)."""
+    c0 = mul(reduce_add(base), 1.0 / len(base))
+    u0 = norm(sub(across, mul(direction, dot(across, direction))))
+    v0 = cross(direction, u0)
+    if dot(v0, bend_toward) < 0:
+        v0 = mul(v0, -1.0)
+    angles = [math.atan2(dot(sub(p, c0), v0), dot(sub(p, c0), u0)) for p in base]
+
+    def frame_at(s):
+        d, v, c = direction, v0, c0
+        travelled = 0.0
+        for j in sorted(joints) + [1e9]:
+            step = min(s, j) - travelled
+            if step <= 0:
+                break
+            c = add(c, mul(d, step))
+            travelled += step
+            if travelled >= s:
+                break
+            ang = math.radians(curl)
+            d, v = norm(add(mul(d, math.cos(ang)), mul(v, math.sin(ang)))), norm(sub(mul(v, math.cos(ang)), mul(d, math.sin(ang))))
+        return c, d, v
+
+    rings = []
+    for (s, hw, ht) in stations:
+        c, d, v = frame_at(s)
+        u = norm(cross(v, d))
+        if dot(u, u0) < 0:
+            u = mul(u, -1.0)
+        rings.append([add(c, add(mul(u, hw * math.cos(a)), mul(v, ht * math.sin(a)))) for a in angles])
+    return rings
+
+
+def reduce_add(points):
+    s = (0.0, 0.0, 0.0)
+    for p in points:
+        s = add(s, p)
+    return s
+
+
+# Across the palm's end (toward the thumb, +): where the four fingers' bases divide it.
+KNUCKLE_COLS = [1.0, 0.5, 0.0, -0.5, -1.0]
+FINGERS = [  # (segment lengths, half width, half thickness at the base, spread degrees)
+    ("Index", (0.042, 0.025, 0.020), 0.0098, 0.0104, 1.5),
+    ("Middle", (0.046, 0.028, 0.021), 0.0100, 0.0106, 0.0),
+    ("Ring", (0.043, 0.027, 0.020), 0.0095, 0.0101, -1.5),
+    ("Pinky", (0.033, 0.020, 0.018), 0.0084, 0.0090, -4.0),
 ]
 
 
-def finger_cage(base, direction, lengths, radius, curl=12.0, palm_n=PALM_N):
-    """A finger: rings along three bent segments, slightly flattened, knuckles a little fuller."""
-    pts = [base]
-    d = direction
-    for i, seg in enumerate(lengths):
-        # Bend toward the palm at each joint.
-        ang = math.radians(curl * (i + 0.6))
-        dd = norm(add(mul(direction, math.cos(ang)), mul(palm_n, math.sin(ang))))
-        pts.append(add(pts[-1], mul(dd, seg)))
-        d = dd
+def palm_ring(t, hw, dorsal, palmar, arch, side_out=1.06):
+    """A ring of 12 across the palm at `t` along the hand: the back of the hand in 5 points (thumb
+    side first), the little-finger side, the palm in 5 points back, the thumb side."""
+    c = add(WRIST, mul(FORE_DIR, t))
+    pts = []
+    for s in KNUCKLE_COLS:
+        pts.append(add(add(c, mul(HAND_W, hw * s)), mul(PALM_N, -(dorsal + arch * (1 - s * s)))))
+    pts.append(add(c, mul(HAND_W, -hw * side_out)))
+    for s in reversed(KNUCKLE_COLS):
+        pts.append(add(add(c, mul(HAND_W, hw * s)), mul(PALM_N, palmar - 0.35 * arch * (1 - s * s))))
+    pts.append(add(c, mul(HAND_W, hw * side_out)))
+    return pts
+
+
+# The palm from the wrist to the knuckles: (along the hand, half width, back, palm, arch of the back).
+PALM_STATIONS = [(0.012, 0.0285, 0.0135, 0.0135, 0.002), (0.034, 0.035, 0.0122, 0.0145, 0.0045),
+                 (0.056, 0.039, 0.0112, 0.0135, 0.0055), (0.076, 0.041, 0.0106, 0.0122, 0.0055),
+                 (0.092, 0.0415, 0.0108, 0.0112, 0.0045)]
+
+
+def arm_cage():
+    """The +x arm and hand as one cage: rings round the arm (rays at the angles of the palm's ring,
+    so they line up) into analytic palm rings; the palm's end is a 4 x 2 grid whose cell pairs grow
+    into the fingers, and two faces on the thumb side near the wrist grow into the thumb."""
+    sdf = arm_sdf()
     cage = Cage()
+    # The palm ring's angles round the forearm axis, for the arm's rays.
+    ref = palm_ring(0.0, 0.03, 0.014, 0.014, 0.0)
+    u0 = HAND_W
+    v0 = cross(FORE_DIR, HAND_W)
+    angles = [math.degrees(math.atan2(dot(sub(p, WRIST), v0), dot(sub(p, WRIST), u0))) for p in ref]
+    centers = [add(SHOULDER, mul(UPPER_DIR, t)) for t in (0.04, 0.09, 0.15, 0.21, 0.26, 0.30)]
+    centers.append(ELBOW)
+    centers += [add(ELBOW, mul(FORE_DIR, t)) for t in (0.03, 0.07, 0.12, 0.17, 0.21, 0.24)]
     rings = []
-    total = sum(lengths)
-    stations = []
-    acc = 0.0
-    stations.append((0, -0.01, 1.05))
-    for i, seg in enumerate(lengths):
-        stations.append((i, 0.15, 1.08 if i > 0 else 1.0))
-        stations.append((i, 0.55, 0.96))
-        stations.append((i, 0.92, 1.04))
-    stations[-1] = (len(lengths) - 1, 0.86, 0.9)
-    for (i, t, s) in stations:
-        a, b = pts[i], pts[i + 1]
-        c = lerp(a, b, t) if t >= 0 else add(a, mul(norm(sub(b, a)), t))
-        segdir = norm(sub(b, a))
-        u = norm(sub(palm_n, mul(segdir, dot(palm_n, segdir))))
-        v = cross(segdir, u)
-        taper = 1.0 - 0.18 * ((i + max(t, 0)) / len(lengths))
-        r = radius * s * taper
+    for i, c in enumerate(centers):
+        d = sub(centers[min(i + 1, len(centers) - 1)], centers[max(i - 1, 0)])
+        u, v = frame(d, HAND_W)
         ring = []
-        for k in range(10):
-            ang = 2 * math.pi * k / 10
-            # flatter on the back of the finger (toward -u), round pad toward +u
-            ru = r * (0.92 if math.cos(ang) < 0 else 1.0)
-            ring.append(cage.point(add(c, add(mul(u, ru * math.cos(ang)), mul(v, r * 1.02 * math.sin(ang))))))
+        for a in angles:
+            ar = math.radians(a)
+            hit = raycast(sdf, c, add(mul(u, math.cos(ar)), mul(v, math.sin(ar))), tmax=0.12, step=0.001)
+            ring.append(cage.point(hit))
         rings.append(ring)
-    tip = add(pts[-1], mul(d, radius * 0.25))
-    ring_cage(cage, rings, True, True, None, cage.point(tip))
+    for (t, hw, dorsal, palmar, arch) in PALM_STATIONS:
+        rings.append([cage.point(p) for p in palm_ring(t, hw, dorsal, palmar, arch)])
+    n = 12
+    for a, b in zip(rings, rings[1:]):
+        for k in range(n):
+            cage.quad(a[k], a[(k + 1) % n], b[(k + 1) % n], b[k])
+    cage.faces.append(list(reversed(rings[0])))
+    # The palm's end: D (back) 0-4, M (middle) 0-4, P (palm) 0-4; the ring is D0-4, M4, P4-0, M0.
+    end = rings[-1]
+    D = end[0:5]
+    P = list(reversed(end[6:11]))
+    M = [end[11]] + [cage.point(lerp(cage.points[D[j]], cage.points[P[j]], 0.5)) for j in (1, 2, 3)] + [end[5]]
+    cells = []
+    for j in range(4):
+        top = [D[j], D[j + 1], M[j + 1], M[j]]
+        bottom = [M[j], M[j + 1], P[j + 1], P[j]]
+        cage.faces += [top, bottom]
+        cells.append((top, bottom))
+    for (top, bottom), (name, lengths, hw, ht, spread) in zip(cells, FINGERS):
+        sp = math.radians(spread)
+        d = norm(add(mul(FORE_DIR, math.cos(sp)), mul(HAND_W, math.sin(sp))))
+        j1, j2 = lengths[0], lengths[0] + lengths[1]
+        total = sum(lengths)
+        stations = [(0.005, hw * 1.06, ht * 1.06), (0.015, hw * 0.98, ht * 0.92),
+                    (j1 * 0.55, hw * 0.93, ht * 0.86), (j1 - 0.004, hw * 0.95, ht * 0.9), (j1 + 0.003, hw * 0.94, ht * 0.88),
+                    (j1 + lengths[1] * 0.5, hw * 0.88, ht * 0.83), (j2 - 0.003, hw * 0.9, ht * 0.85), (j2 + 0.003, hw * 0.88, ht * 0.83),
+                    (j2 + lengths[2] * 0.5, hw * 0.84, ht * 0.78), (total - 0.005, hw * 0.74, ht * 0.68),
+                    (total - 0.0015, hw * 0.5, ht * 0.46)]
+        extrude(cage, [top, bottom], lambda base, d=d, st=stations, j=(j1, j2):
+                digit_rings(base, d, PALM_N, st, list(j), 13.0, HAND_W))
+    # The thumb: the two faces on the thumb side between the second and third palm rings. It leaves
+    # the palm outward and toward the palm side (the metacarpal), then bends toward the fingers.
+    a, b = rings[len(centers) + 1], rings[len(centers) + 2]
+    thumb_faces = [f for f in cage.faces if f in ([a[10], a[11], b[11], b[10]], [a[11], a[0], b[0], b[11]])]
+    assert len(thumb_faces) == 2
+    td = norm(add(add(mul(FORE_DIR, 0.5), mul(HAND_W, 0.55)), mul(PALM_N, 0.67)))
+    thumb = [(0.006, 0.0118, 0.0135), (0.016, 0.0118, 0.0128), (0.026, 0.0112, 0.0118), (0.034, 0.0108, 0.0110),
+             (0.042, 0.0108, 0.0106), (0.054, 0.0102, 0.0098), (0.062, 0.0101, 0.0096), (0.072, 0.0094, 0.0088),
+             (0.079, 0.0078, 0.0072), (0.082, 0.0052, 0.0048)]
+    extrude(cage, thumb_faces, lambda base: digit_rings(base, td, FORE_DIR, thumb, [0.03, 0.058], 24.0,
+                                                         cross(td, FORE_DIR)))
     if orient_check(cage) < 0:
         cage.faces = [list(reversed(f)) for f in cage.faces]
     return cage
 
-
-def hand_parts(arm_name):
-    parts = []
-    for name, off, lengths, r, spread in FINGERS:
-        base = add(add(add(KNUCKLES, mul(HAND_W, off)), mul(FORE_DIR, -0.016)), mul(PALM_N, -0.0035))
-        sp = math.radians(spread)
-        d = norm(add(mul(FORE_DIR, math.cos(sp)), mul(HAND_W, math.sin(sp))))
-        cage = finger_cage(base, d, lengths, r, curl=14.0)
-        parts.append((name, cage))
-    # Thumb: from the base of the palm toward the front, two segments.
-    tb = add(add(add(WRIST, mul(FORE_DIR, 0.045)), mul(HAND_W, 0.03)), mul(PALM_N, 0.008))
-    td = norm(add(add(mul(FORE_DIR, 0.85), mul(HAND_W, 0.12)), mul(PALM_N, 0.38)))
-    thumb = finger_cage(tb, td, (0.032, 0.028, 0.022), 0.0108, curl=9.0, palm_n=norm(sub(PALM_N, mul(HAND_W, 0.8))))
-    parts.append(("Thumb", thumb))
-    return parts
 
 def sleeve_cage():
     """The +x short sleeve: a tube round the upper arm from inside the shoulder, its hem turned in."""
@@ -1416,9 +1521,10 @@ def part(name, cage, color, roughness, levels=None, mirror=True, parent=None, ex
     return out
 
 
-SKIN = [0.74, 0.55, 0.45]
+SKIN = [0.8, 0.6, 0.49]   # a warm light-medium tone
+SKIN_ROUGHNESS = 0.55
 HAIR = [0.2, 0.14, 0.095]
-LIPS = [0.6, 0.4, 0.36]
+LIPS = [0.7, 0.47, 0.43]  # a deeper, desaturated rose near the skin
 BROWS = [0.24, 0.17, 0.12]
 SHIRT = [0.36, 0.39, 0.35]
 JEANS = [0.17, 0.2, 0.27]
@@ -1437,11 +1543,11 @@ def build():
         face = math.exp(-((p[0] / 0.05) ** 2 + ((p[1] - 1.59) / 0.055) ** 2)) if p[2] < -0.05 else 0.0
         return 0.35 + 0.65 * face
     fit_limit(head, rounds=int(FIT_ROUNDS), rate=0.8, weight=detail)
-    parts.append(part("Head", head, SKIN, 0.5))
-    parts.append(part("Upper Lip", lip_cage(UPPER_LIP, 0.0028), LIPS, 0.42, parent="Head", levels=1))
-    parts.append(part("Lower Lip", lip_cage(LOWER_LIP, 0.0030), LIPS, 0.42, parent="Head", levels=1))
+    parts.append(part("Head", head, SKIN, SKIN_ROUGHNESS, levels=2))
+    parts.append(part("Upper Lip", lip_cage(UPPER_LIP, 0.0026), LIPS, 0.45, parent="Head", levels=2))
+    parts.append(part("Lower Lip", lip_cage(LOWER_LIP, 0.0029), LIPS, 0.45, parent="Head", levels=2))
     parts += eye_parts()
-    parts.append(part("Ear Left", flip_x(ear_cage()), SKIN, 0.5, parent="Head", weld=False, levels=1))
+    parts.append(part("Ear Left", flip_x(ear_cage()), SKIN, SKIN_ROUGHNESS, parent="Head", weld=False, levels=1))
     parts.append(part("Brow Left", flip_x(brow_cage()), BROWS, 0.85, parent="Head", weld=False, levels=1))
     parts.append(part("Hair", hair_cage(), HAIR, 0.62, parent="Head"))
     shirt = shirt_cage()
@@ -1449,10 +1555,7 @@ def build():
     pants = pants_cage()
     parts.append(part("Trousers", pants, JEANS, 0.85))
     parts.append(part("Sleeve Left", flip_x(sleeve_cage()), SHIRT, 0.9, weld=False))
-    arm = arm_cage()
-    parts.append(part("Arm Left", flip_x(arm), SKIN, 0.5, weld=False))
-    for name, cage in hand_parts("Arm Left"):
-        parts.append(part(f"{name} Left", flip_x(cage), SKIN, 0.5, parent="Arm Left", mirror=False))
+    parts.append(part("Arm Left", flip_x(arm_cage()), SKIN, SKIN_ROUGHNESS, weld=False, levels=2))
     parts.append(part("Shoe Left", flip_x(shoe_cage()), LEATHER, 0.45, weld=False))
     parts.append(part("Sole Left", flip_x(sole_cage()), SOLE, 0.8, parent="Shoe Left", mirror=False, levels=1))
     return {"ao": True, "parts": parts}
@@ -1475,10 +1578,13 @@ ABOUT = (
     "follows the scalp with clump ripples and comb grooves, closed at the crown by a quad grid (no pole) and its edge "
     "tucked under the skin. The T-shirt (collar "
     "hugging the neck, hem turned in; chest, deltoids, trapezius and shoulder blades in its loops), the trousers (one "
-    "welded cage over both legs with a crotch seam: buttocks, knees, calves; turned-in hems), the arms with a palm "
-    "the fingers and thumb sink into, the sleeves and the shoes (a sole with a raised arch) are cages too, all at "
-    "`levels` 1 (the cages are dense, so that is smooth; under 60k triangles in all). Skin is "
-    "plain PBR (muted, roughness 0.5): a part can't take the subsurface skin preset"
+    "welded cage over both legs with a crotch seam: buttocks, knees, calves; turned-in hems), each arm and hand one "
+    "cage (the palm's end row splits into four finger extrusions with knuckle loops and rounded tips, the thumb "
+    "grows from the palm's side near the wrist, the forearm runs into the hand without a seam), "
+    "the sleeves and the shoes (a sole with a raised arch) are cages too. The head, "
+    "lips and arms are at `levels` 2, the rest at 1 (about 126k triangles). Skin is "
+    "plain PBR (a warm light-medium tone, roughness 0.55): a part can't take the subsurface skin preset. The "
+    "nostrils are pockets pushed into the nose's underside; the lips are sunk with a mouth-corner fold"
 )
 
 SWIFT_HEADER = """import EditorCore
