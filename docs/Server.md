@@ -193,8 +193,9 @@ A second SIGINT exits at once (status 130). Docker's default stop timeout (10 s)
   gameplay systems (a `networkedWorld`, a GameRunner scene file) gets them (`addGameplay`, reading
   tables from the pack when there is one). Each client is told its player entity
   (`NetPlayerAssignment`, from `messages.players`). With `--avatars`, each character also gets
-  what the services need when it lacks it: an `Inventory` owned by `player-<token client id>`
-  (with a connect token, stable across reconnects) or `client-<n>`, loaded from the store when
+  what the services need when it lacks it: an `Inventory` owned by the token's character owner key
+  (`character-<id>`, from the account service: docs/Accounts.md), else `player-<token client id>`
+  (with a connect token, stable across reconnects), else `client-<n>`, loaded from the store when
   it has one, `Attributes`, `Caster` (player), `Target`, `Health` (team "players"); Health and
   Target replicate with it. Stores (one selection, `GameplayStores`): with `--database`, PostgreSQL
   (see "Database"; quest turn-ins, sales and trades in one transaction); else with `--save-slot`,
@@ -229,8 +230,13 @@ authenticated connections"):
   protected by TLS. `--token-protocol <id>` (default `0x454D4147_4F524341`, "ACROGAME") is the
   protocol id the tokens must carry; `--token-address host:port` (repeatable) makes the server accept
   only tokens that name one of its addresses.
-- **No key: insecure development mode.** There is no login service yet (ACRO_NEEDS 15), so a server
-  without a key still runs, as before, but plaintext: anyone who can reach the ports connects and
+- **The account service** (docs/Accounts.md, `AcroLoginServer`) holds the same key and issues the
+  tokens when a player selects a character: client id = the account id, user data = a
+  `NetTokenIdentity` whose owner key (`character-<id>`) the default wiring uses as the avatar's owner,
+  so that character's record, inventory and quests load. Register the server as a realm there
+  (`AcroLoginServer realm add <name> --address host:7777 --address wss://host:7778 --health
+  http://host:8080/healthz`).
+- **No key: insecure development mode.** A server without a key still runs, as before, but plaintext: anyone who can reach the ports connects and
   anyone on the path can read and forge packets. It logs `server.insecure` (a warning) at start;
   `server.started` and `/healthz` say `connectTokens: false`. `--insecure-dev` asks for this
   explicitly (and ignores `ACRO_TOKEN_KEY`). A malformed `ACRO_TOKEN_KEY` fails closed: an error is
@@ -241,9 +247,11 @@ authenticated connections"):
 Clients pass the token they got from the login: `--token <hex>` (exported players, GameRunner
 `--connect`) or the `ACRO_CONNECT_TOKEN` environment variable, and `?token=<hex>` on a web build's
 page. Browsers have no packet encryption (the wasm build leaves swift-crypto out), so a web client
-joins a token server over **wss://** only. Until a login exists, `swift run NetZone token
---token-key <hex> --server <url>` prints a token for testing (it needs the server key, which real
-clients never hold).
+joins a token server over **wss://** only. Players normally get their token from the account service:
+`--login https://login.example.com` (exported players, GameRunner) or `?login=` (web builds) shows the
+login and character screens and joins with the selected character's token (docs/Accounts.md). For
+testing without one, `swift run NetZone token --token-key <hex> --server <url>` prints a token (it
+needs the server key, which real clients never hold).
 
 ## Web and native game clients
 
@@ -498,8 +506,8 @@ on Linux arm64 (Docker, `swift:6.4-noble`, headless) against the same database.
 - WebTransport (`--wt-port`) needs ngtcp2 1.x installed on the server (Homebrew; Debian 13's GnuTLS
   build; on Ubuntu 24.04, which ships ngtcp2 0.12, built from source); the export's Dockerfile doesn't
   install it or expose a UDP port for it yet. WebSocket stays the default for browsers.
-- No login service to issue connect tokens (ACRO_NEEDS 15), so tokens are opt-in (a key turns
-  them on) rather than always required; key rotation (two keys at once) isn't supported.
+- Connect tokens are opt-in (a key turns them on) rather than always required; the account service
+  (docs/Accounts.md) issues them. Key rotation (two keys at once) isn't supported.
 - Scene switching on a server: `context.loadScene` isn't applied (clients would need to follow).
 - Textures are still cooked into the server's pack (as imported, not compressed); the server
   just never loads them. A cook mode that leaves them out would make packs smaller.
