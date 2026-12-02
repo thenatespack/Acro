@@ -2042,7 +2042,7 @@ and add `base` and `formula` columns); no dedicated stat sheet editor or live fo
 the Data Table tab (formulas are text cells, checked on save); pools are defined per entity on the
 component (no pool templates in a table, no class / race presets); modifiers themselves have no
 duration or stacking rules (timed, stacking buffs are auras, item 8, which add and remove their
-modifiers; equip is "add a source's modifiers" until items, item 10); `Attributes.inCombat` is set by game code (combat state is item 9); interest
+modifiers; equip is "add a source's modifiers" until items, item 10); ~~`Attributes.inCombat` is set by game code (combat state is item 9)~~ done in item 9: the "targeting" system sets it from the combat state (`targeting.drivesAttributes`); interest
 management doesn't exist yet, so owner-only `Attributes` still go to every client (the marker is
 there for item 2); both components use the keyed binary coder (620 bytes for a hero with nine
 stats, two modifiers and one pool) and `Attributes` is resent whole whenever anything in it changes, so a
@@ -2112,10 +2112,11 @@ rolled back +333 ms), `AbilityToolsTests` (examples warning-free and previewed, 
 tab's form, play-mode tools, Visual Script node registration, an agent playtest saved and replayed).
 
 Not done:
-- Targeting and threat are item 9: a pet's "owner's target" is the unit the owner last cast a
-  hostile unit ability at (or `setAbilityTarget`); taunt is logged and recorded
-  (`World.tauntedBy`) and only pets obey it; casts have no line-of-sight check; casting and damage
-  don't set `Attributes.inCombat`.
+- ~~Targeting and threat are item 9~~ Done in item 9 (see "Targeting, threat and combat state"
+  below): a pet assists against its owner's selected target (`Target.current`) while the owner is
+  in combat (the last unit cast at stays the fallback); taunt raises the taunter to the top of the
+  NPC's threat table and fixates it; casts check line of sight (physics raycast) at the start and
+  the end; any hostile ability effect, damage or heal enters combat and sets `Attributes.inCombat`.
 - No hit, crit, miss, dodge, parry or partial-resist rolls, no absorb shields, no haste (cast time
   and GCD don't scale with stats), no spell queue window (a press just before the GCD ends is
   refused, not queued), and no casting of off-GCD instants while casting (`alreadyCasting`).
@@ -2147,6 +2148,68 @@ Not done:
   damage and the slowed `moveSpeed`, saves and replays) rather than committed to SampleGame, which
   has no casters. Playtests don't record `ability.cast` calls, so a recorded playtest drives
   abilities through input actions and visual scripts.
+
+### Targeting, threat and combat state (ACRO_NEEDS item 9)
+
+EngineScene/Gameplay/Targeting: the `Target` component (current and focus target, replicated)
+with `setTarget` validation (a unit within 100 m), target of target, tab-targeting (attackable,
+living units in line of sight within 40 m and a 120° cone in front of the camera, scored distance ×
+(1 + angle / half cone); presses walk the candidates without repeats until each had a turn), line
+of sight (`targeting.lineOfSight`; Engine sets a physics raycast that only non-unit bodies block;
+casts check it at start and finish, `lineOfSight: false` opts out). Threat tables for NPCs with a
+`Threat` component: damage (all sources, through the hit log) × threat multiplier (the `threat`
+stat or modifiers on it: tank stance) × the ability's `threat`; healing 0.5 per effective point
+split across the healer's and the healed unit's enemies; taunt (top threat + fixate); fixate;
+`threat` effects (percent, then amount; -100% drops); pull-over at 110% in melee range / 130%
+beyond; the victim drives `Target`, pets of the NPC and its behavior tree's target (and the
+`topThreatTarget` custom leaf). Combat state: own table, on a table, a pet in combat, or a 5 s
+timer between units without threat tables; leaving at once when the last table drops you;
+`enterCombat` / `leaveCombat` / `threat` combat log lines; drives `Attributes.inCombat`; ability
+requirement `combat: in|out`. Factions from a data table (`reaction`, `friendly` / `hostile` /
+`neutral` lists, `display`; the project's `factions.table`), symmetric (less friendly direction
+wins), warnings for unknown reactions, unknown factions, duplicate listings and disagreeing
+pairs; abilities' enemies are hostile or neutral, allies friendly. Networking (EngineNet
+TargetNet.swift): `TargetRequest` / `TargetReply` (validated on the server, predicted and rolled
+back on the client), `ThreatListEvent` (throttled per NPC), `CombatStateEvent`;
+`NetTargetServer`, `NetTargetClient` (mirror). Engine: the "targeting" system in `addGameplay`,
+`clickTarget(_:picker:for:)` (ScenePicker), `tabTarget(for:camera:)`, `useLineOfSight`,
+`useFactions`. Tools `target.get`, `target.set`, `target.tab`, `target.click`, `threat.get`,
+`combat.state`, `factions.get`, `factions.newTable`. See docs/Gameplay.md. Tests: `TargetingTests`
+(a stanced tank holds threat over a DPS and the pull-over margins, taunt and fixate, healing split
+and threat drops, combat entering / leaving / timers / regen, pets on the owner's target, tab
+through a pack with a wall and a moving pack, line of sight on casts, target validation, faction
+tables), `TargetNetTests` (100 ms each way: the client's selection, the ogre's target and threat
+table on the client, a pull to the client's mage, a refused target rolled back, leaving combat),
+`TargetingToolsTests` (an agent playtest through the tools: faction table, tab through a pack,
+threat table, combat state).
+
+Not done:
+- No target frame, nameplate or threat meter UI (the HUD kit is item 27): the data is there
+  (`target(of:)`, `targetOfTarget`, `threatList` on clients through the mirror).
+- No hit-test for clicks beyond meshes: `clickTarget` picks rendered meshes with `ScenePicker`, so
+  units without a mesh (or only a skinned mesh the picker can't see) can't be clicked; there's no
+  click-forgiveness radius, no "target nearest enemy" / shift-tab reverse / "target last target"
+  keys, and no Visual Script nodes for targets or threat yet.
+- Tab-targeting has no LOS cache: each press raycasts every candidate (fine for a pack, not tuned
+  for a city of 500 units); dead-but-lootable units are never tab candidates.
+- Threat: no threat from resource gains or buffs on allies (only healing), no aggro radius, social
+  aggro, leashing / evade or resets (item 13); an NPC never leaves combat on its own while it has
+  living hostile entries (no "out of reach" drop); healing threat splits evenly instead of WoW's
+  per-mob proportions; Fade-style temporary threat reductions are permanent changes (no restore
+  when the aura ends).
+- Combat timer is 5 s for every action (WoW uses ~5–6 s and different rules per action); no
+  "combat with" lists for players beyond the threat tables.
+- Line of sight is one eye-to-eye ray (no partial visibility, no height of the target's head vs.
+  feet); triggers never block; ground targets are tested 0.25 m above the point.
+- Faction reactions are fixed by the table (no reputation, no per-player standing, no "at war"
+  toggles); units whose team the table doesn't list fall back to the team rule.
+- Networking: `ThreatListEvent` and `CombatStateEvent` go to every client (interest filtering is
+  item 2), threat tables are sent whole (no deltas); the client's tab picks from its mirror, so a
+  candidate the server's world disagrees about (a unit just out of sight there) is refused and
+  rolled back. No game-module or `GameRunner --server` hook creates `NetTargetServer` (as for
+  abilities). Fixate time on clients is the remaining at the last table update, not counted down.
+- No `Threat` / `Target` inspector affordances beyond the default fields; `target.*` mutating
+  tools only work while playing (they change the live world, not undo steps).
 
 ## Follow-ups
 

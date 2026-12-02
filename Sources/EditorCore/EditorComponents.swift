@@ -128,6 +128,9 @@ public enum EditorComponentCatalog {
         // Abilities (Gameplay/Abilities): a caster's spellbook, a summoned pet.
         register(Caster.self) { Caster() }
         register(Pet.self) { Pet() }
+        // Targeting (Gameplay/Targeting): a unit's selected targets; an NPC's threat table.
+        register(Target.self) { Target() }
+        register(Threat.self) { Threat() }
         ComponentRegistry.register(VisualScript.self)
         register(VisualScript.self) { VisualScript() }
         // Visual scripts list component fields from the same defaults Add Component uses.

@@ -52,6 +52,11 @@ extension World {
         case .triggered: return "\(source)'s \(e.reason) triggers \(ability)."
         case .cooldown: return "\(source)'s \(ability) cools down for \(AbilityFormat.number(e.duration)) s."
         case .death: return "\(target) dies."
+        case .threat:
+            // source: the unit whose threat changed; target: the NPC whose table it is.
+            return "\(source)'s threat on \(target) \(e.reason.isEmpty ? "changes" : e.reason) (now \(amount))."
+        case .enterCombat: return "\(target) enters combat\(e.source != nil ? " with \(source)" : "")."
+        case .leaveCombat: return "\(target) leaves combat."
         }
     }
 }

@@ -248,6 +248,8 @@ public enum CombatLogKind: String, Codable, CaseIterable, Sendable {
     case damage, heal, periodicDamage, periodicHeal, resource, miss
     case auraApplied, auraRefreshed, auraRemoved, auraExpired, auraDispelled, auraImmune
     case knockback, teleport, interrupt, dispel, taunt, summon, unsummon, triggered, cooldown, death
+    // Targeting, threat and combat state (ACRO_NEEDS 9). New kinds go at the end: the wire sends the index.
+    case threat, enterCombat, leaveCombat
 }
 
 /// One combat log line. Every effect writes one (`World.abilities.log`).
@@ -306,6 +308,7 @@ public struct CombatLogEntry: Codable, Equatable, Sendable {
 public enum CastFailure: String, Codable, CaseIterable, Sendable, Error {
     case unknownAbility, notKnown, rankTooHigh, dead, alreadyCasting, onCooldown, onGlobalCooldown, noCharges, notEnoughResource
     case noTarget, invalidTarget, targetDead, outOfRange, tooClose, requirementNotMet, lockedOut, stunned, silenced, incapacitated
+    case lineOfSight
 
     public var message: String {
         switch self {
@@ -328,6 +331,7 @@ public enum CastFailure: String, Codable, CaseIterable, Sendable, Error {
         case .stunned: return "Can't do that while stunned"
         case .silenced: return "Can't do that while silenced"
         case .incapacitated: return "Can't do that right now"
+        case .lineOfSight: return "Target not in line of sight"
         }
     }
 }
