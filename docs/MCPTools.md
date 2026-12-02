@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 368 tools.
+named by its id (see README › Use the editor › AI control). 382 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -45,6 +45,7 @@ optional arguments.
 | `layout` | [`layout.reset`](#layoutreset) |
 | `lighting` | [`lighting.bake`](#lightingbake), [`lighting.debug`](#lightingdebug) |
 | `log` | [`log.clear`](#logclear), [`log.read`](#logread) |
+| `loot` | [`loot.edit`](#lootedit), [`loot.examples`](#lootexamples), [`loot.get`](#lootget), [`loot.group`](#lootgroup), [`loot.new`](#lootnew), [`loot.preview`](#lootpreview), [`loot.set`](#lootset), [`loot.state`](#lootstate) |
 | `material` | [`material.get`](#materialget), [`material.set`](#materialset) |
 | `materialGraph` | [`materialGraph.assign`](#materialgraphassign), [`materialGraph.edit`](#materialgraphedit), [`materialGraph.get`](#materialgraphget), [`materialGraph.new`](#materialgraphnew), [`materialGraph.nodes`](#materialgraphnodes), [`materialGraph.open`](#materialgraphopen), [`materialGraph.set`](#materialgraphset) |
 | `meshBuild` | [`meshBuild.compare`](#meshbuildcompare), [`meshBuild.edit`](#meshbuildedit), [`meshBuild.examples`](#meshbuildexamples), [`meshBuild.get`](#meshbuildget), [`meshBuild.new`](#meshbuildnew), [`meshBuild.open`](#meshbuildopen), [`meshBuild.preview`](#meshbuildpreview), [`meshBuild.set`](#meshbuildset), [`meshBuild.viewCamera`](#meshbuildviewcamera) |
@@ -79,6 +80,7 @@ optional arguments.
 | `transform` | [`transform.lookAt`](#transformlookat), [`transform.set`](#transformset) |
 | `ui` | [`ui.click`](#uiclick), [`ui.drag`](#uidrag), [`ui.find`](#uifind), [`ui.hover`](#uihover), [`ui.key`](#uikey), [`ui.scroll`](#uiscroll), [`ui.snapshot`](#uisnapshot), [`ui.type`](#uitype) |
 | `uiLayout` | [`uiLayout.edit`](#uilayoutedit), [`uiLayout.get`](#uilayoutget), [`uiLayout.new`](#uilayoutnew), [`uiLayout.open`](#uilayoutopen), [`uiLayout.place`](#uilayoutplace), [`uiLayout.set`](#uilayoutset) |
+| `vendor` | [`vendor.edit`](#vendoredit), [`vendor.examples`](#vendorexamples), [`vendor.get`](#vendorget), [`vendor.new`](#vendornew), [`vendor.set`](#vendorset), [`vendor.trade`](#vendortrade) |
 | `vfx` | [`vfx.edit`](#vfxedit), [`vfx.get`](#vfxget), [`vfx.new`](#vfxnew), [`vfx.open`](#vfxopen), [`vfx.set`](#vfxset) |
 | `view` | [`view.animateInEditMode`](#viewanimateineditmode), [`view.appearance`](#viewappearance), [`view.frameSelection`](#viewframeselection), [`view.gameCamera`](#viewgamecamera), [`view.goTo`](#viewgoto), [`view.home`](#viewhome), [`view.pick`](#viewpick), [`view.scenePostFX`](#viewscenepostfx), [`view.screenshot`](#viewscreenshot) |
 | `vscript` | [`vscript.attach`](#vscriptattach), [`vscript.edit`](#vscriptedit), [`vscript.get`](#vscriptget), [`vscript.new`](#vscriptnew), [`vscript.nodes`](#vscriptnodes), [`vscript.open`](#vscriptopen), [`vscript.set`](#vscriptset), [`vscript.step`](#vscriptstep), [`vscript.validate`](#vscriptvalidate) |
@@ -3291,6 +3293,178 @@ Result:
 
 - `entries`: [{level: "info" \| "warning" \| "error", message: string, sequence: integer, time: number}]
 - `next`: integer
+
+## loot
+
+### `loot.edit`
+
+**Edit Loot Table** · _undoable_
+
+Changes part of a .loot file in one undoable step, in this order: fields (top-level keys), updateEntries (by entry path: "0", or "1.2" inside entry 1's group), removeEntries (paths), addEntries (appended to the top level or to the group at `addTo`). Returns the table, its outline and warnings. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `addEntries?`: [{chance?: number, classes?: [string], count?: integer, entries?: [object], flag?: string, item?: string, level?: integer, money?: integer, perPlayer?: boolean, pick?: integer, properties?: object, quest?: string, requires?: string, table?: string, weight?: number}]
+- `addTo?`: string
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `fields?`: any — Any JSON value.
+- `path?`: string
+- `removeEntries?`: [string]
+- `updateEntries?`: object
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `outline`: [string]
+- `path`: string
+- `summary`: string
+- `table`: {description?: string, entries?: [object], itemTable?: string, money?: integer, moneyChance?: number, name?: string, pick?: integer, rolls?: integer}
+- `warnings`: [string]
+
+### `loot.examples`
+
+**Loot Examples** · _read-only_, _idempotent_
+
+Returns .loot tables to copy or adapt, written for the starter item table (item.newTable): Wolf (chances, counts, money), Common Drops (one of N by weight with a weighted nothing), Ogre Boss (a pick group, a reference to Common Drops, a per-player quest item, money), Class Loot (class, level, stat and flag conditions). Pass `name` for one; loot.new {example} writes one.
+
+Arguments:
+
+- `name?`: string
+
+Result:
+
+- `examples`: [{description: string, name: string, table: object}]
+
+### `loot.get`
+
+**Get Loot Table** · _read-only_, _idempotent_
+
+Reads a .loot file as stored (defaults left out), with a summary, an outline of its entries and warnings (impossible chances and counts, entries giving two things, formulas that don't parse, referenced tables missing or the file itself, items missing from its itemTable).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `outline`: [string]
+- `path`: string
+- `summary`: string
+- `table`: {description?: string, entries?: [object], itemTable?: string, money?: integer, moneyChance?: number, name?: string, pick?: integer, rolls?: integer}
+- `warnings`: [string]
+
+### `loot.group`
+
+**Set Loot Group**
+
+While playing: makes a loot group (members are Inventory owners; a member leaves any other group), its mode (freeForAll, roundRobin, masterLooter, needBeforeGreed) and quality threshold, or removes it with empty `members`. Groups proper are ACRO_NEEDS 18; this is the minimal LootGroup they will own. Returns loot.state.
+
+Arguments:
+
+- `id`: string
+- `masterLooter?`: string
+- `members?`: [string]
+- `mode?`: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed"
+- `rollTimeout?`: number
+- `threshold?`: "poor" \| "common" \| "uncommon" \| "rare" \| "epic" \| "legendary" \| "artifact"
+
+Result:
+
+- `corpse?`: {entity: entity id, items: [string], locked: [integer], looters: [string], money: integer, personal: object, rolled: boolean, table: string, tagger: string}
+- `events`: [string]
+- `groups`: [{id: string, masterLooter: string, members: [string], mode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", nextRoundRobin: integer, threshold: string (7 cases)}]
+- `rolls`: [{choices: object, eligible: [string], id: integer, item: string, quality: string, secondsLeft: number}]
+
+### `loot.new`
+
+**New Loot Table**
+
+Writes a .loot file in `folder` (default: the Assets root) and imports it: `table` as given, else the example `example` (loot.examples), else Wolf. Returns the table, a summary, an outline of its entries and warnings. Change it with loot.edit, check its drop rates with loot.preview, and give a mob a LootDropper {table: path}. A .loot file (every key optional): name, description, itemTable (a .table, for warnings), rolls (1: times the entries roll), pick (0: each entry rolls its own chance; n: n entries chosen by weight), money (a range: 5, "10-20" or {min, max}; the smallest coin) + moneyChance (%), entries [{item | money | table (another .loot, rolled count times) | entries (a nested group, with its own pick), chance (% , default 100), weight (in a pick group, default 1; an entry with nothing is a weighted "nothing"), count (a range), properties (per-instance data), conditions on the looter: level (a range on the `level` stat), classes ("warrior, paladin" or a list), requires (a stat formula: "strength >= 20"), quest (the looter has the quest: item 12's hook, world.loot.hasQuest), flag (world.loot.hasFlag), perPlayer (each eligible player rolls it for themselves and only they see it; quest entries are per player)}]. A LootDropper component makes a mob roll it on death (shared items and money for the tagger's group, per-player items for each member); world.rollLootTable(path, for:) rolls it for chests and rewards. Problems come back as `warnings`.
+
+Arguments:
+
+- `example?`: string
+- `folder?`: string
+- `name?`: string
+- `table?`: {description?: string, entries?: [object], itemTable?: string, money?: integer, moneyChance?: number, name?: string, pick?: integer, rolls?: integer}
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `outline`: [string]
+- `path`: string
+- `summary`: string
+- `table`: {description?: string, entries?: [object], itemTable?: string, money?: integer, moneyChance?: number, name?: string, pick?: integer, rolls?: integer}
+- `warnings`: [string]
+
+### `loot.preview`
+
+**Preview Loot** · _read-only_, _idempotent_
+
+Simulates `rolls` rolls (1000) of a .loot file (or an inline `table`) and reports how often each item drops (rate 0-1), its count range and average, how often money drops and its average, and how often nothing does. Referenced tables are followed. Give level / class / stats / quests / flags to check conditions as that looter (none: every condition passes), and pass "shared" or "personal" to see only the group's or one player's part. Deterministic for a `seed`.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `class?`: string
+- `flags?`: [string]
+- `level?`: number
+- `pass?`: string
+- `path?`: string
+- `quests?`: [string]
+- `rolls?`: integer
+- `seed?`: integer
+- `stats?`: object
+- `table?`: {description?: string, entries?: [object], itemTable?: string, money?: integer, moneyChance?: number, name?: string, pick?: integer, rolls?: integer}
+
+Result:
+
+- `lines`: [string]
+- `preview`: {averageMoney: number, emptyRate: number, items: [object], moneyRate: number, rolls: integer}
+- `warnings`: [string]
+
+### `loot.set`
+
+**Set Loot Table** · _undoable_, _idempotent_
+
+Replaces a .loot file's whole contents and reimports it (running games pick it up for the next corpse). Undoable. For a few changes, loot.edit is shorter. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+- `table`: {description?: string, entries?: [object], itemTable?: string, money?: integer, moneyChance?: number, name?: string, pick?: integer, rolls?: integer}
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `outline`: [string]
+- `path`: string
+- `summary`: string
+- `table`: {description?: string, entries?: [object], itemTable?: string, money?: integer, moneyChance?: number, name?: string, pick?: integer, rolls?: integer}
+- `warnings`: [string]
+
+### `loot.state`
+
+**Loot State**
+
+While playing: the loot groups, rolls in progress (item, quality, who may roll, choices, seconds left), the last loot events and, with `entity`, a corpse's table, tagger, items (locked ones being rolled for or held for the master looter), per-player items, looters and money. With roll + choice + by it first makes that player's need / greed / pass choice. Players take items with world.lootItem (an index into what they see: the shared items, then their own) or, on a server, NetInventoryClient.loot.
+
+Arguments:
+
+- `by?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `choice?`: "need" \| "greed" \| "pass"
+- `entity?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `roll?`: integer
+
+Result:
+
+- `corpse?`: {entity: entity id, items: [string], locked: [integer], looters: [string], money: integer, personal: object, rolled: boolean, table: string, tagger: string}
+- `events`: [string]
+- `groups`: [{id: string, masterLooter: string, members: [string], mode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", nextRoundRobin: integer, threshold: string (7 cases)}]
+- `rolls`: [{choices: object, eligible: [string], id: integer, item: string, quality: string, secondsLeft: number}]
 
 ## material
 
@@ -7525,6 +7699,132 @@ Result:
 - `valueKeys`: [string]
 - `warnings`: [string]
 - `widgets`: [string]
+
+## vendor
+
+### `vendor.edit`
+
+**Edit Vendor** · _undoable_
+
+Changes part of a .vendor file in one undoable step: fields (top-level keys), updateItems (offer index → fields), removeItems (indices), addItems (appended). Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `addItems?`: [{cost?: [object], count?: integer, item?: string, price?: integer, restock?: number, stock?: integer}]
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `fields?`: any — Any JSON value.
+- `path?`: string
+- `removeItems?`: [integer]
+- `updateItems?`: object
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `offers`: [string]
+- `path`: string
+- `vendor`: {buyback?: integer, greeting?: string, itemTable?: string, items?: [object], name?: string, range?: number, repairCost?: number, repairs?: boolean, sellRate?: number}
+- `warnings`: [string]
+
+### `vendor.examples`
+
+**Vendor Examples** · _read-only_, _idempotent_
+
+Returns .vendor files to copy or adapt, for the starter item table: General Goods (stacks for money, a limited item that restocks) and Blacksmith (repairs, an offer that costs items as well as money). Pass `name` for one; vendor.new {example} writes one.
+
+Arguments:
+
+- `name?`: string
+
+Result:
+
+- `examples`: [{description: string, name: string, vendor: object}]
+
+### `vendor.get`
+
+**Get Vendor** · _read-only_, _idempotent_
+
+Reads a .vendor file as stored, one line per offer and warnings (negative numbers, free offers, restock without stock, items missing from its itemTable).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `offers`: [string]
+- `path`: string
+- `vendor`: {buyback?: integer, greeting?: string, itemTable?: string, items?: [object], name?: string, range?: number, repairCost?: number, repairs?: boolean, sellRate?: number}
+- `warnings`: [string]
+
+### `vendor.new`
+
+**New Vendor**
+
+Writes a .vendor file in `folder` and imports it: `vendor` as given, else the example `example` (vendor.examples), else General Goods. Give an NPC a Vendor {file: path} to make it sell. Returns the file, one line per offer and warnings. A .vendor file (every key optional): name, greeting, itemTable (for warnings), items [{item, price (money per purchase), cost [{item, count}] (items taken per purchase), count (items per purchase, 1), stock (purchases before it sells out; 0 unlimited), restock (seconds after the first purchase from full until it refills)}], buyback (12: sold items each player can buy back), repairs (false), repairCost (money per durability point, 1), sellRate (× an item's sellPrice, 1), range (6 m). A Vendor component {file, items} makes an entity sell it; servers run NetVendorServer.
+
+Arguments:
+
+- `example?`: string
+- `folder?`: string
+- `name?`: string
+- `vendor?`: {buyback?: integer, greeting?: string, itemTable?: string, items?: [object], name?: string, range?: number, repairCost?: number, repairs?: boolean, sellRate?: number}
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `offers`: [string]
+- `path`: string
+- `vendor`: {buyback?: integer, greeting?: string, itemTable?: string, items?: [object], name?: string, range?: number, repairCost?: number, repairs?: boolean, sellRate?: number}
+- `warnings`: [string]
+
+### `vendor.set`
+
+**Set Vendor** · _undoable_, _idempotent_
+
+Replaces a .vendor file's whole contents and reimports it (vendors using it pick it up while playing). Undoable. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+- `vendor`: {buyback?: integer, greeting?: string, itemTable?: string, items?: [object], name?: string, range?: number, repairCost?: number, repairs?: boolean, sellRate?: number}
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `offers`: [string]
+- `path`: string
+- `vendor`: {buyback?: integer, greeting?: string, itemTable?: string, items?: [object], name?: string, range?: number, repairCost?: number, repairs?: boolean, sellRate?: number}
+- `warnings`: [string]
+
+### `vendor.trade`
+
+**Trade with Vendor**
+
+While playing: trades as `entity` with `vendor` through the same World API a server runs for clients (one atomic edit of money and items): op offers (report only), buy (offer `index`, `count` purchases), sell (the item `at` a bag slot, `count` of it), buyback (`index` of the player's buyback list) or repair. Returns the result, the player's money, the offers with stock left, the buyback list and the repair cost.
+
+Arguments:
+
+- `at?`: string
+- `count?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `index?`: integer
+- `op?`: string
+- `vendor`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `balance`: integer
+- `buyback`: [{item: object, price: integer}]
+- `failure?`: string
+- `message`: string
+- `money`: integer
+- `offers`: [{index: integer, item: object, left: integer, restockIn: number}]
+- `ok`: boolean
+- `repairCost?`: integer
+- `warnings`: [string]
 
 ## vfx
 

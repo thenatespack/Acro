@@ -2308,9 +2308,8 @@ and duplication, including ~300 replays and ~200 garbage requests: items conserv
 instance ids unique, mirror == server == store), `InventoryToolsTests`.
 
 Not done:
-- Crafting (5B), loot tables, group loot and vendors (item 11: they call `grantItems` /
-  `addLoot`; `sellPrice` is only data), trading and mail between players (item 18: a
-  multi-inventory `commit` is there, no API uses it yet), money / currencies, a bank.
+- Crafting (5B), trading and mail between players (item 18: a multi-inventory `commit` is
+  there, no API uses it yet), several currencies (item 11 added one `Inventory.money`), a bank.
 - The database store is item 14 (`InventoryStore` is the seam). `SaveGameInventoryStore` rewrites
   the whole slot on each commit, fine for one player or a small server, not for many. Items on the
   ground (`Loot`) are only in the world: they aren't stored, so a server restart loses drops.
@@ -2409,6 +2408,62 @@ Not done:
   `anyEntity`; there are no nodes to set spawner settings or start an encounter from a script.
 - `.spawner` cooking ships the file as written and follows its paths, but a prefab named only
   inside a scene's `Spawner` component relies on the scene's own references being cooked.
+
+### Loot tables, group loot and vendors (`.loot`, `.vendor`, ACRO_NEEDS item 11)
+
+`.loot` tables (`LootImporter`; every key optional): entries that are an item, money, another
+table (followed up to 8 deep) or a nested group, with a chance, a weight for one-of-N pick groups
+(weighted "nothing" entries), count ranges (`3`, `"1-3"`, `{min, max}`), conditions on the looter
+(level range, classes, a stat formula, a flag, a quest) and per-player entries; table money with a
+chance. Warnings for impossible numbers, two-thing entries, chances in pick groups, unparsable
+formulas, self-references, missing tables and items. `LootTable.roll` / `simulate` with a seedable
+`LootRandom`; `world.rollLootTable`. `LootDropper` rolls a mob's table on death: through
+`mobs.onDeath` and its tapper (ACRO_NEEDS 13 mobs), else on `Health` death with the first player hit
+as tagger. Shared items and money for the tagger's group, per-player items (quest drops) only their
+players see or take. `Loot` gained `looters`, `personal`, `locked`, `money`; `Inventory` gained
+`money`. A minimal `LootGroup` (members, mode, threshold, master looter) with free for all, round
+robin, master looter (`assignLoot`) and need before greed; need / greed / pass rolls with a timeout
+(missing choices pass, ties reroll, full bags leave the item as personal loot, all-pass unlocks it),
+`LootEvent`s, money split evenly (`lootMoney`). Vendors: `.vendor` files (`VendorImporter`) and the
+`Vendor` component: offers for money and/or items, stacks per purchase, limited stock with restock
+timers, selling at `sellPrice` × `sellRate`, per-player buyback of the last N sold items, repair by
+missing durability; every trade one atomic stored edit. Networking: `NetLootServer` / `NetLootClient`
+(per-player `LootWindow`s, roll messages to the group), `NetVendorServer` / `NetVendorClient`,
+request numbers refusing replays, money in `InventoryUpdate`. Tools `loot.new`, `.get`, `.set`,
+`.edit`, `.preview`, `.examples`, `.group`, `.state`, `vendor.new`, `.get`, `.set`, `.edit`,
+`.examples`, `.trade`; an Inspector section with a 1000-roll preview. See docs/Gameplay.md. Tests:
+`LootTests` (format, preview rates, conditions and passes, corpse tagging and quest drops, the mob
+death hook, each group mode, need / greed / timeouts, vendor trades, a 5,000-trade conservation
+fuzz), `LootNetTests` (five clients roll need / greed / pass at 150 ms with a refused need, passes
+and a timeout: exactly one player gets the item; per-player windows; money split; 3,000 fuzzed
+vendor requests over a lossy, duplicating link conserve items and money), `LootToolsTests`.
+
+Not done:
+- No editing form or tab: the Inspector shows a summary, entries, warnings and a preview; edits go
+  through `loot.edit` / `vendor.edit` or the JSON. No loot window, roll popup or vendor `.ui` for
+  players (the HUD kit is item 27), no Visual Script nodes.
+- Groups are the minimal `LootGroup` set by code or `loot.group`; invites, leaders, raids and
+  cross-process groups are item 18. Group members far away (another zone, dead, out of range) still
+  get rolls and money shares: there is no "in range of the corpse" rule. Round robin and master
+  looter are per group, not per raid subgroup; there is no "disenchant" choice or loot council.
+- Tagging: mobs use the mobs system's tapper (reset on evade); other units are tagged by the first
+  hit and keep the tag until they die (no reset). An NPC that tags a mob leaves it lootable by anyone.
+  Loot rights don't expire (no "anyone may loot after N minutes"), and corpses aren't despawned by
+  loot code (`Health.removeAfter` / spawners do that).
+- Need is refused only by the item's `classes` (not level or armor type). Roll values come from the
+  server's `world.loot.random`, not shown as verifiable rolls.
+- Quest drops use the `world.loot.hasQuest` hook: nothing fills it until item 12 (quests) does.
+- One currency (`Inventory.money`, the smallest coin; display as gold / silver / copper is the
+  game's). Vendor stock and buyback lists live in memory (`world.vendors`): a server restart
+  restocks everything and forgets buyback; item 14 will persist them. Money split among a group is
+  one stored edit per member, not one multi-inventory commit, so a store failure midway leaves the
+  rest of the money on the corpse.
+- Corpse `Loot` should not be replicated (it carries every player's personal items); clients see it
+  through `LootWindow`s. Per-client snapshot filtering (item 2) would allow a public part.
+- Vendors from a data table (rather than a `.vendor` file) aren't supported; vendor reputation
+  discounts, faction requirements and "sold out for you" per-player stock aren't modelled.
+- No game-module or `GameRunner --server` hook creates `NetLootServer` / `NetVendorServer` (as with
+  inventories and abilities); games construct them next to `NetInventoryServer`.
 
 ## Follow-ups
 

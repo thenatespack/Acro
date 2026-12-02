@@ -114,6 +114,15 @@ public struct InventoryUpdate: NetMessage, Equatable {
     public var revision: UInt64
     public var full: Inventory?
     public var changes: [InventorySlotChange]
+    /// The new money when it changed (deltas only; a full inventory carries its own).
+    public var money: Int?
+
+    public init(revision: UInt64, full: Inventory? = nil, changes: [InventorySlotChange] = [], money: Int? = nil) {
+        self.revision = revision
+        self.full = full
+        self.changes = changes
+        self.money = money
+    }
 }
 
 // MARK: Server
@@ -220,12 +229,17 @@ public final class NetInventoryServer {
         for client in players.keys.sorted() where messages.isVerified(client) { flush(client) }
     }
 
+    /// Sends `client` what changed in its inventory now (other servers call it before their
+    /// replies, so a reply finds the client's mirror up to date: `NetVendorServer`, `NetLootServer`).
+    public func sendChanges(to client: NetClientID) { flush(client) }
+
     private func flush(_ client: NetClientID) {
         guard let player = messages.players[client], world.isAlive(player), let inventory = world.get(Inventory.self, for: player) else { return }
         if let last = sent[client], last.entity == player, last.inventory == inventory { return }
         var update = InventoryUpdate(revision: inventory.revision, full: nil, changes: [])
         if let last = sent[client], last.entity == player, Self.sameLayout(last.inventory, inventory) {
             update.changes = Self.changes(from: last.inventory, to: inventory)
+            if last.inventory.money != inventory.money { update.money = inventory.money }
         } else {
             update.full = inventory
             stats.fullUpdatesSent += 1
@@ -368,6 +382,7 @@ public final class NetInventoryClient {
                     mirror.containers[change.location.container].slots[change.location.slot] = change.item
                 }
             }
+            if let money = update.money { mirror.money = money }
             mirror.revision = update.revision
             inventory = mirror
         }
