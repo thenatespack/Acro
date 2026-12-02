@@ -591,6 +591,19 @@ there was the shadowed underside of a sharp jaw-to-throat corner, not flipped no
 the Mesh Builder camera, so resetting it needs another file opened in between; a stale "Recover unsaved
 work?" dialog after killing the editor covered the view until dismissed; extruding faces of a cage (the
 fingers, thumb) is another missing cage helper.
+Second review pass (face at 3/4 not mergeable): the "strap" from below the ear to the jaw angle was the
+ear's cast shadow from meshBuild.preview's grazing studio key light (gone with the ears removed, with ao off it
+stayed; absent in scene camera shots), shortened by flattening the ear (flare 14 -> 3 degrees); the section
+field's front and back halves now blend their depth over a wide band (a curvature step ran along the widest
+points). Cheek lumps and the crease down the nose side were single cage points the rays placed a little off:
+the head grid now gets 6 rounds of Taubin smoothing (lambda 0.5, mu -0.53, lid margins fixed) before the limit
+fit, which removed them; this is the relax brush the cage tools lack. The jaw is wider below the cheek (the
+rows narrowed 4-5 mm between y 1.56 and 1.55, the sag), the chin 3 mm further forward under the lower lip, a
+softer jaw-angle bump instead of the jaw-line ridge, the sternocleidomastoid moved behind the jaw, the lips sunk
+into a face that bulges under them (no step). Hands: the points between fingers move 16 mm out along the hand
+and the web thins, so the gaps start a third of the way up the first segment as a U, with a scalloped knuckle
+row; the thumb is 16% shorter and 10-15% thicker; the palm swells toward the thumb near the wrist (thenar).
+Still 126k triangles; IoU front 0.926, right 0.901.
 Cages not done: no Chaikin crease rule, semi-sharp (non-infinite) corner sharpness, face-varying
 UVs or hole tags; limit normals at crease and boundary points are averaged face normals per
 sector (not OpenSubdiv's crease tangent masks), and points still smooth-ruled where the final
