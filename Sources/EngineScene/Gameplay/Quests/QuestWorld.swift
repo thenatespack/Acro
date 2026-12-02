@@ -296,14 +296,14 @@ extension World {
     /// spawner made) the spawner's prefab path or file name.
     public func questMatches(_ entity: Entity, _ name: String) -> Bool {
         guard !name.isEmpty, isAlive(entity) else { return false }
-        if let n = get(Name.self, for: entity)?.value, n.caseInsensitiveCompare(name) == .orderedSame { return true }
+        if let n = get(Name.self, for: entity)?.value, n.lowercased() == name.lowercased() { return true }
         if get(Tags.self, for: entity)?.contains(name) == true { return true }
         if let spawner = mobs.units[entity]?.spawner, let def = spawnerDefinition(spawner) {
             for prefab in [def.prefab, def.rare?.prefab ?? ""] where !prefab.isEmpty {
-                if prefab.caseInsensitiveCompare(name) == .orderedSame { return true }
+                if prefab.lowercased() == name.lowercased() { return true }
                 let file = prefab.split(separator: "/").last.map(String.init) ?? prefab
                 let stem = file.split(separator: ".").first.map(String.init) ?? file
-                if stem.caseInsensitiveCompare(name) == .orderedSame { return true }
+                if stem.lowercased() == name.lowercased() { return true }
             }
         }
         return false
@@ -313,7 +313,7 @@ extension World {
     public func questEntities(_ name: String) -> [Entity] {
         guard !name.isEmpty else { return [] }
         var found: Set<Entity> = []
-        query(Name.self) { entity, n in if n.value.caseInsensitiveCompare(name) == .orderedSame { found.insert(entity) } }
+        query(Name.self) { entity, n in if n.value.lowercased() == name.lowercased() { found.insert(entity) } }
         query(Tags.self) { entity, tags in if tags.contains(name) { found.insert(entity) } }
         return found.sorted { $0.index < $1.index }
     }
@@ -535,11 +535,56 @@ extension World {
             }
         }
         let now = state.clock()
-        if let failure = commitQuests(owner, reason: "turnIn \(id)", { record in
+        func finish(_ record: inout PlayerQuests) {
             record.log.removeAll { $0.quest == id }
             record.completed[id, default: 0] += 1
             record.lastCompleted[id] = now
             for flag in quest.rewards.flags where !record.flags.contains(flag) { record.flags.append(flag) }
+        }
+        let reputation = quest.rewards.reputation.sorted(by: { $0.key < $1.key }).filter { $0.value != 0 }
+        func giveExperienceAndReputation() {
+            if quest.rewards.xp != 0 { grantQuestXP(quest.rewards.xp, to: unit) }
+            for (faction, amount) in reputation { addBaseStat("reputation.\(faction)", Float(amount), to: unit) }
+        }
+        if state.store != nil, let transactional = gameplayTransactionStore {
+            // One transaction (a database store): the quest record, the inventory edit (items taken,
+            // rewards given) and the character with its experience and reputation, all or nothing.
+            var record = old
+            finish(&record)
+            record.revision = old.revision + 1
+            let attributesBefore = get(Attributes.self, for: unit)
+            giveExperienceAndReputation()
+            var transaction = GameplayTransaction(quests: [QuestCommit(record: record, expectedRevision: old.revision, reason: "turnIn \(id)")])
+            let character = characterCommit(for: unit, reason: "turnIn \(id)")
+            if let character { transaction.characters = [character] }
+            var failure: QuestResult?
+            if needsInventory {
+                let result = run(unit, "quest", item: grants.first?.item ?? "", count: grants.reduce(0) { $0 + $1.count }, also: { transaction }) { edit in
+                    try editInventory(&edit)
+                    return ItemResult(money: money)
+                }
+                if !result.succeeded {
+                    failure = .refused(result.failure == .storeFailed ? .storeFailed : .inventory, result.message, quest: id)
+                } else if !grants.isEmpty {
+                    items.stats.granted += grants.reduce(0) { $0 + $1.count }
+                }
+            } else {
+                do { try transactional.commit(transaction) } catch {
+                    failure = .refused(.storeFailed, "the store refused the turn-in: \(error)", quest: id)
+                }
+            }
+            if let failure {
+                if failure.failure == .storeFailed { state.stats.storeFailures += 1 }
+                if let attributesBefore { add(attributesBefore, to: unit) } else { remove(Attributes.self, from: unit) }
+                return refuseQuest(player, failure)
+            }
+            if let character { characterCommitted(character, entity: unit) }
+            state.players[owner] = record
+            state.changed.insert(owner)
+            return finishTurnIn(quest, owner: owner, unit: unit, choice: choice, grants: grants, money: money)
+        }
+        if let failure = commitQuests(owner, reason: "turnIn \(id)", { record in
+            finish(&record)
             return true
         }) { return refuseQuest(player, withQuest(failure, id)) }
         if needsInventory {
@@ -559,15 +604,21 @@ extension World {
             }
             if !grants.isEmpty { items.stats.granted += grants.reduce(0) { $0 + $1.count } }
         }
+        giveExperienceAndReputation()
+        // The character's experience and reputation are saved with its next character save.
+        if characters.tracked[unit] != nil { saveCharacter(unit, now: false) }
+        return finishTurnIn(quest, owner: owner, unit: unit, choice: choice, grants: grants, money: money)
+    }
+
+    /// After a turn-in was committed: what was granted, events, the next quest.
+    private func finishTurnIn(_ quest: QuestDefinition, owner: String, unit: Entity, choice: Int?, grants: [ItemGrant], money: Int) -> QuestResult {
+        let state = quests
+        let id = quest.id
         var granted: [String] = []
-        if quest.rewards.xp != 0 {
-            grantQuestXP(quest.rewards.xp, to: unit)
-            granted.append("\(quest.rewards.xp) xp")
-        }
+        if quest.rewards.xp != 0 { granted.append("\(quest.rewards.xp) xp") }
         if money != 0 { granted.append("\(money) money") }
         granted += grants.map { $0.item + ($0.count == 1 ? "" : " ×\($0.count)") }
         for (faction, amount) in quest.rewards.reputation.sorted(by: { $0.key < $1.key }) where amount != 0 {
-            addBaseStat("reputation.\(faction)", Float(amount), to: unit)
             granted.append("\(amount) reputation \(faction)")
         }
         state.stats.turnedIn += 1

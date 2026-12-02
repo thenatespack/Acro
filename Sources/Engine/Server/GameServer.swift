@@ -33,7 +33,8 @@ public enum GameServer {
         public init() {}
 
         public static let usage = "Usage: <server> [--pack <file.pack>] [--scene <path>] \(DedicatedServerOptions.usage) [--version]\n"
-            + "       <server> --check-health [--health-port 8080]"
+            + "       <server> --check-health [--health-port 8080]\n"
+            + "       <server> db migrate | status [--database <postgres://…>]   (or ACRO_DATABASE_URL; needs EngineDB)"
 
         public static func parse(_ arguments: [String]) throws -> Options {
             var options = Options()
@@ -98,6 +99,14 @@ public enum GameServer {
     /// The exported server's whole `main`. Exits with a message on failure.
     public static func main(module entry: (UnsafeMutableRawPointer) -> Int32,
                             arguments: [String] = Array(CommandLine.arguments.dropFirst())) -> Never {
+        // `<server> db migrate | status [--database <url>]`: the gameplay database (EngineDB).
+        if arguments.first == "db" {
+            guard let command = GameplayStores.databaseCommand else {
+                FileHandle.standardError.write(Data("this server was built without EngineDB: no database commands\n".utf8))
+                exit(2)
+            }
+            exit(command(Array(arguments.dropFirst()), ProcessInfo.processInfo.environment))
+        }
         let options: Options
         do {
             options = try Options.parse(arguments)

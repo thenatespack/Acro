@@ -2352,10 +2352,10 @@ and duplication, including ~300 replays and ~200 garbage requests: items conserv
 instance ids unique, mirror == server == store), `InventoryToolsTests`.
 
 Not done:
-- Crafting (5B), trading and mail between players (item 18: a multi-inventory `commit` is
-  there, no API uses it yet), several currencies (item 11 added one `Inventory.money`), a bank.
-- The database store is item 14 (`InventoryStore` is the seam). `SaveGameInventoryStore` rewrites
-  the whole slot on each commit, fine for one player or a small server, not for many. Items on the
+- Crafting (5B), mail between players and a trade window (item 18; `world.tradeItems`, item 14,
+  is the atomic exchange they will end in), several currencies (item 11 added one `Inventory.money`), a bank.
+- `SaveGameInventoryStore` rewrites the whole slot on each commit, fine for one player or a small
+  server, not for many: online servers use the database store (item 14, `PostgresGameStore`). Items on the
   ground (`Loot`) are only in the world: they aren't stored, so a server restart loses drops.
   A use's ability effect happens before the consumption is committed: if the store fails right
   then, the effect happened and the item stays.
@@ -2498,8 +2498,9 @@ Not done:
   server's `world.loot.random`, not shown as verifiable rolls.
 - Quest drops use the `world.loot.hasQuest` hook, which quests (item 12) fill when the game hasn't.
 - One currency (`Inventory.money`, the smallest coin; display as gold / silver / copper is the
-  game's). Vendor stock and buyback lists live in memory (`world.vendors`): a server restart
-  restocks everything and forgets buyback; item 14 will persist them. Money split among a group is
+  game's). Vendor stock and buyback lists persist only with a records store (item 14: buyback in
+  the sale's transaction on the database, vendor stock with the periodic save, so a crash can
+  restock up to one save interval of purchases; vendors without an `EntityID` aren't saved). Money split among a group is
   one stored edit per member, not one multi-inventory commit, so a store failure midway leaves the
   rest of the money on the corpse.
 - Corpse `Loot` should not be replicated (it carries every player's personal items); clients see it
@@ -2557,17 +2558,52 @@ Not done:
 - Group credit and sharing use the minimal `LootGroup` (item 18 owns groups). Kill credit goes to
   group members near the corpse even if dead; a raid's credit rules aren't modelled.
 - XP is a number on a pool or base stat: no levels or level-up. Reputation is a placeholder base
-  stat per faction: no standings, discounts or gating beyond `requires`. Attribute changes aren't
-  in the quest store (item 14 persists characters).
-- Turn-in commits the quest store and the inventory store separately (dry run, record, edit,
-  rollback on failure): a crash between the two can leave a quest turned in without its rewards.
-  One database transaction (item 14) fixes it.
+  stat per faction: no standings, discounts or gating beyond `requires`.
+- With one transactional store (the database, `MemoryGameStore`) a turn-in is one transaction
+  (quest record, inventory, character xp and reputation; item 14). With separate stores (save game
+  slots) it still commits the quest store and the inventory store separately (dry run, record, edit,
+  rollback on failure), so a crash between the two can leave a quest turned in without its rewards,
+  and xp waits for the next character save.
 - Matching NPCs by name or tag is a scan of `Name` / `Tag` components (no index; fine for a zone,
   slow for a continent). Kill objectives match spawner prefabs only for mobs the "mobs" system runs.
 - Quest NPC validation (item 33) checks the open scene and project prefabs in `quest.preview`, not
   every scene; quest hubs aren't validated as a set.
 - Area effects (AoE abilities, chained effects) still hit out-of-phase units; only unit-targeted
   casts check phase. Vendors don't check phase.
+
+### Database persistence (`EngineDB`, `PostgresGameStore`, ACRO_NEEDS item 14)
+
+docs/Server.md "Database", docs/Gameplay.md "Characters and one transaction across stores".
+PostgreSQL through PostgresNIO in a module only server executables link (GameRunner, exported
+servers via `EngineDB.install()`; not Engine, not wasm, not Windows). `DedicatedServer` picks its
+stores from `--database` / `ACRO_DATABASE_URL`, else save game slots beside `--save-slot`, else
+memory (`GameplayStores`); migrations run at start under an advisory lock; `GameRunner db migrate |
+status` and `<server> db …`; `/healthz` `database`. Every request is one SQL transaction with
+revision checks; an instance-id index (primary key) refuses an item in two places; turn-ins, sales
+and trades commit all their stores together (`GameplayTransactionStore`). Characters
+(`CharacterRecord`) save periodically, on `saveCharacter(_:now:)`, on logout and at shutdown.
+Tests: `GameplayPersistenceTests` (no database), `EngineDBTests` (skipped without
+`ACRO_TEST_DATABASE_URL`). Chaos: `Scripts/db-chaos.sh` (200 SIGKILLs mid-request, 200/200 verifies passed: items conserved, ids unique, xp = turn-ins).
+
+Not done:
+- One connection per server, used synchronously on the tick: every commit blocks the tick for its
+  round trips (~1 ms locally; a slow or distant database slows the zone). No pool, no async or
+  batched commits, no retry of a request after a reconnect (it is refused and the client retries).
+- The chaos test runs an in-process harness (`DBChaos`, the World API on the database stores), not a
+  `DedicatedServer` with network clients doing trades: there is no trade request over the network
+  yet (item 18), and gameplay net servers in DedicatedServer are another agent's work.
+- `--avatars` characters have no inventory or owner, so a stock server saves nothing per player:
+  games call `world.loadCharacter` at login and `logoutCharacter` on disconnect themselves (no
+  account/character select yet, item 15).
+- Character saves are a policy, not transactions per change: a crash loses up to
+  `--character-save` seconds of position, pools and stat changes (but never turn-in xp/reputation,
+  which ride in the turn-in's transaction). Auras, talents and pets aren't in the record; the game's
+  `values` map is where to put such state for now.
+- Items on the ground and corpse loot aren't stored. Group money splits are still one commit per
+  member. Mail, auction house and guild bank (item 18) don't exist yet.
+- Migrations go forward only; no down migrations or schema diffing. `sslmode=require` verifies with
+  the system's trust roots only (no private CA, no client certificates). The audit table grows
+  forever. No Editor UI for the database (the commands are GameRunner's and the exported server's).
 
 ## Follow-ups
 

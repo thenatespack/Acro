@@ -75,6 +75,13 @@ public struct DedicatedServerOptions: Equatable, Sendable {
     public var saveSlot: String?
     public var saveApp = "AcroServer"
     public var autosaveInterval: Double = 300
+    /// The gameplay stores' database (`--database postgres://user:password@host:5432/db`, or the
+    /// ACRO_DATABASE_URL environment variable): inventories, quests and characters persist there
+    /// (`GameplayStores`; needs an executable that links EngineDB). Without it they use save game
+    /// slots beside `saveSlot`'s, or memory.
+    public var databaseURL: String?
+    /// Seconds between periodic character saves (`--character-save`; 0: only on logout, handoff and shutdown).
+    public var characterSaveInterval: Double = 60
     /// Snapshot payload bytes per second per client (`NetServer.bandwidthLimit`).
     public var bandwidthLimit: Int?
     public var logFormat = ServerLogFormat.json
@@ -125,7 +132,7 @@ public struct DedicatedServerOptions: Equatable, Sendable {
     public static let usage = """
         [--host ::] [--port 7777] [--ws-port 7778 | --no-ws] [--wt-port 7779] [--cert <chain.pem> --key <key.pem>] [--ws-ping 15] [--tick-rate 20] [--snapshot-rate <hz>] [--max-clients 16]
         [--health-port 8080 | --no-health] [--log json|text] [--avatars] [--replicate auto|all|marked]
-        [--save-slot <name>] [--autosave <seconds>] [--bandwidth <bytes/s>] [--stats-interval <seconds>] [--duration <seconds>]
+        [--save-slot <name>] [--autosave <seconds>] [--database <postgres://…> (or ACRO_DATABASE_URL)] [--character-save <seconds>] [--bandwidth <bytes/s>] [--stats-interval <seconds>] [--duration <seconds>]
         [--token-key <hex> (or ACRO_TOKEN_KEY) | --insecure-dev] [--token-protocol <id>] [--token-address <host:port>]...
         """
 
@@ -161,6 +168,8 @@ public struct DedicatedServerOptions: Equatable, Sendable {
         case "--stats-interval": statsInterval = try number(flag, 0.1...1e6)
         case "--save-slot": saveSlot = try value()
         case "--autosave": autosaveInterval = try number(flag, 0...1e9)
+        case "--database": databaseURL = try value()
+        case "--character-save": characterSaveInterval = try number(flag, 0...1e9)
         case "--bandwidth": bandwidthLimit = Int(try number(flag, 100...1e9))
         case "--token-key":
             let text = try value()
@@ -235,6 +244,8 @@ public struct DedicatedServerHealth: Codable, Equatable, Sendable {
     public var connectTokens: Bool?
     /// Packets the security layer dropped (bad tokens, forged, replayed, rate-limited...).
     public var securityDropped: Int?
+    /// The gameplay stores (database or save game slots), when the server has them.
+    public var database: GameplayStoreHealth?
 }
 
 @MainActor
@@ -276,6 +287,8 @@ public final class DedicatedServer {
     public private(set) var isStopped = false
     /// The health endpoint while `run` serves it.
     public private(set) var healthEndpoint: ServerHealthEndpoint?
+    /// The gameplay stores (`openStores`, which `run` calls): database, save game slots or nil (memory).
+    public private(set) var stores: GameplayStores?
 
     private let replicatesAll: Bool
     private let hasGround: Bool
@@ -425,6 +438,7 @@ public final class DedicatedServer {
             closeWindow()
             logStats()
         }
+        if stores != nil { world.updateCharacterSaves(time: time) }
         if options.saveSlot != nil, options.autosaveInterval > 0, time >= nextAutosave {
             nextAutosave += options.autosaveInterval
             save(reason: "autosave")
@@ -510,6 +524,7 @@ public final class DedicatedServer {
     /// shuts down. Returns the exit status (0).
     public func run() throws -> Int32 {
         ServerSignals.install()
+        try openStores()
         if let port = options.healthPort { healthEndpoint = try ServerHealthEndpoint(host: options.healthHost, port: port) }
         restore()
         startWall = Self.monotonic()
@@ -562,6 +577,7 @@ public final class DedicatedServer {
         net.maxClients = 0
         pollHealth()
         for hook in onShutdown { hook() }
+        flushStores()
         if options.saveSlot != nil { save(reason: "shutdown") }
         for client in net.clients {
             net.disconnect(client, close: .shutdown)
@@ -581,6 +597,7 @@ public final class DedicatedServer {
         }
         healthEndpoint?.close()
         healthEndpoint = nil
+        stores?.close()
         isStopped = true
         closeWindow()
         log.info("server.stopped", ["reason": .string(reason), "ticks": .int(tick), "uptimeSeconds": .double(Self.monotonic() - startWall),
@@ -633,7 +650,7 @@ public final class DedicatedServer {
             webSocketSecure: webSocketTransport?.isSecure, webSocketConnections: webSocketTransport?.connectionCount,
             webTransportPort: webTransportTransport?.port, webTransportConnections: webTransportTransport?.connectionCount,
             webTransportCertificateHash: webTransportTransport.map { Self.hex($0.certificateHash) },
-            connectTokens: net.security.isSecure, securityDropped: net.securityStats.total)
+            connectTokens: net.security.isSecure, securityDropped: net.securityStats.total, database: stores?.health())
     }
 
     /// Connected clients per transport ("udp", "websocket"; every transport the server has, 0 included).
@@ -667,6 +684,7 @@ public final class DedicatedServer {
         }
         if let health = healthEndpoint { fields.append(("healthPort", .int(Int(health.port)))) }
         if let slot = options.saveSlot { fields.append(("saveSlot", .string(slot))) }
+        if let stores { fields.append(("stores", .string(stores.backend))) }
         return fields
     }
 
@@ -704,6 +722,35 @@ public final class DedicatedServer {
     /// Lowercase hex (certificate hashes).
     static func hex(_ bytes: [UInt8]) -> String {
         bytes.map { $0 < 16 ? "0" + String($0, radix: 16) : String($0, radix: 16) }.joined()
+    }
+
+    // MARK: Gameplay stores
+
+    /// Opens the gameplay stores `options` ask for (`GameplayStores.make`: the database, save game
+    /// slots or none) and installs them in the world, with the character save policy. `run` calls
+    /// it; throws when the database can't be reached or migrated (the server then exits 1).
+    public func openStores() throws {
+        guard stores == nil, let opened = try GameplayStores.make(options: options, saves: saves, log: log) else { return }
+        opened.install(in: world)
+        world.characters.saveInterval = options.characterSaveInterval
+        world.characters.scene = scene ?? ""
+        try world.loadVendorStock()
+        stores = opened
+        let health = opened.health()
+        log.info("stores.opened", ["backend": .string(opened.backend), "status": .string(health.status),
+                                   "schemaVersion": .int(health.schemaVersion ?? 0)])
+    }
+
+    /// Saves every tracked character, buyback list and vendor stock (the shutdown calls it after `onShutdown`).
+    public func flushStores() {
+        guard stores != nil else { return }
+        let tracked = world.characters.tracked.count
+        let failed = world.saveCharacters(reason: "shutdown")
+        if failed > 0 {
+            log.error("stores.flushFailed", ["characters": .int(tracked), "failed": .int(failed), "error": .string(world.characters.stats.lastError)])
+        } else {
+            log.info("stores.flushed", ["characters": .int(tracked)])
+        }
     }
 
     // MARK: Saves
