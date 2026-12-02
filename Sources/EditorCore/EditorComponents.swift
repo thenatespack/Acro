@@ -122,6 +122,9 @@ public enum EditorComponentCatalog {
         register(Lever.self) { Lever() }
         register(Container.self) { Container() }
         register(Pickup.self) { Pickup() }
+        // Stats, modifiers and resource pools (Attributes.swift); VisibleStats is kept up to date by the system.
+        register(Attributes.self) { Attributes(pools: [ResourcePool(name: "mana", regen: [ResourceRegen(amount: 5, when: .outOfCombat)])]) }
+        register(VisibleStats.self) { VisibleStats() }
         ComponentRegistry.register(VisualScript.self)
         register(VisualScript.self) { VisualScript() }
         // Visual scripts list component fields from the same defaults Add Component uses.

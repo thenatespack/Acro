@@ -442,6 +442,13 @@ so when a budget allowed only about one entity per snapshot and the round trip s
 snapshots, a large backlog progressed about one entity per acknowledgement round (36 new entities at
 600 B/s and 15% loss took 6.5 s). Fixed by card 672: 1.4-1.8 s, see "Budget backlogs" above.
 
+Who a component is for: a component type can conform to `ReplicationScoped` and say its
+`replicationAudience` (`.everyone` or `.owner`; `Replicated.audience(ofComponent:)` reads it).
+Nothing filters on it yet, every client receives every listed component; it marks what interest
+management must send only to the owning client. `Attributes` (a player's full stat sheet and
+modifiers) is `.owner`, `VisibleStats` (health and power others see) `.everyone`; see
+[Gameplay.md](Gameplay.md).
+
 Not done yet: encryption, sibling order in replicated hierarchies, client input in editor network play
 and GameRunner clients (they only display; a game sends its own input commands),
 interest management (priority exists, distance-based priority is up to the game), clock sync

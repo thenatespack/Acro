@@ -142,6 +142,11 @@ tabs.
 - **Abilities and status effects:** abilities stored as data with costs, cooldowns, targeting and
   effects, and buffs/debuffs with stacking rules and durations. Uses an `.ability` file and
   tools, and works with replication.
+- **Stats and resources (done, ACRO_NEEDS 7):** `Attributes` with stats from a stat table,
+  modifiers by source (add, percent, multiply, override), derived stats by formula, resource pools
+  with regen and spend / gain, `Health` from stats, replicated server-authoritatively (owner-only
+  `Attributes`, everyone's `VisibleStats`), `attributes.*` tools. See docs/Gameplay.md. Ability
+  costs and buff modifiers should use it.
 
 ### 6C. GPU profiler and memory budgets
 

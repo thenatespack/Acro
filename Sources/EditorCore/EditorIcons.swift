@@ -78,6 +78,8 @@ public enum EditorIcons {
         Lever.componentName: "lever",
         Container.componentName: "chest",
         Pickup.componentName: "pickup",
+        Attributes.componentName: "sliders-horizontal",
+        VisibleStats.componentName: "list",
         "Pulse": "gauge",
     ]
 
