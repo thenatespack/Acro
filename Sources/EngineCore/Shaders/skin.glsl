@@ -17,7 +17,9 @@
 //   thin parts from behind. The thickness comes from the shadow map: comparison-only lookups at
 //   points stepped from just inside the surface toward the light (a ladder of distances) give
 //   how much of d'Eon's transmittance profile T(s) gets through: sum (T(t[i-1]) - T(t[i])) x
-//   lit(t[i]). Lights without a shadow map guess the thickness from the curvature.
+//   lit(t[i]), each lookup PCF-filtered (the frame's disk) and without the cascade's depth bias
+//   (shadows.glsl, cascadeShadowUnbiased), only where N.L < 0.1 (skinBackWeight). Lights
+//   without a shadow map guess the thickness from the curvature.
 // - Specular: two GGX lobes (roughness x lobes.x and x lobes.y, mixed by lobes.z).
 // - Detail normal: pores (sharpened value noise) and fine creases in the mesh's own space, as a
 //   height whose analytic gradient becomes a surface gradient (Mikkelsen 2010) through the
@@ -52,6 +54,14 @@ vec3 skinTransmittanceProfile(float s) {
         + vec3(0.358, 0.004, 0.0) * exp(s2 / 1.99) + vec3(0.078, 0.0, 0.0) * exp(s2 / 7.41);
 }
 
+// Transmitted light only shows where the surface turns away from the light: from N.L = 0.1 down
+// (smoothly, so there is no edge where it starts), full at the back. On the lit side the ladder
+// would only measure how far its points are from the lit surface.
+const float SKIN_BACK_START = 0.1;
+float skinBackWeight(float nl) {
+    return smoothstep(SKIN_BACK_START, -0.3, nl) * clamp(0.3 - nl, 0.0, 1.0);
+}
+
 // The profile coordinate (mm) of light that crossed `meters` of skin: transmission lets it
 // reach further.
 float skinProfileDistance(float meters) {
@@ -73,12 +83,12 @@ vec3 skinSunTransmittance(vec3 p, vec3 ng, vec3 l, float guessThickness) {
     // map's stair steps at grazing angles), then step toward the light.
     vec3 inside = p - ng * max(frame.cascadeNormalOffsets[c] * 2.0, 0.004);
     // Thicker than the last step (most of a head): nothing gets through, one lookup.
-    if (cascadeShadow(c, inside + l * SKIN_LADDER[3]) <= 0.0) return vec3(0.0);
+    if (cascadeShadowUnbiased(c, inside + l * SKIN_LADDER[3]) <= 0.0) return vec3(0.0);
     vec3 previous = vec3(1.0);
     vec3 sum = vec3(0.0);
     for (int i = 0; i < 4; i++) {
         vec3 t = skinTransmittanceProfile(skinProfileDistance(SKIN_LADDER[i]));
-        sum += (previous - t) * cascadeShadow(c, inside + l * SKIN_LADDER[i]);
+        sum += (previous - t) * cascadeShadowUnbiased(c, inside + l * SKIN_LADDER[i]);
         previous = t;
     }
     return sum;
@@ -250,10 +260,10 @@ vec3 skinShade(vec3 albedo, vec3 n, vec3 v, vec3 l, vec3 ng, vec3 light, float s
         vec3 d = preintegrated ? skinPreintegrated(NoL, strength) : vec3(max(NoL.g, 0.0));
         diffuse += d * light * shadow;
         specular += skinSpecular(n, v, l, f0, roughness, NoV) * light * shadow;
-        if (transmission > 0.0 && dot(geometric, l) < 0.35 && frame.lightDir.w > 0.0) {
+        if (transmission > 0.0 && dot(geometric, l) < SKIN_BACK_START && frame.lightDir.w > 0.0) {
             vec3 through = receivesShadows ? skinSunTransmittance(vWorldPos, geometric, l, guessThickness)
                 : skinTransmittanceProfile(skinProfileDistance(guessThickness));
-            float back = clamp(0.3 - dot(geometric, l), 0.0, 1.0);
+            float back = skinBackWeight(dot(geometric, l));
             diffuse += through * light * (back * transmission * 2.0);
         }
     }
@@ -269,10 +279,10 @@ vec3 skinShade(vec3 albedo, vec3 n, vec3 v, vec3 l, vec3 ng, vec3 light, float s
             vec3 d = preintegrated ? skinPreintegrated(NoL, strength) : vec3(max(NoL.g, 0.0));
             diffuse += d * radiance * visible;
             specular += skinSpecular(n, v, pl, f0, roughness, NoV) * radiance * visible;
-            if (transmission > 0.0 && dot(geometric, pl) < 0.35) {
+            if (transmission > 0.0 && dot(geometric, pl) < SKIN_BACK_START) {
                 vec3 through = receivesShadows ? skinLocalTransmittance(li, vWorldPos, geometric, pl, guessThickness)
                     : skinTransmittanceProfile(skinProfileDistance(guessThickness));
-                float back = clamp(0.3 - dot(geometric, pl), 0.0, 1.0);
+                float back = skinBackWeight(dot(geometric, pl));
                 diffuse += through * radiance * (back * transmission * 2.0);
             }
         }
