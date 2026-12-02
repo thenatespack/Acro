@@ -1,8 +1,8 @@
 #version 300 es
 // Generated from mesh_graph.frag by Scripts/compile-shaders.sh — do not edit.
 // Edit the GLSL and rerun the script (needs glslc and spirv-cross).
-// spirv-fnv1a64: e3a7d3c269842196
-// glsl-fnv1a64: c60a0588c23b5f97
+// spirv-fnv1a64: 93c2519b46c99bab
+// glsl-fnv1a64: cdc6289118c22086
 // acro-ubo acro_fs_u2_24 2 24
 // acro-ubo acro_fs_u0_0 0 0
 // acro-ubo acro_fs_u2_3 2 3
@@ -23,10 +23,10 @@
 precision highp float;
 precision highp int;
 
-const vec3 _902[4] = vec3[](vec3(1.0, 0.449999988079071044921875, 0.449999988079071044921875), vec3(0.449999988079071044921875, 1.0, 0.449999988079071044921875), vec3(0.5, 0.60000002384185791015625, 1.0), vec3(1.0, 1.0, 0.4000000059604644775390625));
-const vec3 _1219[6] = vec3[](vec3(0.0, 0.0, 1.0), vec3(0.0, 0.0, -1.0), vec3(-1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0), vec3(1.0, 0.0, 0.0));
-const vec3 _1228[6] = vec3[](vec3(0.0, 1.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, -1.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 1.0, 0.0));
-const ivec4 _1639[6] = ivec4[](ivec4(0, 0, 512, 256), ivec4(0, 256, 256, 128), ivec4(256, 256, 128, 64), ivec4(384, 256, 64, 32), ivec4(448, 256, 32, 16), ivec4(480, 256, 16, 8));
+const vec3 _916[4] = vec3[](vec3(1.0, 0.449999988079071044921875, 0.449999988079071044921875), vec3(0.449999988079071044921875, 1.0, 0.449999988079071044921875), vec3(0.5, 0.60000002384185791015625, 1.0), vec3(1.0, 1.0, 0.4000000059604644775390625));
+const vec3 _1233[6] = vec3[](vec3(0.0, 0.0, 1.0), vec3(0.0, 0.0, -1.0), vec3(-1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0), vec3(1.0, 0.0, 0.0));
+const vec3 _1242[6] = vec3[](vec3(0.0, 1.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, -1.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 1.0, 0.0));
+const ivec4 _1655[6] = ivec4[](ivec4(0, 0, 512, 256), ivec4(0, 256, 256, 128), ivec4(256, 256, 128, 64), ivec4(384, 256, 64, 32), ivec4(448, 256, 32, 16), ivec4(480, 256, 16, 8));
 
 layout(std140) uniform acro_fs_u2_24
 {
@@ -184,7 +184,8 @@ vec4 tileBounds(vec2 origin, vec2 size)
 
 float shadowNoise()
 {
-    return fract(52.98291778564453125 * fract(dot(gl_FragCoord.xy, vec2(0.067110560834407806396484375, 0.005837149918079376220703125))));
+    vec2 p = gl_FragCoord.xy + vec2(5.588237762451171875 * frame.shadowParams.w);
+    return fract(52.98291778564453125 * fract(dot(p, vec2(0.067110560834407806396484375, 0.005837149918079376220703125))));
 }
 
 float shadowDisk(vec2 uv, float ref, vec4 bounds, float radius, int taps)
@@ -201,8 +202,8 @@ float shadowDisk(vec2 uv, float ref, vec4 bounds, float radius, int taps)
         vec2 o = rot * sqrt(r2);
         float w = 1.0 - (0.5 * r2);
         vec2 tap = clamp(uv + (o * scale), bounds.xy, bounds.zw);
-        vec3 _587 = vec3(tap, ref);
-        sum += (w * texture(acro_t1_0, vec3(_587.xy, _587.z)));
+        vec3 _601 = vec3(tap, ref);
+        sum += (w * texture(acro_t1_0, vec3(_601.xy, _601.z)));
         total += w;
         rot = vec2((rot.x * (-0.7373688220977783203125)) - (rot.y * 0.675490319728851318359375), (rot.x * 0.675490319728851318359375) + (rot.y * (-0.7373688220977783203125)));
     }
@@ -215,8 +216,8 @@ float shadowPCF(vec2 uv, float ref, vec4 bounds)
     int radius = int(frame.shadowAtlas.z);
     if (radius <= 0)
     {
-        vec3 _342 = vec3(clamp(uv, bounds.xy, bounds.zw), ref);
-        return texture(acro_t1_0, vec3(_342.xy, _342.z));
+        vec3 _347 = vec3(clamp(uv, bounds.xy, bounds.zw), ref);
+        return texture(acro_t1_0, vec3(_347.xy, _347.z));
     }
     vec2 p = uv / texel;
     vec2 base = floor(p + vec2(0.5));
@@ -252,8 +253,8 @@ float shadowPCF(vec2 uv, float ref, vec4 bounds)
         for (int i = 0; i < n; i++)
         {
             vec2 tap = clamp(base + (vec2(o[i].x, o[j].y) * texel), bounds.xy, bounds.zw);
-            vec3 _495 = vec3(tap, ref);
-            sum += ((w[i].x * w[j].y) * texture(acro_t1_0, vec3(_495.xy, _495.z)));
+            vec3 _500 = vec3(tap, ref);
+            sum += ((w[i].x * w[j].y) * texture(acro_t1_0, vec3(_500.xy, _500.z)));
         }
     }
     return sum * norm;
@@ -291,35 +292,35 @@ float tileShadowSoft(vec2 local, float ref, vec2 origin, vec2 size, float radius
 float cascadeShadowSoft(int c, vec3 p, float radius)
 {
     vec3 local = (frame.cascadeMatrices[c] * vec4(p, 1.0)).xyz;
-    bool _748 = local.x < 0.0;
-    bool _755;
-    if (!_748)
-    {
-        _755 = local.x > 1.0;
-    }
-    else
-    {
-        _755 = _748;
-    }
-    bool _762;
-    if (!_755)
-    {
-        _762 = local.y < 0.0;
-    }
-    else
-    {
-        _762 = _755;
-    }
+    bool _762 = local.x < 0.0;
     bool _769;
     if (!_762)
     {
-        _769 = local.y > 1.0;
+        _769 = local.x > 1.0;
     }
     else
     {
         _769 = _762;
     }
-    if (_769)
+    bool _776;
+    if (!_769)
+    {
+        _776 = local.y < 0.0;
+    }
+    else
+    {
+        _776 = _769;
+    }
+    bool _783;
+    if (!_776)
+    {
+        _783 = local.y > 1.0;
+    }
+    else
+    {
+        _783 = _776;
+    }
+    if (_783)
     {
         return 1.0;
     }
@@ -340,17 +341,17 @@ float directionalShadow(vec3 p, vec3 ng, out vec3 tint)
     int c = 0;
     for (;;)
     {
-        bool _834 = c < (count - 1);
-        bool _843;
-        if (_834)
+        bool _848 = c < (count - 1);
+        bool _857;
+        if (_848)
         {
-            _843 = depth > frame.cascadeSplits[c];
+            _857 = depth > frame.cascadeSplits[c];
         }
         else
         {
-            _843 = _834;
+            _857 = _848;
         }
-        if (_843)
+        if (_857)
         {
             c++;
             continue;
@@ -372,7 +373,7 @@ float directionalShadow(vec3 p, vec3 ng, out vec3 tint)
     vec3 param_2 = p + (ng * (frame.cascadeNormalOffsets[c] * (1.0 + (r * grazing))));
     float param_3 = r;
     float s = cascadeShadowSoft(param_1, param_2, param_3);
-    vec3 t = _902[c];
+    vec3 t = _916[c];
     float start = frame.cascadeBlendStarts[c];
     if (depth > start)
     {
@@ -385,7 +386,7 @@ float directionalShadow(vec3 p, vec3 ng, out vec3 tint)
             vec3 param_6 = p + (ng * (frame.cascadeNormalOffsets[c + 1] * (1.0 + (r1 * grazing))));
             float param_7 = r1;
             s = mix(s, cascadeShadowSoft(param_5, param_6, param_7), f);
-            t = mix(t, _902[c + 1], vec3(f));
+            t = mix(t, _916[c + 1], vec3(f));
         }
         else
         {
@@ -397,6 +398,11 @@ float directionalShadow(vec3 p, vec3 ng, out vec3 tint)
         tint = t;
     }
     return s;
+}
+
+float contactShadow(vec3 p, vec3 n, vec3 l)
+{
+    return 1.0;
 }
 
 vec3 environmentDirection(vec3 d, vec2 cs)
@@ -483,29 +489,11 @@ float localShadow(uint index, vec3 p, vec3 ng, vec3 l)
             return 1.0;
         }
         vec3 local = clip.xyz / vec3(clip.w);
-        bool _1057 = local.x < 0.0;
-        bool _1064;
-        if (!_1057)
-        {
-            _1064 = local.x > 1.0;
-        }
-        else
-        {
-            _1064 = _1057;
-        }
-        bool _1071;
-        if (!_1064)
-        {
-            _1071 = local.y < 0.0;
-        }
-        else
-        {
-            _1071 = _1064;
-        }
+        bool _1071 = local.x < 0.0;
         bool _1078;
         if (!_1071)
         {
-            _1078 = local.y > 1.0;
+            _1078 = local.x > 1.0;
         }
         else
         {
@@ -514,13 +502,31 @@ float localShadow(uint index, vec3 p, vec3 ng, vec3 l)
         bool _1085;
         if (!_1078)
         {
-            _1085 = local.z > 1.0;
+            _1085 = local.y < 0.0;
         }
         else
         {
             _1085 = _1078;
         }
-        if (_1085)
+        bool _1092;
+        if (!_1085)
+        {
+            _1092 = local.y > 1.0;
+        }
+        else
+        {
+            _1092 = _1085;
+        }
+        bool _1099;
+        if (!_1092)
+        {
+            _1099 = local.z > 1.0;
+        }
+        else
+        {
+            _1099 = _1092;
+        }
+        if (_1099)
         {
             return 1.0;
         }
@@ -541,19 +547,19 @@ float localShadow(uint index, vec3 p, vec3 ng, vec3 l)
     float texel_1 = position.w * length(p - position.xyz);
     vec3 d = ((p + (ng * (texel_1 * frame.shadowLocal.x))) + (l * (texel_1 * frame.shadowLocal.y))) - position.xyz;
     vec3 a = abs(d);
-    bool _1164 = a.x >= a.y;
-    bool _1172;
-    if (_1164)
+    bool _1178 = a.x >= a.y;
+    bool _1186;
+    if (_1178)
     {
-        _1172 = a.x >= a.z;
+        _1186 = a.x >= a.z;
     }
     else
     {
-        _1172 = _1164;
+        _1186 = _1178;
     }
     int face;
     float m;
-    if (_1172)
+    if (_1186)
     {
         face = (d.x > 0.0) ? 0 : 1;
         m = a.x;
@@ -575,7 +581,7 @@ float localShadow(uint index, vec3 p, vec3 ng, vec3 l)
     {
         return 1.0;
     }
-    vec2 st = vec2(dot(d, _1219[face]), dot(d, _1228[face])) / vec2(m * frame.shadowFaces.z);
+    vec2 st = vec2(dot(d, _1233[face]), dot(d, _1242[face])) / vec2(m * frame.shadowFaces.z);
     float ref = params_1.z + (params_1.w / m);
     if (ref > 1.0)
     {
@@ -637,16 +643,16 @@ vec3 sampleEquirect(ivec4 region, vec2 uv, highp sampler2D SPIRV_Cross_Combinedi
     {
         x0 -= region.z;
     }
-    int _1387;
+    int _1403;
     if ((x0 + 1) == region.z)
     {
-        _1387 = 0;
+        _1403 = 0;
     }
     else
     {
-        _1387 = x0 + 1;
+        _1403 = x0 + 1;
     }
-    int x1 = _1387;
+    int x1 = _1403;
     int y1 = min((y0 + 1), (region.w - 1));
     y0 = max(y0, 0);
     vec3 a = texelFetch(SPIRV_Cross_Combinedimages, region.xy + ivec2(x0, y0), 0).xyz;
@@ -664,10 +670,10 @@ vec3 environmentRadiance(vec3 d, float roughness)
     vec2 uv = equirectUV(param_2);
     float level = roughness * 5.0;
     int i = min(int(level), 4);
-    ivec4 param_3 = _1639[i];
+    ivec4 param_3 = _1655[i];
     vec2 param_4 = uv;
     vec3 a = sampleEquirect(param_3, param_4, acro_t2_14_s2_17);
-    ivec4 param_5 = _1639[i + 1];
+    ivec4 param_5 = _1655[i + 1];
     vec2 param_6 = uv;
     vec3 b = sampleEquirect(param_5, param_6, acro_t2_14_s2_17);
     return mix(a, b, vec3(level - float(i))) * frame.environment.y;
@@ -743,17 +749,17 @@ void main()
     }
     vec3 n = normalize(acro_v1);
     vec3 gt = acro_v8.xyz - (n * dot(n, acro_v8.xyz));
-    bool _2243 = dot(gt, gt) > 9.9999999600419720025001879548654e-13;
-    bool _2250;
-    if (_2243)
+    bool _2259 = dot(gt, gt) > 9.9999999600419720025001879548654e-13;
+    bool _2266;
+    if (_2259)
     {
-        _2250 = dot(gNormalTS, gNormalTS) > 9.9999999600419720025001879548654e-13;
+        _2266 = dot(gNormalTS, gNormalTS) > 9.9999999600419720025001879548654e-13;
     }
     else
     {
-        _2250 = _2243;
+        _2266 = _2259;
     }
-    if (_2250)
+    if (_2266)
     {
         gt = normalize(gt);
         vec3 gb = cross(n, gt) * ((acro_v8.w < 0.0) ? (-1.0) : 1.0);
@@ -761,26 +767,26 @@ void main()
         n = normalize(((gt * m.x) + (gb * m.y)) + (n * m.z));
     }
     bool pbr = material.emissive.w > 0.5;
-    float _2292;
+    float _2308;
     if (pbr)
     {
-        _2292 = clamp(material.params.z, 0.0, 1.0);
+        _2308 = clamp(material.params.z, 0.0, 1.0);
     }
     else
     {
-        _2292 = 0.0;
+        _2308 = 0.0;
     }
-    float translucency = _2292;
-    bool _2307;
+    float translucency = _2308;
+    bool _2323;
     if (pbr)
     {
-        _2307 = !gl_FrontFacing;
+        _2323 = !gl_FrontFacing;
     }
     else
     {
-        _2307 = pbr;
+        _2323 = pbr;
     }
-    if (_2307 && (translucency <= 0.0))
+    if (_2323 && (translucency <= 0.0))
     {
         n = -n;
     }
@@ -795,9 +801,16 @@ void main()
         vec3 param = acro_v0;
         vec3 param_1 = ng;
         vec3 param_2;
-        float _2357 = directionalShadow(param, param_1, param_2);
+        float _2373 = directionalShadow(param, param_1, param_2);
         vec3 cascadeTint = param_2;
-        shadow = _2357;
+        shadow = _2373;
+        if (shadow > 0.0)
+        {
+            vec3 param_3 = acro_v0;
+            vec3 param_4 = n;
+            vec3 param_5 = l;
+            shadow *= contactShadow(param_3, param_4, param_5);
+        }
         albedo *= cascadeTint;
     }
     vec3 light = frame.lightColor.xyz * frame.lightDir.w;
@@ -813,38 +826,38 @@ void main()
         float ndotl = dot(n, l);
         vec3 diffuse = light * max(ndotl, 0.0);
         vec3 specular = light * ((pow(max(dot(n, h), 0.0), material.params.w) * material.params.z) * step(0.0, ndotl));
-        vec3 _2417;
+        vec3 _2446;
         if (frame.environment.x > 0.5)
         {
-            vec3 param_3 = n;
-            _2417 = environmentIrradiance(param_3);
+            vec3 param_6 = n;
+            _2446 = environmentIrradiance(param_6);
         }
         else
         {
-            vec3 param_4 = n;
-            _2417 = hemisphere(param_4);
+            vec3 param_7 = n;
+            _2446 = hemisphere(param_7);
         }
-        vec3 ambient = _2417 * ao;
+        vec3 ambient = _2446 * ao;
         color = (albedo * (ambient + (diffuse * shadow))) + (specular * shadow);
         if (frame.clusterGrid.w > 0.5)
         {
             uvec2 cell = clusterLights();
-            vec3 param_7;
+            vec3 param_10;
             for (uint i = cell.x; i < (cell.x + cell.y); i++)
             {
-                uint param_5 = i;
-                uint li = lightIndex(param_5);
-                uint param_6 = li;
-                vec3 _2474 = punctualRadiance(param_6, param_7);
-                vec3 pl = param_7;
-                vec3 radiance = _2474;
+                uint param_8 = i;
+                uint li = lightIndex(param_8);
+                uint param_9 = li;
+                vec3 _2503 = punctualRadiance(param_9, param_10);
+                vec3 pl = param_10;
+                vec3 radiance = _2503;
                 if (receivesShadows)
                 {
-                    uint param_8 = li;
-                    vec3 param_9 = acro_v0;
-                    vec3 param_10 = ng;
-                    vec3 param_11 = pl;
-                    radiance *= localShadow(param_8, param_9, param_10, param_11);
+                    uint param_11 = li;
+                    vec3 param_12 = acro_v0;
+                    vec3 param_13 = ng;
+                    vec3 param_14 = pl;
+                    radiance *= localShadow(param_11, param_12, param_13, param_14);
                 }
                 float pndotl = dot(n, pl);
                 vec3 ph = normalize(pl + v);
@@ -878,15 +891,15 @@ void main()
             NoV = max(NoV, 0.5);
             VoH = max(VoH, 0.5);
         }
-        vec3 param_12 = f0;
-        float param_13 = VoH;
-        vec3 F = fresnelSchlick(param_12, param_13);
-        float param_14 = NoH;
-        float param_15 = a;
-        float param_16 = NoV;
-        float param_17 = sNoL;
+        vec3 param_15 = f0;
+        float param_16 = VoH;
+        vec3 F = fresnelSchlick(param_15, param_16);
+        float param_17 = NoH;
         float param_18 = a;
-        vec3 specular_1 = (F * (distributionGGX(param_14, param_15) * visibilitySmithGGXCorrelated(param_16, param_17, param_18))) * 3.1415927410125732421875;
+        float param_19 = NoV;
+        float param_20 = sNoL;
+        float param_21 = a;
+        vec3 specular_1 = (F * (distributionGGX(param_17, param_18) * visibilitySmithGGXCorrelated(param_19, param_20, param_21))) * 3.1415927410125732421875;
         vec3 direct = (((((vec3(1.0) - F) * diffuseColor) * NoL) + (specular_1 * sNoL)) * light) * shadow;
         if (translucency > 0.0)
         {
@@ -899,42 +912,42 @@ void main()
         vec3 reflected;
         if (frame.environment.x > 0.5)
         {
-            float param_19 = NoV;
-            float param_20 = roughness;
-            dfg = environmentBRDFTable(param_19, param_20);
-            vec3 param_21 = n;
-            irradiance = environmentIrradiance(param_21);
-            vec3 param_22 = reflect(-v, sn);
+            float param_22 = NoV;
             float param_23 = roughness;
-            reflected = environmentRadiance(param_22, param_23);
+            dfg = environmentBRDFTable(param_22, param_23);
+            vec3 param_24 = n;
+            irradiance = environmentIrradiance(param_24);
+            vec3 param_25 = reflect(-v, sn);
+            float param_26 = roughness;
+            reflected = environmentRadiance(param_25, param_26);
         }
         else
         {
-            float param_24 = NoV;
-            float param_25 = roughness;
-            dfg = environmentBRDF(param_24, param_25);
-            vec3 param_26 = n;
-            irradiance = hemisphere(param_26);
-            vec3 param_27 = reflect(-v, sn);
-            reflected = mix(hemisphere(param_27), irradiance, vec3(roughness));
-        }
-        bool _2731 = material.flags.w > 0.5;
-        bool _2737;
-        if (_2731)
-        {
-            _2737 = frame.reflectionExtra.z > 0.5;
-        }
-        else
-        {
-            _2737 = _2731;
-        }
-        if (_2737)
-        {
-            vec3 param_28 = reflected;
+            float param_27 = NoV;
+            float param_28 = roughness;
+            dfg = environmentBRDF(param_27, param_28);
             vec3 param_29 = n;
-            vec3 param_30 = ng;
-            float param_31 = roughness;
-            reflected = planarReflected(param_28, param_29, param_30, param_31);
+            irradiance = hemisphere(param_29);
+            vec3 param_30 = reflect(-v, sn);
+            reflected = mix(hemisphere(param_30), irradiance, vec3(roughness));
+        }
+        bool _2760 = material.flags.w > 0.5;
+        bool _2766;
+        if (_2760)
+        {
+            _2766 = frame.reflectionExtra.z > 0.5;
+        }
+        else
+        {
+            _2766 = _2760;
+        }
+        if (_2766)
+        {
+            vec3 param_31 = reflected;
+            vec3 param_32 = n;
+            vec3 param_33 = ng;
+            float param_34 = roughness;
+            reflected = planarReflected(param_31, param_32, param_33, param_34);
         }
         vec3 specularAmbient = (f0 * dfg.x) + vec3(dfg.y);
         vec3 ambient_1 = ((((vec3(1.0) - specularAmbient) * diffuseColor) * irradiance) + (specularAmbient * reflected)) * ao;
@@ -942,35 +955,35 @@ void main()
         if (frame.clusterGrid.w > 0.5)
         {
             uvec2 cell_1 = clusterLights();
-            vec3 param_34;
+            vec3 param_37;
             for (uint i_1 = cell_1.x; i_1 < (cell_1.x + cell_1.y); i_1++)
             {
-                uint param_32 = i_1;
-                uint li_1 = lightIndex(param_32);
-                uint param_33 = li_1;
-                vec3 _2805 = punctualRadiance(param_33, param_34);
-                vec3 pl_1 = param_34;
-                vec3 radiance_1 = _2805;
+                uint param_35 = i_1;
+                uint li_1 = lightIndex(param_35);
+                uint param_36 = li_1;
+                vec3 _2834 = punctualRadiance(param_36, param_37);
+                vec3 pl_1 = param_37;
+                vec3 radiance_1 = _2834;
                 if (receivesShadows)
                 {
-                    uint param_35 = li_1;
-                    vec3 param_36 = acro_v0;
-                    vec3 param_37 = ng;
-                    vec3 param_38 = pl_1;
-                    radiance_1 *= localShadow(param_35, param_36, param_37, param_38);
+                    uint param_38 = li_1;
+                    vec3 param_39 = acro_v0;
+                    vec3 param_40 = ng;
+                    vec3 param_41 = pl_1;
+                    radiance_1 *= localShadow(param_38, param_39, param_40, param_41);
                 }
                 vec3 ph_1 = normalize(pl_1 + v);
                 float pNoL = clamp(dot(n, pl_1), 0.0, 1.0);
                 float pNoH = clamp(dot(n, ph_1), 0.0, 1.0);
-                vec3 param_39 = f0;
-                float param_40 = clamp(dot(v, ph_1), 0.0, 1.0);
-                vec3 pF = fresnelSchlick(param_39, param_40);
-                float param_41 = pNoH;
-                float param_42 = a;
-                float param_43 = NoV;
-                float param_44 = pNoL;
+                vec3 param_42 = f0;
+                float param_43 = clamp(dot(v, ph_1), 0.0, 1.0);
+                vec3 pF = fresnelSchlick(param_42, param_43);
+                float param_44 = pNoH;
                 float param_45 = a;
-                vec3 pSpecular = (pF * (distributionGGX(param_41, param_42) * visibilitySmithGGXCorrelated(param_43, param_44, param_45))) * 3.1415927410125732421875;
+                float param_46 = NoV;
+                float param_47 = pNoL;
+                float param_48 = a;
+                vec3 pSpecular = (pF * (distributionGGX(param_44, param_45) * visibilitySmithGGXCorrelated(param_46, param_47, param_48))) * 3.1415927410125732421875;
                 color += (((((vec3(1.0) - pF) * diffuseColor) + pSpecular) * pNoL) * radiance_1);
             }
         }
@@ -984,16 +997,16 @@ void main()
         float k = frame.groundColor.w;
         vec3 toEye = acro_v0 - frame.cameraPos.xyz;
         float x = k * toEye.y;
-        float _2928;
+        float _2957;
         if (abs(x) < 9.9999997473787516355514526367188e-05)
         {
-            _2928 = 1.0 - (0.5 * x);
+            _2957 = 1.0 - (0.5 * x);
         }
         else
         {
-            _2928 = (1.0 - exp(min(-x, 60.0))) / x;
+            _2957 = (1.0 - exp(min(-x, 60.0))) / x;
         }
-        float span = _2928;
+        float span = _2957;
         float atEye = frame.fogColor.w * exp(min((-k) * (frame.cameraPos.y - frame.cameraPos.w), 30.0));
         fog = 1.0 - exp(((-dist) * atEye) * span);
     }
@@ -1003,8 +1016,8 @@ void main()
         rgb /= (vec3(1.0) + rgb);
     }
     outColor = vec4(rgb, opacity);
-    vec4 param_46 = acro_v6;
-    vec4 param_47 = acro_v7;
-    outMotion = motionVector(param_46, param_47);
+    vec4 param_49 = acro_v6;
+    vec4 param_50 = acro_v7;
+    outMotion = motionVector(param_49, param_50);
 }
 

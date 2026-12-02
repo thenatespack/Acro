@@ -887,7 +887,10 @@ public final class Engine {
     }
 }
 
-extension Engine: SceneRenderHost {}
+extension Engine: SceneRenderHost {
+    /// `frameCount` while a temporal upscaler accumulates the scene (`temporalUpscaling`), else nil.
+    public var temporalNoiseFrame: Int? { temporalUpscaling ? frameCount : nil }
+}
 
 extension UIContext {
     /// Processes this frame's engine input and lays out; call early in `Game.update`.
