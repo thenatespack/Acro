@@ -36,20 +36,21 @@ extension World {
     public func abilityTargets(_ definition: AbilityDefinition, caster: Entity, target: Entity?, aim: Vec3?) -> [Entity] {
         let targeting = definition.targeting
         let origin = abilityPosition(caster)
-        func units(where test: (Entity, Vec3) -> Bool) -> [Entity] {
+        // The units within `reach` of `center` (the unit grid) that pass `test`, nearest first.
+        func units(near center: Vec3, reach: Float, where test: (Entity, Vec3) -> Bool) -> [Entity] {
             var found: [(Entity, Float)] = []
-            query(Health.self) { entity, health in
-                guard !health.dead else { return }
+            for entity in unitsNear(center, radius: reach) {
+                guard let health = get(Health.self, for: entity), !health.dead else { continue }
                 let p = abilityPosition(entity)
-                guard test(entity, p) else { return }
+                guard test(entity, p) else { continue }
                 switch targeting.resolvedAffects {
-                case .enemies: guard isHostile(caster, entity) else { return }
-                case .allies: guard isFriendly(caster, entity) else { return }
+                case .enemies: guard isHostile(caster, entity) else { continue }
+                case .allies: guard isFriendly(caster, entity) else { continue }
                 case .all: break
                 }
                 found.append((entity, length(p - origin)))
             }
-            found.sort { $0.1 < $1.1 }
+            found.sort { $0.1 != $1.1 ? $0.1 < $1.1 : $0.0.index < $1.0.index }
             let list = found.map(\.0)
             return targeting.maxTargets > 0 ? Array(list.prefix(targeting.maxTargets)) : list
         }
@@ -69,13 +70,13 @@ extension World {
             let unit = damageable(target) ?? target
             guard targeting.radius > 0 else { return [unit] }
             let center = abilityPosition(unit)
-            return [unit] + units { e, p in e != unit && length(p - center) <= targeting.radius }
+            return [unit] + units(near: center, reach: targeting.radius) { e, p in e != unit && length(p - center) <= targeting.radius }
         case .ground:
             guard let aim else { return [] }
-            return units { _, p in length(Vec3(p.x - aim.x, 0, p.z - aim.z)) <= targeting.radius }
+            return units(near: aim, reach: targeting.radius) { _, p in length(Vec3(p.x - aim.x, 0, p.z - aim.z)) <= targeting.radius }
         case .cone:
             let dir = direction(), half = targeting.angle / 2 * .pi / 180
-            return units { e, p in
+            return units(near: origin, reach: definition.range) { e, p in
                 guard e != caster else { return false }
                 let d = Vec3(p.x - origin.x, 0, p.z - origin.z)
                 let distance = length(d)
@@ -85,7 +86,7 @@ extension World {
             }
         case .line:
             let dir = direction()
-            return units { e, p in
+            return units(near: origin, reach: definition.range + targeting.width / 2) { e, p in
                 guard e != caster else { return false }
                 let d = Vec3(p.x - origin.x, 0, p.z - origin.z)
                 let along = dot(d, dir)

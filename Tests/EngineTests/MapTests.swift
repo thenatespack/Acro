@@ -280,7 +280,58 @@ private func near(_ a: Vec2, _ b: Vec2, _ tolerance: Float = 1e-3) -> Bool { abs
         #expect(!party.contains { $0.entity == player })
     }
 
+    @Test func partyMarkersComeFromTheSocialGroupBeyondRelevance() throws {
+        let world = World()
+        world.social.clock = { 1_000_000 }
+        _ = world.social.startLocalHub(id: "zone-a")
+        world.maps.register(MapZoneInfo(name: "Vale", bounds: MapBounds(minX: -64, minZ: -64, maxX: 64, maxZ: 64)))
+        world.maps.register(MapZoneInfo(name: "Westfold", bounds: MapBounds(minX: 64, minZ: -64, maxX: 448, maxZ: 64)))
+        let tank = spawnPlayer(world, "Tank")
+        let mage = spawnPlayer(world, "Mage", at: Vec3(300, 0, 10))
+        #expect(world.social.login(tank).succeeded && world.social.login(mage).succeeded)
+        #expect(world.social.perform(.groupInvite, as: "tank", target: "Mage")?.succeeded == true)
+        #expect(world.social.perform(.groupAccept, as: "mage")?.succeeded == true)
+        world.social.update()
+        // In this world: the live entity.
+        var party = world.mapMarkers(for: tank, options: MapMarkerOptions(kinds: [MapMarkerKind.party]))
+        #expect(party.count == 1 && party[0].entity == mage && party[0].tracked)
+        // Gone from this world (beyond relevance, another zone server): its group frame's position, labeled with its zone.
+        world.despawn(mage)
+        party = world.mapMarkers(for: tank, options: MapMarkerOptions(kinds: [MapMarkerKind.party]))
+        let far = try #require(party.first)
+        #expect(far.entity == nil && abs(far.position.x - 300) < 1e-3 && far.label == "Mage\nWestfold", "\(party)")
+        // A party list passed in wins (the loot group path).
+        #expect(world.mapMarkers(for: tank, options: MapMarkerOptions(kinds: [MapMarkerKind.party]), party: []).isEmpty)
+    }
+
     // MARK: Widgets and the HUD
+
+    @Test func theWorldMapKeepsMarkersOnItsImage() throws {
+        let build = UIBuild(widgets: [UIBuildWidget(id: "worldMap", type: .worldMap, anchor: .topLeft, width: 600, height: 400, bind: "worldMap",
+                                                    cellSize: 16, variant: "zone")])
+        let view = UIBuildView(build)
+        let ui = context(view)
+        view.set("worldMap", .object([
+            "zone": .string("Vale"), "current": .int(0), "player": .object(["x": .double(0), "z": .double(0), "heading": .double(0)]),
+            "zones": .array([.object(["name": .string("Vale"), "bounds": .array([-100, -100, 100, 100].map { .double($0) }), "tileSize": .int(256), "zooms": .int(1)])]),
+            "markers": .array([
+                .object(["kind": .string("vendor"), "x": .double(50), "z": .double(0), "label": .string("Smith")]),
+                .object(["kind": .string("vendor"), "x": .double(-300), "z": .double(0), "label": .string("Far Shop")]),
+                .object(["kind": .string("party"), "x": .double(-300), "z": .double(-50), "label": .string("Mara")]),
+            ]),
+        ]))
+        ui.layoutIfNeeded()
+        let map = try #require(view.widget("worldMap") as? HUDWorldMap)
+        let image = try #require(map.imageRect(map.projection))
+        // The zone (200 m) fits the 400-point height: a 400 x 400 image in the middle of the 600-wide widget.
+        #expect(abs(image.width - 400) < 1 && abs(image.x - (map.mapRect.x + 100)) < 1)
+        let placed = map.placements(map.projection)
+        #expect(!placed.contains { $0.marker.label == "Far Shop" }, "off the image and not tracked: hidden")
+        let mara = try #require(placed.first { $0.marker.label == "Mara" })
+        #expect(mara.clamped && mara.point.x >= image.x && mara.point.x <= image.x + 12, "on the image's west edge, not in the panel beside it")
+        let smith = try #require(placed.first { $0.marker.label == "Smith" })
+        #expect(!smith.clamped && image.contains(smith.point))
+    }
 
     @Test func theMinimapClampsTrackedMarkersAndZooms() throws {
         let build = UIBuild(widgets: [UIBuildWidget(id: "minimap", type: .minimap, anchor: .topLeft, width: 200, height: 200, cornerRadius: 100,

@@ -115,7 +115,9 @@ extension World {
     /// ("available"), turn-in NPCs of quests in its log ("ready" / "active"), the areas of its
     /// unfinished objectives, vendors, flight masters, innkeepers, trainers, gathering nodes,
     /// mobs and `MapIcon`s, each filtered by `options` and the player's phase.
-    public func mapMarkers(for player: Entity, options: MapMarkerOptions = MapMarkerOptions(), party: [Entity] = []) -> [MapMarker] {
+    /// `party`: the members' entities; nil (the default) reads the player's social group (members
+    /// beyond relevance or on other zone servers from their group frames), else its loot group.
+    public func mapMarkers(for player: Entity, options: MapMarkerOptions = MapMarkerOptions(), party: [Entity]? = nil) -> [MapMarker] {
         let here = abilityPosition(player)
         let kinds = options.kinds
         var out: [MapMarker] = []
@@ -129,11 +131,15 @@ extension World {
 
         // Party members (always tracked: they stay on the rim).
         if kinds.contains(MapMarkerKind.party) {
-            for member in party where member != player && isAlive(member) {
-                let dead = (get(Health.self, for: member)?.current ?? 1) <= 0
-                out.append(MapMarker(entity: member, kind: MapMarkerKind.party, position: abilityPosition(member), label: name(member),
-                                     state: dead ? "dead" : "", tracked: true))
-                placed.insert(member)
+            let members: [MapMarker] = party.map { list in
+                list.filter { $0 != player && isAlive($0) }.map { member in
+                    MapMarker(entity: member, kind: MapMarkerKind.party, position: abilityPosition(member), label: name(member),
+                              state: (get(Health.self, for: member)?.current ?? 1) <= 0 ? "dead" : "", tracked: true)
+                }
+            } ?? mapPartyMarkers(for: player)
+            for m in members {
+                out.append(m)
+                if let e = m.entity { placed.insert(e) }
             }
         }
 
@@ -219,6 +225,42 @@ extension World {
             out.append(MapMarker(entity: entity, kind: kind, position: p, label: label, color: icon?.color ?? "", tracked: tracked))
         }
         return out.filter { $0.kind == MapMarkerKind.questArea || $0.tracked || inRange($0.position) }
+    }
+
+    /// `player`'s party on the map from its social group (ACRO_NEEDS 18): each other member at its
+    /// entity when this world has it (live), else at the position its zone server last sent in its
+    /// group frame (`GroupMemberStatus`: members beyond relevance or on other zone servers), so
+    /// they stay on the maps. Offline members and members that never sent a position are left out.
+    /// Without a social group, the loot group's members in this world. Tracked (rim arrows).
+    public func mapPartyMarkers(for player: Entity) -> [MapMarker] {
+        guard let owner = get(Inventory.self, for: player)?.owner, !owner.isEmpty else { return [] }
+        if let view = social.groupView(for: owner) {
+            let localZone = maps.zone(at: mapPosition(of: player))?.name ?? ""
+            var out: [MapMarker] = []
+            for (member, status) in zip(view.group.members, view.statuses) where member.owner != owner && member.online && status.online {
+                var entity: Entity?
+                if status.node == social.localNode, let id = status.entity, let e = self.entity(for: id), isAlive(e) { entity = e }
+                if entity == nil, let e = social.characters[member.owner], isAlive(e) { entity = e }
+                if entity == nil, let e = self.entity(ofOwner: member.owner), isAlive(e) { entity = e }
+                let position: Vec3
+                if let entity { position = abilityPosition(entity) } else {
+                    guard status.position.count == 3, status.position != [0, 0, 0] || !status.zone.isEmpty else { continue }
+                    position = Vec3(status.position[0], status.position[1], status.position[2])
+                }
+                let dead = entity.map { (get(Health.self, for: $0)?.current ?? 1) <= 0 } ?? status.dead
+                let name = status.name.isEmpty ? member.name : status.name
+                let zoneName = maps.zone(at: Vec2(position.x, position.z))?.name ?? status.zone
+                let label = zoneName.isEmpty || zoneName == localZone ? name : "\(name)\n\(zoneName)"
+                out.append(MapMarker(entity: entity, kind: MapMarkerKind.party, position: position, label: label, state: dead ? "dead" : "",
+                                     tracked: true))
+            }
+            return out
+        }
+        guard let group = lootGroup(of: owner) else { return [] }
+        return group.members.filter { $0 != owner }.compactMap { entity(ofOwner: $0) }.filter { isAlive($0) }.map { member in
+            MapMarker(entity: member, kind: MapMarkerKind.party, position: abilityPosition(member), label: get(Name.self, for: member)?.value ?? "",
+                      state: (get(Health.self, for: member)?.current ?? 1) <= 0 ? "dead" : "", tracked: true)
+        }
     }
 
     /// What an entity with `MapIcon.kind` "auto" is by its components and tags.

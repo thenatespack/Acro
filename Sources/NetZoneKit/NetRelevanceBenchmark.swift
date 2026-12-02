@@ -47,6 +47,8 @@ public enum NetRelevanceBenchmark {
         public var latency: Double = 0.03
         public var loss: Double = 0
         public var seed: UInt64 = 2
+        /// Threads building snapshots (nil: the shared job system, `ENGINE_JOB_THREADS`).
+        public var threads: Int?
         public init() {}
     }
 
@@ -84,14 +86,21 @@ public enum NetRelevanceBenchmark {
         public var ownerOnlyLeaks: Int
         /// Clients connected at the end.
         public var connected: Int
+        /// Mean milliseconds per snapshot tick by phase (`NetServer.lastTimings`): capture,
+        /// relevance, encode (deltas, budget, encoding), send.
+        public var phaseMs: [String: Double] = [:]
+        /// Threads building snapshots (`NetServer.jobs.threadCount`).
+        public var threads = 1
 
         public var summary: String {
             func f(_ v: Double, _ digits: Int = 1) -> String { String(format: "%.\(digits)f", v) }
             var lines = [
                 "\(clients) clients, \(npcs) NPCs, \(f(measuredSeconds, 0)) s measured, \(connected) connected",
                 "down per client: mean \(f(kbitMean)) kbit/s, p95 \(f(kbitP95)), max \(f(kbitMax)), worst 1 s window \(f(kbitWorstSecond))",
-                "server per tick: mean \(f(serverMsMean, 2)) ms, median \(f(serverMsMedian, 2)) ms, p95 \(f(serverMsP95, 2)) ms, max \(f(serverMsMax, 2)) ms"
-                    + (serverCPUMsMean.map { "; thread CPU mean \(f($0, 2)) ms, p95 \(f(serverCPUMsP95 ?? 0, 2)) ms" } ?? ""),
+                "server per tick (\(threads) threads): mean \(f(serverMsMean, 2)) ms, median \(f(serverMsMedian, 2)) ms, p95 \(f(serverMsP95, 2)) ms, max \(f(serverMsMax, 2)) ms"
+                    + (serverCPUMsMean.map { "; main thread CPU mean \(f($0, 2)) ms, p95 \(f(serverCPUMsP95 ?? 0, 2)) ms" } ?? ""),
+                "server phases per snapshot (mean ms): "
+                    + ["receive", "capture", "relevance", "encode", "send"].map { "\($0) \(f(phaseMs[$0] ?? 0, 2))" }.joined(separator: ", "),
                 "relevant per client: mean \(f(relevantMean)), max \(relevantMax); in client worlds \(f(clientEntitiesMean))",
                 "spawns \(f(enteredMean)) / despawns \(f(leftMean)) per client; budget drops \(f(droppedByBudgetPerSecond)) per client per s",
                 "owner-only leaks: \(ownerOnlyLeaks)",
@@ -116,6 +125,9 @@ public enum NetRelevanceBenchmark {
         var rng = BenchRandom(seed: options.seed)
         let network = LoopbackNetwork(conditions: LinkConditions(latency: options.latency, loss: options.loss), seed: options.seed)
         let world = World()
+        // Ids from the seed: the same layout sorts the same way every run.
+        var idRandom = BenchRandom(seed: options.seed &+ 0x5EED)
+        world.entityIDGenerator = { EntityID(high: idRandom.next(), low: idRandom.next()) }
         let serverEnd = network.makeEndpoint()
         let server = NetServer(world: world, transport: serverEnd, security: .insecureDevelopment, secret: options.seed)
         server.maxClients = options.clients + 16
@@ -123,6 +135,8 @@ public enum NetRelevanceBenchmark {
         server.bandwidthLimit = options.bandwidth
         server.relevance = options.relevance
         server.timeout = 30
+        if let threads = options.threads { server.jobs = JobSystem(threadCount: threads) }
+        defer { if options.threads != nil { server.jobs.shutdown() } }
 
         let half = options.mapSize / 2
         func randomPoint(hub: Bool) -> Vec3 {
@@ -190,6 +204,8 @@ public enum NetRelevanceBenchmark {
         let warmupTicks = Int((options.warmup / dt).rounded())
         var serverTimes: [Double] = []
         var serverCPUTimes: [Double] = []
+        var phaseTotals: [String: Double] = [:]
+        var phaseTicks = 0
         var startBytes: [NetClientID: Int] = [:]
         var secondBytes: [NetClientID: Int] = [:]
         var worstSecond = 0.0
@@ -254,6 +270,12 @@ public enum NetRelevanceBenchmark {
                 let parts = elapsed.components
                 serverTimes.append(Double(parts.seconds) * 1000 + Double(parts.attoseconds) / 1e15)
                 if let elapsedCPU { serverCPUTimes.append(elapsedCPU) }
+                let timings = server.lastTimings
+                if timings.snapshot {
+                    phaseTicks += 1
+                    for (name, ms) in [("receive", timings.receiveMs), ("capture", timings.captureMs), ("relevance", timings.relevanceMs),
+                                       ("encode", timings.encodeMs), ("send", timings.sendMs)] { phaseTotals[name, default: 0] += ms }
+                }
             }
             if tick == warmupTicks {
                 for id in server.clients {
@@ -316,7 +338,8 @@ public enum NetRelevanceBenchmark {
                       serverCPUMsP95: serverCPUTimes.isEmpty ? nil : percentile(serverCPUTimes.sorted(), 0.95),
                       relevantMean: Double(relevant.reduce(0, +)) / n, relevantMax: relevant.max() ?? 0, clientEntitiesMean: clientEntities,
                       droppedByBudgetPerSecond: dropped / n, bytesPerSecondByComponent: components.mapValues { ($0 / n).rounded() },
-                      enteredMean: entered / n, leftMean: left / n, ownerOnlyLeaks: leaks, connected: server.clients.count)
+                      enteredMean: entered / n, leftMean: left / n, ownerOnlyLeaks: leaks, connected: server.clients.count,
+                      phaseMs: phaseTotals.mapValues { $0 / Double(max(phaseTicks, 1)) }, threads: server.jobs.threadCount)
     }
 }
 

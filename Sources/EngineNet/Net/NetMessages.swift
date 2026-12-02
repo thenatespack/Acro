@@ -479,7 +479,15 @@ public final class NetServerMessages {
     /// Whether `client` passed the version check.
     public func isVerified(_ client: NetClientID) -> Bool { peers[client]?.verified ?? false }
     /// Clients that passed the version check, in connection order.
-    public var verifiedClients: [NetClientID] { peers.filter(\.value.verified).keys.sorted() }
+    public var verifiedClients: [NetClientID] {
+        // Cached: events about units go out many times a tick, and filtering the peers copied
+        // every peer's inbox (ACRO_NEEDS 6: 50 ms ticks when 100 casts landed at once).
+        if let cached = verifiedCache { return cached }
+        let list = peers.compactMap { $0.value.verified ? $0.key : nil }.sorted()
+        verifiedCache = list
+        return list
+    }
+    private var verifiedCache: [NetClientID]?
 
     /// Sends `message` to `client` (verified clients only); false if it can't.
     @discardableResult
@@ -551,6 +559,12 @@ public final class NetServerMessages {
 
     /// Handles typed messages among `events` (from `server.pollEvents()`) and returns the rest.
     public func process(_ events: [NetServerEvent], time: Double) -> [NetServerEvent] {
+        // The handlers of one update share one unit grid (a cast's area, a tab target): built
+        // once, not once per request.
+        server.world.asStageRun { processNow(events, time: time) }
+    }
+
+    private func processNow(_ events: [NetServerEvent], time: Double) -> [NetServerEvent] {
         self.time = time
         var out: [NetServerEvent] = []
         for event in events {
@@ -559,6 +573,7 @@ public final class NetServerMessages {
                 peers[client] = Peer(connectedAt: time)
             case .disconnected(let client, let reason):
                 let peer = peers.removeValue(forKey: client)
+                verifiedCache = nil
                 statsByClient[client] = nil
                 players[client] = nil
                 if peer?.verified == true { out.append(.disconnected(client, reason)) }
@@ -574,12 +589,14 @@ public final class NetServerMessages {
             if let kickAt = peer.kickAt {
                 if time >= kickAt || server.connectionStats(of: client)?.unackedMessages == 0 {
                     peers[client] = nil
+                    verifiedCache = nil
                     server.disconnect(client, close: .updateRequired)
                 }
             } else if peer.connectedAt == nil {
                 peers[client]?.connectedAt = time
             } else if !peer.verified, let connectedAt = peer.connectedAt, time - connectedAt > helloTimeout {
                 peers[client] = nil
+                verifiedCache = nil
                 EngineLog.warning("net messages: \(client) sent no protocol version in \(helloTimeout) s; kicked", category: "net")
                 server.disconnect(client)
             } else if let id = peers[client]?.inbox.expire(time: time, timeout: chunkTimeout) {
@@ -607,6 +624,7 @@ public final class NetServerMessages {
             }
             if version == protocolVersion {
                 peers[client]?.verified = true
+                verifiedCache = nil
                 server.send(message: NetMessageFrame.control(.welcome) { $0.u32(protocolVersion) }, to: client)
                 events.append(.connected(client))
             } else {
@@ -673,6 +691,7 @@ public final class NetServerMessages {
         if let limit = kickAfterProblems, peers[client]!.problems >= limit, peers[client]!.kickAt == nil {
             EngineLog.warning("net messages: \(client) kicked after \(limit) bad messages", category: "net")
             peers[client] = nil
+            verifiedCache = nil
             server.disconnect(client)
         }
     }

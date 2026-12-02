@@ -573,16 +573,21 @@ public final class UIDrawList {
         let smoothing = Self.sdfSmoothing(pixelSize: pixelSize)
         let originX = px(origin.x, 0).rounded()
         let rgba = Vec4(color.r, color.g, color.b, color.a * opacity)
-        let params = Vec4(0, UIQuadMode.sdf(smoothing: smoothing).shaderMode, smoothing, 0)
+        let sdfParams = Vec4(0, UIQuadMode.sdf(smoothing: smoothing).shaderMode, smoothing, 0)
+        // Color glyphs (emoji) are images: white tinted by the text's opacity only.
+        let colorParams = Vec4(0, UIQuadMode.image.shaderMode, 0, 0)
+        let colorRGBA = Vec4(1, 1, 1, color.a * opacity)
         let big = Vec2(repeating: 1e5)
         for placed in layout.glyphs[glyphs ?? layout.glyphs.indices] {
-            guard let info = atlas.info(for: placed.glyph, in: font) else { continue }
+            guard let info = atlas.info(for: placed.glyph, in: placed.fallback == 0 ? font : font.resolve(placed.fallback)) else { continue }
+            let params = info.isColor ? colorParams : sdfParams
+            let tint = info.isColor ? colorRGBA : rgba
             let baseline = px(origin.y + placed.y, 1).rounded()
             let x0 = originX + placed.x * pixelScale + info.offset.x * pixelSize
             let y0 = baseline + info.offset.y * pixelSize
             let x1 = x0 + info.extent.x * pixelSize, y1 = y0 + info.extent.y * pixelSize
             func vertex(_ x: Float, _ y: Float, _ u: Float, _ v: Float) -> UIVertex {
-                UIVertex(position: Vec2(x, y), uv: Vec2(u, v), color: rgba, local: .zero, halfSize: big, radii: .zero,
+                UIVertex(position: Vec2(x, y), uv: Vec2(u, v), color: tint, local: .zero, halfSize: big, radii: .zero,
                          params: params)
             }
             appendQuad(vertex(x0, y0, info.uvMin.x, info.uvMin.y), vertex(x1, y0, info.uvMax.x, info.uvMin.y),

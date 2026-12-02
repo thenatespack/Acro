@@ -25,7 +25,7 @@ public enum EngineDB {
             log?.info("database.migrated", ["from": .int(before), "to": .int(store.schemaVersion)])
         }
         log?.info("database.connected", ["url": .string("\(db.url)"), "schemaVersion": .int(store.schemaVersion)])
-        return GameplayStores(backend: "postgres", inventory: store, quests: store, characters: store, records: store,
+        return GameplayStores(backend: "postgres", inventory: store, quests: store, characters: store, records: store, social: store,
                               health: { store.health() }, close: { db.close() })
     }
 
@@ -68,7 +68,9 @@ public enum EngineDB {
                 let pending = GameDatabaseMigrations.all.map(\.version).filter { !applied.contains($0) }
                 var counts: [String] = []
                 if applied.contains(1) {
-                    for table in ["acro_inventories", "acro_quests", "acro_characters", "acro_records", "acro_item_instances", "acro_audit"] {
+                    let tables = ["acro_inventories", "acro_quests", "acro_characters", "acro_records", "acro_item_instances", "acro_audit"]
+                        + (applied.contains(2) ? ["acro_social"] : [])
+                    for table in tables {
                         let n = try db.query(PostgresQuery(unsafeSQL: "SELECT count(*) FROM \(table)")).first?.decode(Int64.self) ?? 0
                         counts.append("\"\(table.replacingOccurrences(of: "acro_", with: ""))\":\(n)")
                     }

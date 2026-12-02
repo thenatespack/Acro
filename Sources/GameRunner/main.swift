@@ -44,6 +44,44 @@ func fail(_ message: String) -> Never {
     StartupErrors.fatal(message)
 }
 
+// `GameRunner --zone-benchmark [--players 150] [--camps 40] [--per-camp 20] [--seconds 30] [--warmup 10]
+// [--physics] [--no-lod] [--json]`: the zone-server benchmark (ZoneBenchmark.swift, docs/Server.md).
+if CommandLine.arguments.dropFirst().first == "--zone-benchmark" {
+    var options = ZoneBenchmark.Options()
+    var json = false
+    var rest = Array(CommandLine.arguments.dropFirst(2))
+    func number(_ name: String) -> Double {
+        guard !rest.isEmpty, let v = Double(rest.removeFirst()) else { fail("\(name) needs a number") }
+        return v
+    }
+    while !rest.isEmpty {
+        let option = rest.removeFirst()
+        switch option {
+        case "--players":
+            options.players = Int(number(option))
+            options.fighters = options.players * 2 / 3
+        case "--camps": options.camps = Int(number(option))
+        case "--per-camp": options.perCamp = Int(number(option))
+        case "--seconds": options.seconds = number(option)
+        case "--warmup": options.warmup = number(option)
+        case "--map": options.mapSize = Float(number(option))
+        case "--physics": options.physics = true
+        case "--no-lod": options.lod = nil
+        case "--json": json = true
+        default: fail("unknown zone benchmark option \(option)")
+        }
+    }
+    let result = ZoneBenchmark.run(options) { line in if !json { print(line) } }
+    if json {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        print(String(decoding: (try? encoder.encode(result)) ?? Data(), as: UTF8.self))
+    } else {
+        print(result.summary)
+    }
+    exit(0)
+}
+
 var config = EngineConfig(title: "Game", width: 1280, height: 720)
 var positional: [String] = []
 var packagePath: String?
