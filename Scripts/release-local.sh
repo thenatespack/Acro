@@ -62,7 +62,7 @@ fi
 echo "== Tag and draft release"
 git tag "$tag"
 git push origin main "$tag"
-gh release create "$tag" "$out"/Acro-* --draft --verify-tag --title "Acro $version" \
+gh release create "$tag" "$out"/Acro-*.zip "$out"/Acro-*.tar.gz --draft --verify-tag --title "Acro $version" \
     --notes "Windows build in progress (Release workflow). This draft is published with the changelog notes when it finishes."
 echo "Draft release $tag created with the macOS and Linux archives."
 echo "The Release workflow (started by the tag) adds the Windows files and publishes it: gh run watch"
