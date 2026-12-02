@@ -3,14 +3,10 @@ name: macOS
 # Builds and runs the tests, as two jobs in parallel; the test job keeps its .build folder in the
 # Actions cache between runs (see linux.yml). Demo scenes aren't rendered in CI; check rendering changes locally
 # with Scripts/render-scenes.sh.
-# Runs on pushes to main and on pull requests, not on every branch or tag push: a pushed
-# branch is tested through its PR, and a release tag points at a commit main already tested.
-# Run it by hand on any branch from the Actions tab. A newer push to the same branch or PR
-# cancels the run in progress.
+# Manual only (Actions tab > macOS > Run workflow): macOS tests run locally instead
+# (swift test; see CONTRIBUTING.md). Only the Windows workflow runs on pushes to main and
+# pull requests.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 concurrency:

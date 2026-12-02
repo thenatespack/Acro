@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the editor and packages it for distribution (macOS and Linux; Windows is
-# Scripts/package-release.ps1). The Release workflow runs this; it also works locally.
+# Scripts/package-release.ps1, run by the Release workflow). Scripts/release-local.sh runs this for
+# the macOS archive and, in Docker, the Linux one.
 #
 #   Scripts/package-release.sh [out-dir]       # default: Build/release
 #

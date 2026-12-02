@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs the steps of .github/workflows/linux.yml locally in Docker (arm64 on Apple silicon,
+# Runs the Linux checks locally in Docker (CI on GitHub only runs Windows; .github/workflows/linux.yml
+# is manual-only and still the source of the image and packages) (arm64 on Apple silicon,
 # amd64 elsewhere): debug build, release build, swift test, and the lavapipe render step.
 #
 #   Scripts/linux-docker-ci.sh [step...]        steps: build release test render export package shell
@@ -7,7 +8,7 @@
 #
 # export: Build Game for EXPORT_PROJECT (default Projects/SampleGame) with the Linux toolchain;
 # the game folder lands in .build/linux-ci/export/<Name>/ (run Scripts/linux-play-export.sh on it).
-# package: Scripts/package-release.sh as the Release workflow runs it; the archive lands in
+# package: Scripts/package-release.sh (the Linux release archive, see Scripts/release-local.sh); it lands in
 # .build/linux-ci/release/.
 #
 # SWIFT_IMAGE (default: the workflow's image) picks the toolchain; PLATFORM=linux/amd64 runs
