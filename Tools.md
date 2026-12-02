@@ -2257,8 +2257,8 @@ Not done:
   keys, and no Visual Script nodes for targets or threat yet.
 - Tab-targeting has no LOS cache: each press raycasts every candidate (fine for a pack, not tuned
   for a city of 500 units); dead-but-lootable units are never tab candidates.
-- Threat: no threat from resource gains or buffs on allies (only healing), no aggro radius, social
-  aggro, leashing / evade or resets (item 13); an NPC never leaves combat on its own while it has
+- Threat: no threat from resource gains or buffs on allies (only healing); ~~no aggro radius, social
+  aggro, leashing / evade or resets~~ (done: item 13, `MobBehavior`); a `Threat` NPC without `MobBehavior` never leaves combat on its own while it has
   living hostile entries (no "out of reach" drop); healing threat splits evenly instead of WoW's
   per-mob proportions; Fade-style temporary threat reductions are permanent changes (no restore
   when the aura ends).
@@ -2336,6 +2336,79 @@ Not done:
   layout (the HUD kit is item 27), no item tooltips beyond `attributes.get` breakdowns.
 - Agent playtests drive inventories with the `inventory.*` tools while playing; no recorded
   playtest is committed (SampleGame has no inventories).
+
+### MMO NPC behavior (ACRO_NEEDS item 13)
+
+EngineScene/Gameplay/NPC: `MobBehavior` (aggro radius by level difference with min / max, line
+of sight, hostile reactions only, players and their pets unless `aggroOnNPCs`; social packs by
+`group` and `assistRadius`; leash at 60 m from home, after `leashTime` without progress, or when
+the fight ends; evade home immune then reset: full health and pools, threat, auras, cooldowns,
+charges and lockouts cleared, the tree restarted; flee once per fight below `fleeHealth` with
+`fleeChance`, calling allies within `fleeHelpRadius`; patrols along `.path` splines or code
+routes with pauses at control points). `Spawner` components and `.spawner` files (importer with
+warnings; count, radius or points in turn, respawn time with corpses kept until the respawn,
+level range, group, patrol path, behavior tree for prefabs without one, rares that replace a
+normal (re)spawn at candidate points once their timer passed with a chance, dynamic respawn by
+players nearby). `EncounterArea` (doors close and lock, everyone inside and latecomers enter
+combat, adds pulled with `pullAdds`, phase events at boss health thresholds, a wipe resets the
+boss, revives adds, respawns spawners inside and opens the doors; a kill wins it). The "mobs"
+system in `addGameplay`; `world.mobs` event log and `onDeath` loot hook. Behavior tree leaves
+`inAggroRange`, `hasThreatTarget`, `castAbility`, `leashCheck`, `returnHome`, `fleeLowHealth`,
+`patrolPath`, `callForHelp`; the stock "MMO Mob" tree (registered in code, and
+`behavior.new {preset: "mmoMob"}`). Visual Script "On Mob Event" (kinds pulled … encounterPhase …
+encounterWon), "Evade", "Call For Help", "Reset Encounter", "Get Mob State". Tools `spawner.new`,
+`spawner.get`, `spawner.set`, `spawner.preview`, `mob.get`, `encounter.get`; Scene view gizmos
+(spawner radius and points, rare points in gold, encounter circles, a selected mob's aggro radius
+and leash circle, evading mobs' line home). See docs/Gameplay.md. Tests: `MobTests` (the "done
+when": a pack of three pulls together, chases, leashes about 60 m from home and resets at home
+with full health and no threat; evade immunity without a tree; level-scaled aggro, neutral mobs,
+line of sight; fleeing and calling help; patrols with pauses; spawner respawn and dynamic
+respawn; a rare at its candidate point and its timer; a boss wipe resetting the encounter and a
+win), `MobToolsTests` (an agent playtest through the tools: prefab, `spawner.new` / `set` /
+`preview`, play, `mob.get` while the pack pulls, leashes and resets; a recorded playtest where
+the hero's visual script hits a boss, the gate closes and the area's "On Mob Event" script keeps
+the phase threshold, saved and replayed; `encounter.get` warnings).
+
+Not done:
+- No Spawner or encounter tab in the editor: spawners are edited in the inspector (the flattened
+  `SpawnerDefinition` keys) and with `spawner.*`; there are no `spawner.examples` /
+  `spawner.open` tools, no gizmo handles to drag points or the radius (the gizmos only draw), and
+  `.spawner` files have no editor of their own (`spawner.set` on a spawner using one edits it).
+- Aggro is a per-frame scan of every living unit for every idle mob (no spatial index, no
+  staggering): fine for a zone's worth of mobs, not tuned for thousands. Hearing, stealth
+  detection and "gray" (far lower level) players being ignored aren't there; the minimum radius
+  applies instead. Perception proper is still Roadmap 7B.
+- Social aggro doesn't chain (allies called by a pull don't call theirs) and packs aren't linked
+  for leashing: each mob leashes from its own home. No "assist" on players being attacked by a
+  friendly mob, no faction-wide call for help.
+- Evade movement without a behavior tree (or a tree without `returnHome`) is a straight line that
+  ignores the navmesh and colliders; `evadeTimeout` (10 s) snaps a stuck mob home. Fleeing without
+  `fleeLowHealth` is the same. Fleeing runs straight away from the victim, not toward allies.
+- Leash is measured from home in 3D; a mob that can't path to its victim but stays within the
+  leash only evades through `leashTime` (no "unreachable" check against the navmesh).
+- `MobBehavior` adds `Threat` and `Target` on its first update, so a hit in the very frame a
+  hand-placed mob appears doesn't pull it (spawned mobs get them at once).
+- The reset refills pools to max (or a decaying pool to its `toward`); it doesn't restore stats
+  changed by game code or modifiers that aren't auras.
+- Spawners spawn at the spawner's height (points and radius spots aren't snapped to the ground or
+  navmesh), random spots may overlap colliders, and spawned roots get no random yaw. Rares replace
+  one normal spawn; there's no separate rare slot or a world-wide rare timer across spawners.
+- Dynamic respawn counts players (`isPlayerUnit`: units without `Threat` / `MobBehavior`) by a
+  scan of all units each frame per spawner with a radius.
+- Patrol routes from `.path` files use the path's own coordinates (place the path at the
+  origin or give `world.mobs.routes` world points); a path placed under a moved entity isn't
+  followed through its transform. Pauses are at every control point (no per-point wait).
+- Encounters: players are units inside the cylinder (no raid/group membership); a wipe needs
+  every engaged player dead or outside; adds that were removed from the world (corpse timers)
+  can't be revived (only those inside spawners respawn); the boss is snapped home, not walked;
+  no enrage timer, no lockouts (item 17), no saved state across server restarts.
+- Not networked as mob state: clients see the results through replication (transforms, `Health`,
+  `Target`, threat tables through `NetTargetServer`), not the mob mode or events. `world.mobs`
+  runs only on an authority. Loot is a hook (`onDeath`), not a loot table (item 11).
+- The Visual Script "On Mob Event" node hears the event's entity (a mob, spawner or area) and
+  `anyEntity`; there are no nodes to set spawner settings or start an encounter from a script.
+- `.spawner` cooking ships the file as written and follows its paths, but a prefab named only
+  inside a scene's `Spawner` component relies on the scene's own references being cooked.
 
 ## Follow-ups
 

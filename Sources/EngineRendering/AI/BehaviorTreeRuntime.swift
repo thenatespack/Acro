@@ -358,6 +358,9 @@ public final class BehaviorLeafContext {
     /// Where the target is, if there is one.
     public var targetPosition: Vec3? { ticker.target("target")?.position }
 
+    /// The walking speed (the runner's, else the tree's).
+    public var defaultSpeed: Float { ticker.defaultSpeed }
+
     /// Walks toward `point` until the next tick (call each tick to keep walking).
     public func walk(to point: Vec3, speed: Float? = nil) {
         ticker.state.steering = BehaviorSteering(goal: point, speed: speed ?? ticker.defaultSpeed, stopDistance: 0)

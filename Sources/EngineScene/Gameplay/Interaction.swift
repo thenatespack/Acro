@@ -288,7 +288,8 @@ public struct Pickup: Component, Equatable, Sendable {
 public enum GameplayComponents {
     public static let types: [any Component.Type] = [Health.self, Hurtbox.self, Hitbox.self, Interactable.self, Interactor.self,
                                                      Door.self, Lever.self, Container.self, Pickup.self, Attributes.self, VisibleStats.self,
-                                                     Caster.self, Pet.self, Target.self, Threat.self, Inventory.self, EquipmentVisuals.self, Loot.self]
+                                                     Caster.self, Pet.self, Target.self, Threat.self, Inventory.self, EquipmentVisuals.self, Loot.self, MobBehavior.self, Spawner.self,
+                                                     EncounterArea.self]
 
     /// Registers them with `ComponentRegistry`, so scene files that use them load. Hosts call it
     /// at startup (`GamePlayer.registerEngineComponents`, the editor's component catalog).
