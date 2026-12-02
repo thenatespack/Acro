@@ -93,7 +93,8 @@ import Testing
         let server = session.server
         let gameplay = try #require(server.gameplay, "the server made the gameplay services by default")
         #expect(gameplay.services == .all && gameplay.abilities != nil && gameplay.quests != nil && gameplay.vendors != nil)
-        #expect(server.world.items.store is MemoryInventoryStore && server.world.quests.store is MemoryQuestStore, "no --save-slot: memory stores")
+        #expect(server.world.items.store is MemoryGameStore && server.world.quests.store === server.world.items.store,
+                "no --database or --save-slot: one memory store (with transactions)")
         #expect(server.world.systemNames(in: .update).contains(GameplaySystems.abilitiesSystemName), "the gameplay systems were added")
         let me = try #require(session.gameplay)
 
@@ -161,13 +162,15 @@ import Testing
         #expect(world.questRecord("client-1").completed["wolfPelts"] == 1)
         #expect(session.run { quests.record?.completed["wolfPelts"] == 1 && inventory.inventory?.money == 10 })
         #expect(world.get(Attributes.self, for: avatar)?.base["xp"] == 50)
-        #expect((world.items.store as? MemoryInventoryStore)?.state.inventories["client-1"]?.money == 10, "every change went through the store")
+        #expect((world.items.store as? MemoryGameStore)?.state.inventories["client-1"]?.money == 10, "every change went through the store")
 
         // Leaving unloads the record; the store keeps it.
         session.client.disconnect()
         session.run(until: { server.avatars.isEmpty }, seconds: 1)
         #expect(world.quests.players["client-1"] == nil)
-        #expect((world.quests.store as? MemoryQuestStore)?.state.players["client-1"]?.completed["wolfPelts"] == 1)
+        #expect((world.quests.store as? MemoryGameStore)?.state.quests["client-1"]?.completed["wolfPelts"] == 1)
+        // The character was loaded on connect and saved on disconnect (its xp in the turn-in's transaction).
+        #expect((world.characters.store as? MemoryGameStore)?.state.characters["client-1"]?.base["xp"] == 50)
     }
 
     @Test func aModuleCanCustomizeOrOptOut() throws {

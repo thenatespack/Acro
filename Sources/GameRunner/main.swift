@@ -1,5 +1,8 @@
 import Engine
 import Foundation
+#if canImport(EngineDB)
+import EngineDB
+#endif
 
 // Runs a game module standalone, the way the editor's play mode runs it:
 // `swift run GameRunner SampleGame [scene.json]` builds the SampleGame target, links it into a
@@ -18,6 +21,7 @@ let usage = """
                       [--ws-ping 15] [--tick-rate 20] [--health-port 8080 | --no-health]
                       [--log text|json] [--avatars] [--max-clients 16] [--snapshot-rate <hz>] [--save-slot <name>] [--autosave <s>]
                       [--stats-interval <s>] [--bandwidth <bytes/s>]   (a dedicated server: docs/Server.md)
+                      [--database <postgres://user:password@host:5432/db> (or ACRO_DATABASE_URL)] [--character-save <s>]
                       [--token-key <hex> (or ACRO_TOKEN_KEY) | --insecure-dev] [--token-protocol <id>] [--token-address <host:port>]
            GameRunner <target | module.dylib> [scene.json] --connect <host:port | ws://host:7778 | wss://host:7778 | https://host:7779> [--insecure] [--headless [--bot]]
                       [--token <hex> (or ACRO_CONNECT_TOKEN)]
@@ -25,6 +29,7 @@ let usage = """
            GameRunner <target | module.dylib | none> [scene.json] --playtest <file.playtest.json | folder> [--playtest …] [--report <out.json>]
            GameRunner <target | module.dylib | none> <scene.json> --mcp
       Networked runs: [--duration <seconds>] [--replicate auto|all|marked]
+           GameRunner db migrate | status [--database <url>]   (the gameplay database, docs/Server.md "Database")
            GameRunner --version
     """
 
@@ -57,6 +62,14 @@ var bot = false
 var serverOptions = DedicatedServerOptions()
 serverOptions.logFormat = .text
 var arguments = Array(CommandLine.arguments.dropFirst())
+#if canImport(EngineDB)
+// PostgreSQL for `--server --database` and `GameRunner db migrate | status`.
+EngineDB.install()
+#endif
+if arguments.first == "db" {
+    guard let command = GameplayStores.databaseCommand else { fail("this GameRunner was built without EngineDB: no database commands") }
+    exit(command(Array(arguments.dropFirst()), ProcessInfo.processInfo.environment))
+}
 @MainActor func value(_ option: String) -> String {
     guard !arguments.isEmpty else { fail("\(option) needs a value") }
     return arguments.removeFirst()
@@ -84,7 +97,7 @@ while !arguments.isEmpty {
         bot = true
     case "--tick-rate", "--snapshot-rate", "--max-clients", "--health-port", "--health-host", "--no-health", "--log", "--avatars",
          "--stats-interval", "--save-slot", "--autosave", "--bandwidth", "--ws-port", "--no-ws", "--wt-port", "--cert", "--key", "--ws-ping",
-         "--token-key", "--insecure-dev", "--token-protocol", "--token-address":
+         "--token-key", "--insecure-dev", "--token-protocol", "--token-address", "--database", "--character-save":
         do {
             _ = try serverOptions.apply(flag: argument) { value(argument) }
         } catch {
