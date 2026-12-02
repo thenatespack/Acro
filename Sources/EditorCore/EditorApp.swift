@@ -617,6 +617,13 @@ public final class EditorApp: Game, EditorHost {
         gameWidget.addChild(gameUILayerHost)
         session.gameUIRoot = gameUILayerHost
         session.gameUIImages = { [unowned self] path in
+            // A registered texture (the live minimap view) or one object of an asset (a zone map's tile).
+            if path.hasPrefix(UIBuildView.registeredTexturePrefix) {
+                return sceneRenderer?.registeredTexture(String(path.dropFirst(UIBuildView.registeredTexturePrefix.count)))
+            }
+            if let reference = AssetReference(path), reference.subAsset != nil, session.assets?.record(reference.asset) != nil {
+                return sceneRenderer?.texture(TextureHandle(reference.description))
+            }
             guard let id = session.assets?.assetID(forTableValue: path) else { return nil }
             return sceneRenderer?.texture(TextureHandle(AssetReference(id).description)) ?? thumbnails?.thumbnail(AssetReference(id), kind: .texture)
         }
@@ -1662,6 +1669,8 @@ public final class EditorApp: Game, EditorHost {
         guard !isLauncherShown else { return }
         for tab in builderTabs { tab.render?(frame) }
         if let game = gameCurrentView, gameSizer.width > 0, gameWidget.isEffectivelyVisible {
+            // The minimap's live top-down view where no zone map is baked (ACRO_NEEDS 30).
+            session.gameWorld.gameUI?.renderMapView(renderer: sceneRenderer, frame: frame)
             sceneRenderer.beginViews(world: session.gameWorld, frame: frame, shadowFocus: game)
             sceneSprites.prepare(world: session.gameWorld, assets: session.assets, reversedZ: game.reversedZ)
             let sprites: (RenderPass) -> Void = { [unowned self] pass in

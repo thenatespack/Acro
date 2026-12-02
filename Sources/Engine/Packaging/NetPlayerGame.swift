@@ -278,6 +278,7 @@ public final class NetPlayerGame: Game {
     }
 
     public func renderOffscreen(engine: Engine, frame: Frame) {
+        world.gameUI?.renderMapView(renderer: renderer, frame: frame)
         renderer.renderOffscreen(world: world, engine: engine, frame: frame)
         ui.draw(into: engine.ui)
     }

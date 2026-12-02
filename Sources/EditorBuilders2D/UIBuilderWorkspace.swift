@@ -269,6 +269,8 @@ public final class UIBuilderWorkspace {
         case .combatText: "Combat Text"
         case .rollFrame: "Roll Popups"
         case .keybindList: "Keybind List"
+        case .minimap: "Minimap"
+        case .worldMap: "World Map"
         default: type.rawValue.capitalized
         }
     }
@@ -302,6 +304,9 @@ public final class UIBuilderWorkspace {
         case .keybindList: UIBuildWidget(type: .keybindList, width: 640, height: 360, event: "keybind", bind: "keybinds.rows", cellSize: 30,
                                          tableColumns: [UIBuildColumn(key: "name", title: "Action"), UIBuildColumn(key: "slot1", title: "Primary", width: 170),
                                                         UIBuildColumn(key: "slot2", title: "Secondary", width: 170)])
+        case .minimap: UIBuildWidget(type: .minimap, anchor: .topRight, width: 180, height: 180, cornerRadius: 90, bind: "minimap", cellSize: 14,
+                                     variant: "north", mapRadius: 90)
+        case .worldMap: UIBuildWidget(type: .worldMap, width: 640, height: 440, cornerRadius: 6, bind: "worldMap", cellSize: 16, variant: "zone")
         }
     }
 
@@ -416,7 +421,12 @@ public final class UIBuilderWorkspace {
         preview.load(shownBuild)
         preview.set(previewValues)
         preview.images = { [weak self] path in
-            guard let self, let id = self.session.assets?.assetID(forTableValue: path) else { return nil }
+            guard let self else { return nil }
+            // One object of an asset (a zone map's tile).
+            if let reference = AssetReference(path), reference.subAsset != nil, self.session.assets?.record(reference.asset) != nil {
+                return self.images?(reference)
+            }
+            guard let id = self.session.assets?.assetID(forTableValue: path) else { return nil }
             return self.images?(AssetReference(id))
         }
         if lastEvent == nil {
@@ -508,6 +518,8 @@ public final class UIBuilderWorkspace {
         case .dialog: EditorIcons.named("hud-dialog")
         case .rollFrame: EditorIcons.named("dices")
         case .keybindList: EditorIcons.named("keyboard")
+        case .minimap: EditorIcons.named("hud-minimap")
+        case .worldMap: EditorIcons.named("map")
         }
     }
 
@@ -722,7 +734,7 @@ public final class UIBuilderWorkspace {
             numberRow("Font size", w.fontSize, name: "fontSize", range: 0...400) { field("fontSize", .double($0)) }
         case .spacer:
             break
-        case .actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list, .combatText, .nameplates, .dialog, .rollFrame:
+        case .actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list, .combatText, .nameplates, .dialog, .rollFrame, .minimap, .worldMap:
             addHUDForm(w)
         case .keybindList:
             textRow("Bind", w.bind, placeholder: "keybinds.rows", name: "bind",
@@ -808,7 +820,7 @@ public final class UIBuilderWorkspace {
             numberRow("Columns", Float(w.columns), name: "columns", isInteger: true, range: 0...100) { field("columns", .int(Int64($0))) }
         }
         if w.type != .castBar && w.type != .dialog && w.type != .combatText {
-            let caption = w.type == .list ? "Row height" : w.type == .nameplates ? "Plate width" : "Cell size"
+            let caption = w.type == .list ? "Row height" : w.type == .nameplates ? "Plate width" : w.type == .minimap || w.type == .worldMap ? "Icon size" : "Cell size"
             numberRow(caption, w.cellSize, name: "cellSize", range: 0...1000) { field("cellSize", .double($0)) }
         }
         if w.type == .unitFrame || w.type == .unitGrid {
@@ -818,6 +830,21 @@ public final class UIBuilderWorkspace {
             picker.tooltip = "player / target: big frames; small: name and health; party: compact with debuffs; raid: a grid cell"
             picker.onChange = { index in field("variant", .string(options[index])) }
             row("Look", picker)
+        }
+        if w.type == .minimap || w.type == .worldMap {
+            let options = w.type == .minimap ? UIBuildHUD.minimapVariants : UIBuildHUD.worldMapVariants
+            let picker = Dropdown(options: options, selectedIndex: options.firstIndex(of: w.variant) ?? 0, name: "uiBuilderField.variant")
+            picker.tooltip = w.type == .minimap ? "north: north stays up and the arrow turns; rotating: the map turns with the player"
+                : "The view the window opens on: the player's zone or the continent of zone maps"
+            picker.onChange = { index in field("variant", .string(options[index])) }
+            row(w.type == .minimap ? "Rotation" : "Opens on", picker)
+            numberRow(w.type == .minimap ? "Radius (m)" : "Zoom radius (m)", w.mapRadius, name: "mapRadius", range: 0...100_000, step: 5) {
+                field("mapRadius", .double($0))
+            }
+            textRow("Markers", w.filter, placeholder: "all (mobs: all+mobs)", name: "filter",
+                    tooltip: "Marker kinds to show, comma-separated: party, questGiver, questTurnIn, questArea, vendor, flightMaster, innkeeper, trainer, gathering, mob, poi, ping; all (the default, without mobs), all+mobs; -kind removes one") {
+                field("filter", .string($0))
+            }
         }
         if w.type == .auraRow {
             let options = UIBuildHUD.auraFilters
@@ -865,6 +892,8 @@ public final class UIBuilderWorkspace {
         case .nameplates: "Plates over units in the world, projected by the gameplay HUD (fill the screen with it)."
         case .dialog: "A modal confirm or text-input dialog, shown while its value is set."
         case .rollFrame: "Need / greed / pass popups for group loot."
+        case .minimap: "The zone map around the player (baked .mapzone tiles, else a live top-down view) with the player's arrow, party, quest givers and turn-ins, quest areas, vendors, flight masters and gathering nodes; tracked markers stay on the rim. Round when Corners is half its size. Wheel or +/- zooms, hover shows names, a click pings."
+        case .worldMap: "The zone or continent map with fog of war, quest areas, flight routes, place names, the player and the party. Drag pans, the wheel zooms, a click pings. The mmoMap window preset opens it (M)."
         default: ""
         }
     }
