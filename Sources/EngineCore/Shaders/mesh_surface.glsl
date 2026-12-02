@@ -42,6 +42,10 @@
 // calls skinShade / eyeShade instead, and a pixel the screen-space subsurface pass scatters
 // writes -(1 + its specular luminance) to alpha. Every other variant compiles exactly as before.
 //
+// Weather (WEATHER_SURFACE, defined by mesh*_weather.frag and mesh_terrain_weather.frag; see
+// weather_surface.glsl): wet, puddled and snowed surfaces under the open sky. Every other variant
+// compiles exactly as before.
+//
 // Material graphs (MATERIAL_GRAPH, defined by mesh_graph.frag; see MaterialGraphCompiler.swift):
 // graphSurface() computes the PBR inputs from the g* globals instead of the material's fixed
 // textures. The body here is a placeholder: the engine replaces it, in this shader's SPIR-V and
@@ -89,6 +93,12 @@ layout(set = 0, binding = 0, std140) uniform Frame {
     // Light probes (probes.glsl): x reflection probes, y irradiance volumes, z 1 for the
     // irradiance-only debug view. Zeros without probes.
     vec4 probes;
+#ifdef WEATHER_SURFACE
+    // Weather (weather_surface.glsl), must match `SceneRenderer.FrameUniforms`.
+    mat4 weatherMap;              // world -> the precipitation occlusion map (xy 0-1, z depth)
+    vec4 weather;                 // x: wetness, y: puddles, z: snow cover, w: time (s)
+    vec4 weatherInfo;             // x: occlusion map size (texels; 0 none), y: rain (ripples), z: ash cover brightness (0: snow), w: depth bias
+#endif
 } frame;
 
 // Must match `SceneRenderer.MaterialUniforms` (uniform buffer 2).
@@ -228,6 +238,9 @@ vec2 motionVector(vec4 current, vec4 previous) {
 #include "contact_shadows.glsl"
 #include "environment.glsl"
 #include "probes.glsl"
+#ifdef WEATHER_SURFACE
+#include "weather_surface.glsl"
+#endif
 
 // The hemisphere ambient light arriving from direction d (sky above, ground below).
 vec3 hemisphere(vec3 d) {
@@ -641,6 +654,9 @@ void main() {
         }
     }
 #endif
+#ifdef WEATHER_SURFACE
+    weatherSurface(n, albedo);
+#endif
     bool pbr = material.emissive.w > 0.5;
     // params.z: a PBR material's translucency (leaves): light through it, and back faces keep their normals.
     float translucency = pbr ? clamp(material.params.z, 0.0, 1.0) : 0.0;
@@ -684,6 +700,9 @@ void main() {
     vec3 skinSpecularLight = vec3(0.0);
 #endif
     if (!pbr) {
+#ifdef WEATHER_SURFACE
+        weatherBlinnPhong(albedo);
+#endif
         float ndotl = dot(n, l);
         vec3 diffuse = max(ndotl, 0.0) * light;
         vec3 specular = pow(max(dot(n, h), 0.0), material.params.w) * material.params.z * step(0.0, ndotl) * light;
@@ -727,6 +746,9 @@ void main() {
             metallic = mix(metallic, edgeSurface.y, edgeWear);
             roughness = mix(roughness, max(edgeSurface.x, 0.045), edgeWear);
         }
+#endif
+#ifdef WEATHER_SURFACE
+        weatherPBR(albedo, metallic, roughness);
 #endif
 #ifdef SKIN_SHADING
         if (skinPush.scatter.z > 0.5) {

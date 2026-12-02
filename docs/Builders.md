@@ -300,6 +300,48 @@ Tools: `sky.new`, `sky.get`, `sky.set`, `sky.edit` (nested objects merge: `{"clo
 
 The Sky tab and `renderView` views (the Scene and Game views, previews) show the sky, clouds and lighting but not aerial perspective, which is a post-processing pass of the game camera.
 
+## Weather Builder
+
+A `.weather` file is a zone's climate: the weather types it can have and how one follows another. Each type sets what falls (rain, snow, sand or ash, and how hard), the clouds (coverage, type, density, dark storm bases, rain shafts), the light (sun and ambient), fog, wind, how wet, puddled or snowed-on surfaces get, lightning, a screen-space dust effect, its ambient sound, gameplay modifiers and its schedule. A `WeatherVolume` gives a zone (or the whole scene, `isGlobal`) its profile; the renderer, audio, mobs and scripts follow.
+
+| Rain (the roof keeps a patch dry) | Storm with lightning | Snow |
+|---|---|---|
+| ![Rain](images/weather-rain.png) | ![Storm](images/weather-storm.png) | ![Snow](images/weather-snow.png) |
+| **Sandstorm** | **Ash fall** | **Fog** |
+| ![Sandstorm](images/weather-sandstorm.png) | ![Ash](images/weather-ashfall.png) | ![Fog](images/weather-fog.png) |
+
+Make one with the Assets panel's New Weather (or `weather.new {preset}`) and open it in the Weather tab: a sample yard with a roofed shelter under the profile's weather, a button per type to show it (forced in the sample), **Schedule** to let the schedule run, presets, and the profile's keys as a form; each change is one undo step. `weather.preview` returns a PNG with a tile per type.
+
+Presets: the Acro zones' climates `greyhollow` (rain, drizzle to storms with lightning), `frostquill` (snow and blizzards), `paleReaches` (pale fog and light snow), `saltpanFlats` (clear with sandstorms), `blackglassWaste` (ash fall), plus `temperate`, and single types that never change: `clear`, `rain`, `storm`, `snow`, `sandstorm`, `ashfall`, `fog`. Built-in types to start from (`base`): clear, cloudy, overcast, lightRain, heavyRain, storm, snow, blizzard, sandstorm, ashfall, fog.
+
+```json
+{"types": [{"base": "overcast", "next": {"lightRain": 3, "fog": 1}, "weight": 2},
+           {"base": "lightRain", "duration": [480, 1500], "next": {"heavyRain": 2, "overcast": 1}},
+           {"base": "heavyRain", "next": {"storm": 1, "lightRain": 2}},
+           {"base": "storm", "lightning": 8, "next": {"heavyRain": 1}},
+           {"base": "fog", "modifiers": {"visibility": 0.3, "aggroRadius": 0.5}, "next": {"overcast": 1}}],
+ "transitionTime": 60, "windDirection": [0.4, 1], "seed": 11}
+```
+
+- A type: `name`, `base`, `precipitation` (none, rain, snow, sand, ash) and `intensity` (0-1), `cloudCoverage`, `cloudType`, `cloudDensity`, `cloudDarkness`, `rainShafts`, `sunlight` and `ambient` (multipliers), `fogDensity` (per meter: 0.002 haze, 0.02 fog) and `fogColor`, `windStrength` (`Wind` units: 0 calm, 1 windy, 2+ a storm) and `gustiness`, `wetness`, `puddles`, `snowCover`, `lightning` (flashes per minute) and `lightningBrightness`, `dust` and `dustColor` (blowing sand or ash on screen), `sound` (`builtin:rain`, `builtin:heavyRain`, `builtin:wind`, `builtin:sand`, `builtin:ash` or an audio asset) and `soundVolume`, `duration` ([min, max] seconds), `next` (what may follow, by weight), `weight` (how likely the chain starts in it) and `modifiers`.
+- The profile: `types`, `transitionTime` (seconds a change blends), `windDirection` [x, z], `seed`, and `wettingTime`, `dryingTime`, `snowingTime`, `meltingTime` (surfaces get wet within a minute or two of rain and take longer to dry; snow settles and melts likewise).
+
+**Zones and the schedule.** A `WeatherVolume` (box or sphere, `blendDistance`, `priority`, `weight`, `isGlobal`, like `SkyVolume`) names a `profile` and a `zone`. The zone's weather is a Markov chain over the profile's types: each lasts a random time in its `duration` and is followed by one of its `next` by weight. The chain is run from the profile's seed, the zone's name and the weather clock (seconds since 1970, UTC), restarting weekly, so every server and client that asks gets the same weather for a zone at the same moment, without talking. A change blends over `transitionTime`; near a border, neighboring zones blend by their volumes' blend distances. An `indoor` volume masks weather inside it (no precipitation, wet ground, dust; sounds muffled).
+
+**What it drives.** The renderer (with any sky) adds the weather's fog, dims the sun and ambient, and sets the wind (foliage that sways, cloud drift, the particles). With an atmosphere sky, the cloud layer takes the weather's coverage, type and density and darkens for storms. Precipitation is camera-following GPU particles: streaks for rain and sand, tumbling flakes for snow and ash (with a few embers), splashes where rain lands, all culled under roofs by a depth map rendered from straight above the camera (80 m across). Lit meshes and terrains under the open sky get wet (darker and glossier, more so for rough porous materials), fill with puddles in flat spots (mirror-like, with rain ripples) or turn white with snow on upward-facing surfaces, while what is under a roof stays dry. Lightning flashes light the scene and the sky, sometimes with a visible bolt, at the same moments for every player; thunder follows after the distance divided by the speed of sound. A screen-space pass adds blowing dust, sand or ash, the fog on the sky, and grey rain shafts under distant clouds.
+
+**Sound.** `World.addWeatherAudio(audio)` (the editor's play mode and games do it when a scene has weather) plays each type's loop, crossfading as the weather changes, and thunder after each flash. The built-in loops are synthesized (no files).
+
+**Gameplay.** `world.weather` answers what the weather is anywhere: `conditions(at:)` (precipitation by kind, clouds, fog, wind, surfaces, lightning, dust, outdoors), `current` at the camera, `modifier("visibility", at:)`, `state(zone:profileKey:)` and `force(zone:profileKey:type:duration:)` for a GM. A type's `modifiers` are plain numbers games read; `aggroRadius` is applied to mobs' aggro radius where the weather is. Visual scripts have **Get Weather**, **Is Raining**, **Weather Modifier** and **Force Weather**.
+
+**Online.** The server owns each zone's weather. With the default gameplay services (`NetGameplayServices.weather`), `NetWeatherServer` sends a `WeatherMessage` (each zone's type, the type it blends from, start, end and transition, plus the server's weather clock) as a client joins, every 30 seconds and at once when a zone's type changes or a GM forces one; `NetWeatherClient` follows the server's clock and zones, and blends transitions and borders itself every frame.
+
+**Quality.** The occlusion map is 128² on low, 256² on medium and 512² on high and ultra; precipitation draws a quarter (low), half (medium), all (high) or 1.6 times (ultra) the particles. WebGPU runs everything. WebGL 2 has no storage buffers, so its lit shaders treat every surface as open sky (wet and snowy surfaces under roofs too); its precipitation reads the occlusion map in the vertex stage. The web variants compile but have not been run in a browser. Measured costs are in Tools.md.
+
+Tools: `weather.new`, `weather.get`, `weather.set`, `weather.edit` (`types: {"storm": {"lightning": 8}}` changes or adds types), `weather.assign`, `weather.open {type}`, `weather.preview {types, size}`, `weather.examples`, `weather.state`, `weather.force {zone, type, duration}`, `weather.schedule {zone, hours}`.
+
+The Weather tab, `weather.preview` and the editor's Scene view show precipitation, surfaces, clouds and lightning, but not the screen-space dust, the fog on the sky or rain shafts, which are the game camera's post-processing.
+
 ## Terrain Builder
 
 Terrain assets (`.terrain`, JSON under `Assets/`) describe outdoor ground as a heightmap. The importer splits it into chunk meshes with smooth normals and a triangle-mesh collider each, sets up the painted texture layers for per-pixel blending on the GPU, and builds a prefab of the chunks plus the scattered props (props sharing a mesh and material draw as one instanced batch). Placed copies update when the file changes.

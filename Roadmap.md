@@ -287,6 +287,15 @@ Lane: rendering. Touches VFX, post-FX, materials (wetness) and `SceneEnvironment
   `SceneEnvironment.wind` and how wet materials look. Uses a `.weather` file and blends between
   presets.
 
+Done (ACRO_NEEDS 25; docs/Builders.md "Weather Builder", Tools.md "Weather"): `.weather` profiles of
+weather types with a deterministic Markov schedule per zone (`WeatherVolume`, zone border blending,
+indoor masks), server replication (`WeatherMessage`, `NetGameplayServices.weather`), camera-following
+precipitation culled by a top-down occlusion map, wet / puddled / snowy lit surfaces and terrains,
+weather clouds, fog and wind, lightning with thunder, a screen-space dust pass, ambient loops,
+`world.weather` with gameplay modifiers and Visual Script nodes, the Weather tab and `weather.*`
+tools. Open: see Tools.md's gaps (no rain on glass or characters, WebGL 2 surfaces unmasked, no
+volumetric rain shafts in the cloud march).
+
 ### 9B. Templates: action and platformer
 
 Lane: templates. Touches `Projects/` and `ProjectScaffold.swift` only. Each template is a playable

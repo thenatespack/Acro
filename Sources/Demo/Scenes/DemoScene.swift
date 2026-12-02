@@ -100,6 +100,7 @@ extension DemoScene {
     SpritesScene.self,
     SkyScene.self,
     AtmosphereScene.self,
+    WeatherScene.self,
     PhysicsScene.self,
     Audio3DScene.self,
     CharacterScene.self,
