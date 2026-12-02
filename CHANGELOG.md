@@ -4,6 +4,9 @@ Notable changes to Acro are listed here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+- Typed gameplay messages over the reliable channel (EngineNet, docs/Networking.md "Typed gameplay messages"): declare `struct CastRequest: NetMessage` (Codable; id from the type name's FNV-1a hash, or declared) and handle it on the server in one closure with `NetServerMessages.on(_:rateLimit:_:)` (the context has the sender's `NetClientID`, its `player` entity, `reply`; throw `NetMessageRejected` to reject), or give it a `handle(_:)` as a `NetRequest` and `register` it. Server-to-client events to one client, a set or all (`send`, `broadcast`), `NetClientMessages` on the client. Messages over the 1000-byte limit are chunked and reassembled (caps 64 KB from clients / 1 MB from the server, timeouts). A protocol version check at connect: a client with another version gets `updateRequired` ("Update required: …") and is disconnected without ever showing as connected. Malformed, unknown, oversized, early and handler-rejected messages are dropped, counted (`NetMessageStats`, per client) and logged at the 1st / 10th / 100th… of each kind; per-client, per-type token-bucket rate limits (`NetRateLimit`, `defaultRateLimit`). `NetCompactEncoder` / `NetCompactDecoder`: a positional binary Codable format (a 10-byte combat log line is 55 bytes as JSON); `netEncoding = .keyed` uses the self-describing `NetBinaryEncoder`. Raw `send(message:)` byte messages still work beside typed ones.
+
 ## [0.45.1] - 2026-12-01
 
 ### Added

@@ -394,6 +394,102 @@ replicated controller doesn't carry `groundBody`), lag compensation. The server 
 client's inputs only as they arrive (up to `max` per tick), so a client that stops sending stops
 moving: fine for co-op, a speed / freeze exploit to bound in versus games.
 
+## Typed gameplay messages (`NetMessage`, Sources/EngineNet/Net/NetMessages.swift)
+
+Requests from clients (cast an ability, loot, accept a quest, chat) and events from the server
+(combat log lines, quest updates, loot rolls, a guild roster) as Codable types over the reliable
+ordered channel, instead of raw byte arrays.
+
+```swift
+struct CastRequest: NetMessage {          // id: FNV-1a of "CastRequest"
+    var ability: UInt32
+    var target: EntityID?
+    var aim: SIMD3<Float>
+}
+struct CombatLog: NetMessage { var source: UInt32; var amount: Int32 }
+
+// Server: one function per request type. Throw to reject (counted, logged, `onProblem`).
+let messages = NetServerMessages(server: server, protocolVersion: 3)
+messages.on(CastRequest.self, rateLimit: NetRateLimit(perSecond: 5, burst: 10)) { request, context in
+    guard let caster = context.player, spells.knows(request.ability, caster) else {
+        throw NetMessageRejected("unknown ability")
+    }
+    context.reply(CombatLog(source: context.client.value, amount: 120))   // to the sender
+}
+// every frame, instead of server.pollEvents():
+for event in messages.update(time: now) { … }                // .connected only after the version check
+messages.broadcast(QuestUpdate(…))                           // or send(_:to: client) / send(_:to: [clients])
+
+// Client
+let messages = NetClientMessages(client: client, protocolVersion: 3)
+messages.on(CombatLog.self) { log in combatLog.append(log) }
+messages.send(CastRequest(ability: 12, target: nil, aim: aim))
+for event in messages.update() { … }                         // instead of client.pollEvents()
+if let update = messages.updateRequired { showDialog(update.reason) }
+```
+
+A request can also carry its handler (`struct Chat: NetRequest { func handle(_ context:) throws }`),
+registered with `messages.register(Chat.self)`.
+
+- **Ids:** `netID` defaults to the 32-bit FNV-1a hash of `netName` (the type's name); declare
+  either to keep a renamed type compatible. Two names with one id are refused at registration
+  (logged, `registrationConflicts`).
+- **Encoding:** `NetCompactEncoder` by default: positional binary Codable, no keys, varint integers
+  (zigzag for signed), raw floats, length-prefixed strings and arrays, a presence byte per optional,
+  dictionaries as pairs; enum cases with associated values write their case name. It relies on
+  `init(from:)` reading fields in the order `encode(to:)` wrote them (true for synthesized Codable);
+  a type with a hand-written order-independent `init(from:)` sets `netEncoding = .keyed` (the
+  self-describing `NetBinaryEncoder`). Sizes measured in `NetMessagesTests.compactIsSmallerThanJSON`:
+
+  | Message | Compact | Keyed binary | JSON (sorted keys) |
+  |---|---|---|---|
+  | `CastRequest` (UInt32 ability, UInt64? target, SIMD3<Float> aim) | 21 B | 47 B | 53 B |
+  | `CombatLog` (two UInt32s, a String enum, Int32) | 10 B | 42 B | 55 B |
+  | Guild roster, 20 members (name, level, rank, optional note, online) | 323 B | 923 B | 1,238 B |
+
+- **Framing:** each frame is one reliable message starting with `0xA7` and a kind byte (`hello`,
+  `welcome`, `updateRequired`, `single`, `chunkFirst`, `chunkMore`): 6 bytes of overhead for a
+  message that fits in one frame. Plain `send(message:)` byte arrays still work beside it
+  (`passesRawMessages`).
+- **Chunking:** a payload over 994 bytes goes as a `chunkFirst` with its total size and
+  `chunkMore` frames of up to 998 bytes, queued together (so a peer reassembles at most one at a
+  time). Caps: `maxMessageSize` 64 KB for what clients send, 1 MB for what the server sends;
+  over the cap the message is refused at its first frame and its other frames dropped quietly.
+  A message not completed within `chunkTimeout` (10 s server, 30 s client) is dropped. A send that
+  wouldn't fit in the reliable queue (1024 messages) fails instead of half-sending. Measured: a 48 KB roster (1,000 members, 49 frames) arrives both ways in 1.5 s at 40 ms + 20 ms jitter, 10% loss and 5% duplication; the reliable channel moves about one 1000-byte frame per packet, so throughput is roughly one frame per update per direction (60 KB/s at 60 Hz).
+- **Version check:** the client's first frame is `hello` with its `protocolVersion`. A match gets
+  `welcome` and the game sees `.connected` on both sides; a mismatch gets `updateRequired` with
+  `updateRequiredText` ("Update required: the server runs protocol version 4, this client has 3.
+  Please update the game."), and the client is disconnected; it never shows up as connected on
+  either side, and `NetClientMessages.updateRequired` holds the versions and text. A client that
+  sends no `hello` within `helloTimeout` (5 s) is kicked.
+- **Rejection:** malformed frames or payloads, unknown ids, oversized messages, messages before
+  the version check, rate-limited ones and handler rejections are dropped and counted
+  (`stats`, `statsByClient`, `onProblem`), and logged at the 1st, 10th, 100th… of each kind (so a
+  flood doesn't flood the log). `kickAfterProblems` (1000) disconnects a client that keeps at it.
+- **Rate limits:** a token bucket per client and message type, `NetRateLimit(perSecond:burst:)`
+  per type or `defaultRateLimit` (20/s, burst 40); `.unlimited` opts a type out. A chunked message
+  counts once.
+- Tests (`NetMessagesTests`): every Codable shape round trips and every truncation throws;
+  requests with the sender's id, replies, sends to one / a set / all but one under 5% loss;
+  keyed encoding and raw messages beside typed ones; a 48 KB message chunked under loss and one over
+  the cap refused; an unfinished chunked message timing out; a version mismatch (`updateRequired`,
+  never connected); per-client, per-type rate limits and refill; unknown ids, early messages and
+  the hello timeout; a fuzz of 100,000 random frames into each side (noise, valid headers with
+  random payloads, mutated and truncated valid messages, random chunk frames) plus 50,000 random
+  decodes: no trap, 4,021 accepted by chance, 72,651 malformed / 18,415 unknown / 8 oversized on the
+  server, and the connection still works after (1.4 s in a debug build).
+- Not done: the game module ABI has no hook for message handlers, so `GameRunner --server` and
+  editor network play don't create a `NetServerMessages` (a game builds its own server loop or
+  waits for the headless-server work); no Visual Script nodes for sending or handling messages;
+  no auto-registration by scanning the game target (registration is one line per type); no
+  per-message priority or a separate channel, so a big chunked message delays later messages
+  (head-of-line blocking on the one reliable channel); no unreliable typed messages; no
+  compression of large payloads; the version check is one number (no feature negotiation or
+  schema hash, so forgetting to bump it after changing a message shows up as malformed
+  messages); typed messages aren't in `net.stats` or the stats overlay.
+
+
 ## Phased plan (suggested cards)
 
 1. **Net: connection layer** - **done (card 662)**: challenge / response handshake, client ids,
