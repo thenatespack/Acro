@@ -2806,12 +2806,15 @@ Not done:
   first 40 members.
 - **Quest log** abandons and shares; accepting and turning in (with reward choices) stay in
   dialogues. No quest markers over NPCs. The tracker is a plain list.
-- **Combat log** lines are plain text: no colored spans, links or timestamps (item 28).
+- **Combat log** ~~lines are plain text~~ is a read-only `chatBox` since item 28: colored names,
+  abilities as links with tooltips, auras and amounts highlighted. No timestamps in the window yet
+  (the chat box's `timestamps` option works there too).
 - **UI scale** is the `uiScale` value / `GameplayHUD.uiScale`, and the `settings` preset's slider
   since item 29. The default layout fits 1280x720 points at scale 1; at 1.25 on a 720p screen its
   pieces collide (the buffs reach the target-of-target frame, the bags and buttons the action bars),
   because anchored widgets don't reflow. The editor edits `tableColumns` as `key:Title:width>` text.
-- The minimap (item 30) and chat (item 28) are placeholder panels in the default layout.
+- The minimap (item 30) is a placeholder panel in the default layout; the chat slot is the real
+  `chatBox` since item 28.
 
 ### Input remapping and keybinds (`KeybindMap`, `Keybinds`, `.input`, ACRO_NEEDS item 29)
 
@@ -2863,6 +2866,70 @@ Not done:
 - The editor has no keymap tab (agents use `input.bindings.*`; people edit the `.input` JSON); the
   keybind screen isn't shown in the editor's Game view unless the game opens it.
 - Screenshots come from the Demo app over the MMO HUD showcase, not GameRunner.
+
+### Chat input, links and text (`chatBox`, `ChatInput`, `ChatLink`, ACRO_NEEDS item 28)
+
+The `chatBox` `.ui` widget (UI tab palette "Chat Box", `uiLayout` fields, warnings; the `mmoHud`
+preset's chat slot and the `mmoCombatLog` window use it): tabs with channel filters (`tableColumns`:
+General = all, Combat Log, Whispers, custom), virtualized scrollback (only lines in view are laid
+out and drawn; wheel scrolls; laid-out lines cached), idle fade of the background, tabs and old
+lines, optional timestamps, colored spans per channel, clickable names (click whispers, right click:
+Whisper / Invite / Add Friend / Ignore through the social requests), item / quest / ability links
+with tooltips on hover, click pins, shift-click into the edit box. The edit box (Enter / R / `/`
+keybinds through `GameplayHUD`): an EngineUI `TextField` (IME composition, caret rect for the
+candidate window), channel prompt, slash commands and sticky channels (`ChatInput`: /s /y /e /w /r
+/p /raid /g /o /1-/9 /c /join /leave /invite /kick /ignore /unignore /friend /unfriend /roll /who
+/help /clear; "/p " switches as typed), Up / Down history (`ChatHistory`), Tab name completion
+cycling, shift-click links from bags, equipment, loot, vendor, spellbook, quest log and chat, 255
+characters. While it has focus the game's keys don't fire (text input owns them). Links: the text
+holds "[Great Axe of the Ogre]", ids travel in `ChatLink` (`ChatItemLink` JSON for items: definition
+id, instance id, name, quality, durability, properties); the zone server re-resolves every link
+from ids and its own tables / the speaker's inventory (`SocialNode.resolveLinks`, `linkResolvers`
+for game kinds); spoofs are rewritten or dropped (`stats.linksDropped`). `/roll` is a new `SocialOp`
+answered by the hub to the group or say range. Profanity: `ChatProfanityFilter` (word list, letter
+swaps, repeated letters, prefixes; link text untouched) as `GameplayHUD.profanityFilter` (off by
+default) and `SocialHub.chatFilter` (`serverHook()`, or any allow / replace / refuse closure).
+Text: `Font.fallbacks` (lazy platform fallbacks: CJK, Hangul, Hebrew, Arabic, symbols, color emoji
+from `sbix` drawn as image quads), `TextLayout(rightToLeft:)` visual order for RTL runs. Web: the
+canvas window focuses a hidden textarea during text input, so browser IMEs run (composition events
+to `Input.composition`). Docs: docs/Gameplay.md "Chat UI, links and text", docs/Builders.md "MMO HUD
+kit". Tests `ChatTests` (9, incl. the HUD end to end with IME and a networked link + spoofs),
+`Spikes/WebInputSmoke` (Playwright Chromium composition). Screenshots (Metal, `Demo --scene mmohud`
+with `MMOHUD_CHAT=1`, `MMOHUD_CHAT_LOG=1`): docs/images/chat-box.png, chat-box-crop.png,
+combat-log-spans.png.
+
+Not done:
+- **Shaping:** no Arabic joining (letters show isolated forms), no combining-mark positioning, no
+  ligatures, no bidi algorithm (RTL runs are reversed in place; mixed-direction paragraphs that
+  wrap aren't reordered per line). Text fields keep logical order (an RTL caret moves "backwards").
+- **Fonts:** macOS's CJK faces (Hiragino, PingFang, Apple SD Gothic) are CFF and stb_truetype's SDF
+  draws them garbled, so they are skipped; CJK comes from Arial Unicode (glyf), which lacks CJK
+  extension blocks and looks plainer. Color emoji only from `sbix` (Apple); Windows' COLR and Linux's
+  CBDT emoji show outline glyphs when the font has them (Segoe UI Emoji's monochrome glyphs), else
+  `.notdef`. ZWJ sequences and skin tones show as their parts. World-space `TextMesh` / `TextRenderer`
+  draw color emoji as silhouettes (SDF only). The web build has no fallback fonts (CJK and emoji
+  boxes) unless a game ships them and sets `Font.fallbacks`. Arial Unicode is ~23 MB in memory once
+  a scalar needs it.
+- **GLFW (Linux, Windows):** GLFW 3.4 has no preedit API, so input methods commit through the char
+  callback (final text works, nothing shows while composing; the candidate window isn't placed at
+  the caret). Untested here (macOS only).
+- **Web IME** checked in Chromium through the DevTools protocol's `Input.imeSetComposition`, not a
+  real OS input method; Firefox and Safari untested. The candidate window follows the caret rect.
+- **Edit box:** links show as plain bracketed text while typing (not colored); deleting part of a
+  link's text drops the link; no undo, no multi-line, no per-channel color remapping, no chat
+  bubbles, no copy of a line. `/who` is a stub (no player directory), no `/afk` `/dnd`, no emote
+  list (`/dance`), no `/invite` from a raid assistant check client-side. Numbered channels: 1 is zone
+  chat ("General"), 2 trade, 3+ custom channels in the order the server lists them.
+- **Window:** tabs aren't user-editable at run time (no new tab / rename / drag), no resizing or
+  docking, one chat box gets the keybinds (the first in the layouts), the name menu has no "Report"
+  or "Who". Scrollback is `GameplayHUD.chatLines` (500) plus 50 local lines; line fade timings are
+  code properties (`fadeDelay` 10 s, `lineLifetime` 45 s), not layout fields.
+- **Quest links** show the definition and the reader's own progress; item links on a client need
+  the item table (else name and quality only); ability tooltips use the reader's stats.
+- **Profanity default list** is a short English placeholder; no per-language lists, no server-side
+  word-list hot reload.
+- **Combat log** spans highlight by text search in the formatted line (a name equal to an ability
+  name can color the wrong word).
 
 ## Follow-ups
 

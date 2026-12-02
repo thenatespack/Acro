@@ -21,7 +21,7 @@ public enum EditorUIBuildCommands {
         of the screen edges), `size` (design screen size [w, h]), `scaleMode` (none|fit|fill|width|height: how \
         the whole layout scales with the screen from `size`; default none), `values` (sample values by key for the preview) and \
         `widgets`, a flat list. Each widget: `id` (unique), `type` (panel|vstack|hstack|label|image|button|bar|spacer|slider|toggle|textField, or an MMO HUD widget: \
-        actionBar|castBar|unitFrame|unitGrid|auraRow|itemGrid|list|combatText|nameplates|dialog|rollFrame, or the keybind \
+        actionBar|castBar|unitFrame|unitGrid|auraRow|itemGrid|list|combatText|nameplates|dialog|rollFrame|chatBox, or the keybind \
         screen's keybindList), \
         `parent` (a container id; "" is the screen). The screen and panels place children by `anchor` (topLeft|top|topRight|left|\
         center|right|bottomLeft|bottom|bottomRight|fill) and `offset` [x, y] points in from the anchored edges; stacks line \
@@ -50,7 +50,11 @@ public enum EditorUIBuildCommands {
         of an action bar, space separated; in a game the labels and key presses come from the keymap: input.bindings.*), tableColumns ([{key, title, width, align}], key "icon" draws the row's icon), \
         follow (a list keeps its newest row in view), and a bar's maxBind (a key for its max). They send their event \
         with an object value {action: use|alternate|drop|dropOutside|confirm|cancel|need|greed|pass, bind, index, \
-        …the cell's fields}. Presets mmoHud (the whole HUD), mmoBags, mmoCharacter, mmoQuestLog, mmoVendor, mmoLoot, \
+        …the cell's fields}. A chatBox binds chat (lines: {id, channel, channelName, sender, target, text, time, echo, \
+        links: [{kind: item|quest|ability|player, id, text, tooltip}]}) and also reads chatNames, chatChannels and \
+        combatLog; its tableColumns are its tabs (title; key: comma-separated channels, combat or all), variant its \
+        options (timestamps, log: read-only, noFade), maxLength its edit box limit (255), placeholder its hint; it sends \
+        {action: send|request|roll|link, …}. Presets mmoHud (the whole HUD), mmoBags, mmoCharacter, mmoQuestLog, mmoVendor, mmoLoot, \
         mmoCombatLog, mmoSpellbook are the default layout and its windows; settings (UI scale, volumes, quality, mouse, \
         invert Y, click-to-move, subtitles) and keybinds (categories, search, conflicts, keyboard and gamepad tabs) are \
         the settings screens (world.gameUI?.showSettings() / showKeybinds() in code). Warnings flag HUD widgets with no binding, \

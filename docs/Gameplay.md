@@ -1342,8 +1342,8 @@ online in the speaker's zone), `trade` (the same, minus those who left it: `leav
 A line is a `ChatMessage`, the model the chat UI (item 28) renders: `id` (the hub's sequence),
 `channel`, `channelName` (custom channel, guild or zone), `sender` and `senderOwner`,
 `senderFaction`, `target` (a whisper's recipient on the sender's `echo` copy), `text`, `time`
-(server wall clock), `links` (`ChatLink {kind, id, text, data}`, opaque to the server apart from
-sizes: at most 8), `scrambled`, `echo`, `gameMaster`; `plainText` formats it ("[Party] Doug: hi").
+(server wall clock), `links` (`ChatLink {kind, id, text, data}`, resolved again by the zone server from their ids, see
+[Chat UI, links and text](#chat-ui-links-and-text-acro_needs-28); at most 8), `scrambled`, `echo`, `gameMaster`; `plainText` formats it ("[Party] Doug: hi").
 
 The hub checks, in order: a mute (`mutedUntil` on the character's record, by a game master or the
 spam filter), control characters (become spaces), empty and too long lines (255 characters), links,
@@ -1517,6 +1517,115 @@ return). In play mode they act as the player through `world.social` (a hub of th
 there is no network play); with `client: N` in network play they send that client's typed request
 and wait for the reply, and playtests record them as tool steps. See [MCPTools.md](MCPTools.md).
 
+## Chat UI, links and text (ACRO_NEEDS 28)
+
+The chat window is the `chatBox` `.ui` widget ([Builders.md](Builders.md#mmo-hud-kit)); the
+`GameplayHUD` fills it from the social services and sends what the player types. Sources:
+`EngineScene/Gameplay/Social/ChatInput.swift` (slash commands, history, completion),
+`ChatLinks.swift` (link payloads, spans, server resolution, the profanity filter),
+`Engine/UI/HUD/HUDChatBox.swift` (the widget), `GameplayHUDChat.swift` (values, events, keybinds,
+combat log spans), `EngineText/Text/Font.swift` and `TextLayout.swift` (fallback fonts, color
+emoji, right-to-left display). Tests: `ChatTests`.
+
+![The chat box with several channels, an item link's tooltip and the edit box mid-composition](images/chat-box.png)
+
+### Links
+
+A line's text is plain and safe: a link shows in it as its display text, `[Great Axe of the
+Ogre]`, and its ids travel out of band in `ChatMessage.links`. Link `k` belongs to the first
+occurrence of its `text` after link `k - 1`'s (`ChatText.spans`, `ChatText.ranges`), so a client
+without link support still reads the line.
+
+| Kind (`ChatLinkKind`) | `id` | `data` |
+|---|---|---|
+| `item` | the item definition | `ChatItemLink` JSON: `item`, `name`, `quality`, `icon`, `instance` (0: the definition), `count`, `durability`, `properties` |
+| `quest` | the quest id | |
+| `ability` | the ability key | |
+| `player` | the character name | |
+
+Clients build requests with `ChatLink.item(id:name:quality:instance:)`, `.quest(id:title:)`,
+`.ability(key:name:)`, `.player(_:)`. **Nothing in them is trusted:** the zone server hosting the
+speaker resolves every link again (`SocialNode.resolveLinks`, called by `world.social.chat`, so
+`NetSocialServer` and the tools get it too) before the line reaches the hub. An item link's
+definition must exist for the speaker's item table; an `instance` must be in the speaker's bags or
+equipment and be that item. The server then rebuilds the display text, quality, icon, count,
+durability and properties from its tables and the inventory and replaces the client's text in the
+line ("look [Axe of Godslaying]" with the great axe's id arrives as "look [Great Axe of the
+Ogre]"). Quests and abilities must be known, names valid (`ChatText.isValidName`). Anything that
+doesn't resolve (an unknown id, someone else's instance, a link whose text isn't in the line, an
+unknown kind) is dropped and its text stays plain (`world.social.stats.linksDropped`). Games resolve
+their own kinds with `world.social.linkResolvers["achievement"] = { link, owner in … }`.
+
+Readers build tooltips from their own tables (`GameplayHUD.linkValue`: `itemTooltip` with the
+instance's durability and properties and the comparison with what the reader has equipped,
+`questTooltip` with the reader's progress, `abilityTooltip`).
+
+### The edit box
+
+Enter (`chatOpen`), `/` (`chatSlash`, opens with "/") and R (`chatReply`, a whisper to the last
+whisperer) open it through the gameplay HUD's keymap (only when no other widget has focus). It is a
+text field with the channel prompt ("Say:", "[1. General]:", "To Ilsa:"): Enter sends and closes,
+Esc closes, Up / Down walk the history (`ChatHistory`, 50 lines), Tab completes the name before the
+caret from friends, the group, the guild and recent speakers (again: the next match), at most 255
+characters (the server's `maxMessageLength`). While it has focus the field owns text input, so the
+game's keys (movement, action bars) don't fire. Shift-clicking an item in the bags, equipment, loot
+or a vendor, an ability in the spellbook or action bar, a quest in the log, or a link or name in the
+chat puts a link (or the name) at the caret (`GameplayHUD.insertChatLink`, HUD events carry
+`shift`).
+
+`ChatInput.parse` turns a line into a `ChatCommand`:
+
+| Command | Does |
+|---|---|
+| `/s`, `/y`, `/e` (`/me`, `/em`), `/p`, `/raid`, `/g`, `/o` | Say, yell, emote, party, raid, guild, officer |
+| `/w name text` (`/t`, `/tell`), `/r text` | Whisper; reply to the last whisperer |
+| `/1` … `/9`, `/c name text` | 1 zone chat ("General"), 2 trade, 3+ the custom channels in the order listed; a custom channel by name |
+| `/join name [password]`, `/leave name or number` | `channelJoin`, `channelLeave` (`/leave 2` leaves trade) |
+| `/invite name`, `/kick name`, `/ignore name`, `/unignore name`, `/friend name [note]`, `/unfriend name` | The social requests |
+| `/roll`, `/roll 50`, `/roll 10-20` | A server roll (`SocialOp.roll`): "Doug rolls 42 (1-100)" to the group, else within say range |
+| `/who` | A stub ("isn't available yet") |
+| `/help`, `/clear` | The command list (a local line); clears the window |
+
+A channel command without text switches the box's channel ("/p " switches as it is typed). Say,
+yell, party, raid, guild, officer, whispers and numbered channels are sticky; emotes are not.
+Refused lines and requests ("You aren't in a group.") show as local lines.
+
+### Input methods and text
+
+The edit box is EngineUI's `TextField`, so input methods work as in every field: macOS through
+`NSTextInputClient` (marked text drawn underlined at the caret, the candidate window at the caret
+rect); GLFW (Linux, Windows) through the char callback (committed text only: GLFW 3.4 has no
+preedit API, so nothing shows while composing); the web through a hidden `<textarea>` the canvas
+window focuses during text input, whose `compositionupdate` / `compositionend` events become
+`Input.composition` and committed text (keys that drive a composition aren't treated as game keys).
+
+Text layout looks scalars up in the font, then its `fallbacks` (`Font.bundledUI()` adds the
+platform's, loaded the first time a scalar needs them: macOS Arial Unicode for CJK and Hangul, SF
+Hebrew, SF Arabic, Apple Symbols and Apple Color Emoji; Windows Microsoft YaHei, Yu Gothic, Malgun
+Gothic, Arial, Segoe UI Symbol and Emoji; Linux Noto CJK, DejaVu, Noto Hebrew / Arabic / Emoji when
+installed). Color emoji come from `sbix` PNG bitmaps and are drawn as image quads in the UI.
+`TextLayout(rightToLeft: true)` (the chat box uses it) shows right-to-left runs in visual order;
+there is no Arabic joining, mark positioning or full bidi. The limits are in Tools.md.
+
+### Profanity filter
+
+`ChatProfanityFilter(words:)` masks listed words with asterisks (any case, letter swaps such as
+"@" and "3", repeated letters, longer words starting with a listed word of 4+ letters), never
+inside link text. On the client it is a display option, off by default:
+`hud.profanityFilter = ChatProfanityFilter()` (a short English `defaultWords` list; games pass
+their own). On the server, `SocialHub.chatFilter` sees every line after the length and link checks
+and allows it, replaces its text or refuses it: `hub.chatFilter = ChatProfanityFilter(words:
+list).serverHook()`, or any closure returning `ChatFilterVerdict`.
+
+### The combat log
+
+The combat log window (`mmoCombatLog`) is a read-only chat box (`variant: "log noFade"`) over the
+`combatLog` rows, which now carry `spans`: names colored by reaction (you, friends, enemies), the
+ability as a link with its tooltip (hover; shift-click links it in chat), auras and amounts
+highlighted. The chat box's Combat Log tab shows the same rows.
+
+![The combat log window with colored spans](images/combat-log-spans.png)
+
 ## HUD bindings (ACRO_NEEDS 27)
 
 The MMO HUD widgets of `.ui` layouts (action bars, unit frames, cast bars, auras, bags, lists,
@@ -1554,7 +1663,9 @@ It writes only the keys the attached layouts read (a layout without nameplates c
 | `rolls` | `{roll, item, name, icon, quality, count, remaining, timeout, canNeed, choice}` | `NetLootClient.rolls`, else `world.loot.rolls` the player is eligible for |
 | `vendor` | `{open, name, greeting, repairCost, repairText, offers: [{index, item, name, priceText, stockText, …}], buyback: […]}` | `NetVendorClient.window`, else `vendorOffers` / `vendorBuyback` / `repairCost` |
 | `quests`, `questTracker`, `questSelected` | Log rows `{quest, title, status, progress, selected}`, tracker lines, the selected quest's `{title, description, objectives}` | `NetQuestClient.record`, else `questRecord(owner)`, and the quest definitions |
-| `combatLog` | `{sequence, text, kind, category (damage, heal, aura, cast, other), mine}`, the last `combatLogLines` (300) | `world.abilities.entries(after:)`, `combatLogText` |
+| `combatLog` | `{sequence, text, kind, category (damage, heal, aura, cast, other), mine, spans: [{text, color, link}]}`, the last `combatLogLines` (300) | `world.abilities.entries(after:)`, `combatLogText` |
+| `chat` | `{id, channel, channelName, sender, target, text, time, echo, gm, scrambled, links: [{kind, id, text, data, quality, tooltip}]}`, the last `chatLines` (500), masked by `profanityFilter` when set | `client.social.chat`, else `world.social.chatLog[owner]` |
+| `chatNames`, `chatChannels` | Names for Tab completion (friends, group, guild, recent speakers); the custom channels (for `/3` …) | The social mirrors |
 | `combatText` | `{id, text, kind (damage, heal, miss), crit, target (player, target)}` for lines about the player | The combat log |
 | `nameplates` | `{entity, x, y, name, level, health, healthMax, reaction, targeted, cast, scale, alpha, distance}` | Units with `Health` within `nameplateRange` (45 m) of the camera, in front of it, the nearest `maxNameplates` (60), far to near |
 | `dialog`, `errorText`, `uiScale`, `combatLogFilter`, `inCombat`, `hasTarget` | The open dialog, the last cast failure ("Not enough resources", 2.5 s), the UI scale, the log filter | |

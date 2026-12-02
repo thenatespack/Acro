@@ -269,6 +269,7 @@ public final class UIBuilderWorkspace {
         case .combatText: "Combat Text"
         case .rollFrame: "Roll Popups"
         case .keybindList: "Keybind List"
+        case .chatBox: "Chat Box"
         default: type.rawValue.capitalized
         }
     }
@@ -302,6 +303,9 @@ public final class UIBuilderWorkspace {
         case .keybindList: UIBuildWidget(type: .keybindList, width: 640, height: 360, event: "keybind", bind: "keybinds.rows", cellSize: 30,
                                          tableColumns: [UIBuildColumn(key: "name", title: "Action"), UIBuildColumn(key: "slot1", title: "Primary", width: 170),
                                                         UIBuildColumn(key: "slot2", title: "Secondary", width: 170)])
+        case .chatBox: UIBuildWidget(type: .chatBox, anchor: .bottomLeft, width: 392, height: 210, background: "#0A0E1480", cornerRadius: 6,
+                                     event: "chat", bind: "chat", placeholder: "Type a message or /help", maxLength: 255,
+                                     tableColumns: UIBuildHUD.chatTabs + [UIBuildColumn(key: "whisper", title: "Whispers")])
         }
     }
 
@@ -508,6 +512,7 @@ public final class UIBuilderWorkspace {
         case .dialog: EditorIcons.named("hud-dialog")
         case .rollFrame: EditorIcons.named("dices")
         case .keybindList: EditorIcons.named("keyboard")
+        case .chatBox: EditorIcons.named("message-square")
         }
     }
 
@@ -722,7 +727,7 @@ public final class UIBuilderWorkspace {
             numberRow("Font size", w.fontSize, name: "fontSize", range: 0...400) { field("fontSize", .double($0)) }
         case .spacer:
             break
-        case .actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list, .combatText, .nameplates, .dialog, .rollFrame:
+        case .actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list, .combatText, .nameplates, .dialog, .rollFrame, .chatBox:
             addHUDForm(w)
         case .keybindList:
             textRow("Bind", w.bind, placeholder: "keybinds.rows", name: "bind",
@@ -843,6 +848,20 @@ public final class UIBuilderWorkspace {
             }
             toggleRow("Follow newest", w.follow, name: "follow") { field("follow", .bool($0)) }
         }
+        if w.type == .chatBox {
+            textRow("Tabs", Self.columnsText(w.tableColumns), placeholder: "all:General, combat:Combat Log, whisper:Whispers", name: "tableColumns",
+                    tooltip: "Each tab's channels and title: say,yell,party… (comma-separated in the key), combat (the combat log) or all") {
+                field("tableColumns", (try? AssetJSON.value(Self.parseColumns($0))) ?? .array([]))
+            }
+            textRow("Options", w.variant, placeholder: "timestamps log noFade", name: "variant",
+                    tooltip: "timestamps: each line's time; log: read-only, no edit box (a combat log window); noFade: never fades") {
+                field("variant", .string($0.trimmingCharacters(in: .whitespaces)))
+            }
+            textRow("Placeholder", w.placeholder, name: "placeholder", tooltip: "The edit box's hint") { field("placeholder", .string($0)) }
+            numberRow("Max length", Float(w.maxLength), name: "maxLength", isInteger: true, range: 0...255) { field("maxLength", .int(Int64($0))) }
+            textRow("Filter", w.filter, placeholder: "category:damage {search}", name: "filter",
+                    tooltip: "A log's row filter, as a list's: field:a,b tokens and words; {key} reads a value") { field("filter", .string($0)) }
+        }
         if w.type.sendsEvents {
             textRow("Event", w.event, placeholder: w.id, name: "event",
                     tooltip: "Sent with {action: use|alternate|drop|…, bind, index, …} when a cell is clicked or something is dropped") {
@@ -865,6 +884,7 @@ public final class UIBuilderWorkspace {
         case .nameplates: "Plates over units in the world, projected by the gameplay HUD (fill the screen with it)."
         case .dialog: "A modal confirm or text-input dialog, shown while its value is set."
         case .rollFrame: "Need / greed / pass popups for group loot."
+        case .chatBox: "The chat window: tabs per channel, colored lines with clickable names and item / quest / ability links, and the edit box (Enter; slash commands, history, Tab completes names)."
         default: ""
         }
     }

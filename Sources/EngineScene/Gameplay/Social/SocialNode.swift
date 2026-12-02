@@ -56,6 +56,9 @@ public final class SocialNode {
     public var onReceive: (() -> Void)?
     /// Called for every event a hosted character gets (after the mirrors below are updated).
     public var onEvent: ((String, SocialEvent) -> Void)?
+    /// Resolvers for link kinds beyond item, quest, ability and player (`resolveLinks`): given the
+    /// client's link and the speaker, return the server's link, or nil to drop it.
+    public var linkResolvers: [String: (ChatLink, String) -> ChatLink?] = [:]
 
     // Hosted characters
     public private(set) var characters: [String: Entity] = [:]
@@ -94,8 +97,10 @@ public final class SocialNode {
         public var bankWithdrawals = 0
         public var refused = 0
         public var storeFailures = 0
+        /// Chat links the server couldn't resolve (spoofed or stale), dropped from lines (`resolveLinks`).
+        public var linksDropped = 0
     }
-    public private(set) var stats = Stats()
+    public internal(set) var stats = Stats()
 
     init(world: World) { self.world = world }
 
@@ -236,16 +241,28 @@ public final class SocialNode {
     }
 
     /// Says `text` on `channel` as `owner`. `target` is a whisper's character name or a custom
-    /// channel's name. Say, yell and emote reach the characters in range here.
+    /// channel's name. Say, yell and emote reach the characters in range here. Links are
+    /// resolved again from this server's data first (`resolveLinks`): spoofed ones are dropped.
     @discardableResult
     public func chat(_ channel: ChatChannel, _ text: String, from owner: String, to target: String = "", links: [ChatLink] = []) -> UInt32 {
         var audience: [String]?
-        if [.say, .yell, .emote].contains(channel), let speaker = characters[owner] {
-            let range = channel == .yell ? settings.yellRange : settings.sayRange
-            let here = position(speaker)
-            audience = characters.filter { $0.key != owner && world.isAlive($0.value) && length(position($0.value) - here) <= range }.keys.sorted()
-        }
+        if [.say, .yell, .emote].contains(channel) { audience = self.audience(of: owner, range: channel == .yell ? settings.yellRange : settings.sayRange) }
+        let (text, links, _) = resolveLinks(links, in: text, owner: owner)
         return send(SocialCommand(op: .chat, owner: owner, target: target, chat: ChatMessage(channel: channel, text: text, links: links), audience: audience))
+    }
+
+    /// The hosted characters within `range` of `owner` (say, yell, emote and roll audiences).
+    func audience(of owner: String, range: Float) -> [String]? {
+        guard let speaker = characters[owner] else { return nil }
+        let here = position(speaker)
+        return characters.filter { $0.key != owner && world.isAlive($0.value) && length(position($0.value) - here) <= range }.keys.sorted()
+    }
+
+    /// A random roll ("/roll", "/roll 50", "/roll 10-20") as `owner`: the hub picks the number and
+    /// tells the roller's group (else the characters within say range) "Doug rolls 42 (1-100)".
+    @discardableResult
+    public func roll(as owner: String, low: Int = 1, high: Int = 100) -> UInt32 {
+        send(SocialCommand(op: .roll, owner: owner, text: "\(low)-\(high)", audience: audience(of: owner, range: settings.sayRange)))
     }
 
     /// Server-side moderation (tools, admin consoles): mutes (or unmutes) the character `name` for
