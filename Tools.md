@@ -732,6 +732,44 @@ backend), PCSS contact hardening (the sun's real penumbra under a chin is a mill
 bring the steps back), receiver-plane depth bias; the dither is screen-fixed with no temporal filter to
 resolve it (visible as grain in 3x crops, mostly on low's 4 taps); local-light transmission still uses its
 biased lookups.
+Smooth baked occlusion (2026-12-02, importer 19; the rectangular steps under the Realistic Human's jaw that
+the shadow pass found were `ao`): diagnosed in the `shadowface` scene with ao-on / ao-off pairs, their
+luminance ratio (the bake's visible share) and 3x nearest crops (jaw / neck, cheek, ear base, fingers,
+collar). Cause: MeshBuildAO marched 24 rays per vertex through a voxel grid of the surfaces, sampled
+nearest, with the cell sized from the model (reach / 12: 2.2 cm on a 1.75 m figure, 26 cm reach, rays
+starting 2.5 cells = 5.5 cm off the surface). Every vertex used the same fixed ray directions, so
+neighbors switched hit / miss together at the same cell faces: steps of 0.2-0.3 in occlusion with
+rectangular outlines. The 2-pass one-ring smoothing was meant to hide them, but the cage meshes are
+dense (2.7 mm edges on the head and arms) so it spread about 5 mm, a quarter of a cell. Measured on the
+import: head occlusion jumps up to 0.32 across one 2.7 mm edge (p999 slope 184 / m). The 5.5 cm start
+also skipped real creases (lips, ear folds, finger webs) and the 26 cm reach with a 0.35 floor per hit
+made broad dark blobs. Fix: rays are traced against the exact triangles (the sculpt baker's
+MeshBuildSurfaceBaker.RayTree, new `nearestDistance`), 48 cosine-distributed rays per vertex turned by
+an angle hashed from the position (no shared pattern to line up), starting 2e-5 x the model's size off
+the surface, reach a tenth of the model (Substance's default max occluder distance relative to the
+bounds: 17.5 cm on a person, 4 cm on the teapot), a hit weighted by a smoothstep of its distance (1 at the surface, 0 at the reach; (1 - d / reach)^2 was tried and left a box standing on a slab too light beside it) so contacts and
+creases darken and far parts add little, then 3 passes of smoothing along the mesh (neighbors fading out past a quarter of the reach, so coarse meshes keep their contacts) that weld split
+vertices (UV seams, split normals) and don't mix across hard edges (normals more than 60 degrees apart);
+tessellation edges unchanged (7.5% of the model, so triangle counts stay the same; 0.4 x reach pushed the Potted Fern and Gnarled Tree over their plant triangle limits). Baked sculpts drop their second smoothing pass. Result: no steps
+anywhere in the crops; ear concha and helix, finger webs, under the nose and the lip line now darken,
+the jaw / neck is a soft gradient. Older examples (Fox Head, Sports Car, Armchair, Teapot, Mossy Stone,
+Gear Train) look the same or better: crisper contact under the fox's eyes and at its chest, the car's
+lights and wheel arches, the armchair's inner arms; the gear faces read a touch grayer (axle, guard and
+crank within 4 cm are real occluders the old 1.3 cm start skipped). Import time (release, the
+`shadowface` scene's new "figure imported in" line, min of 3, two other agents building): Realistic
+Human 0.32 -> 0.71 s (0.14-0.29 s with ao off), Armchair 0.61 -> 0.60, Sports Car 0.10 -> 0.28, Gear
+Train 0.25 -> 0.24, Fox Head 0.08 -> 0.14, Stylized Human 0.13 -> 0.37 (the human's ~65k vertices x 48 rays). Sources: Substance 3D Bakers,
+"Ambient Occlusion from Mesh" (max occluder distance, relative to bounding box, cosine vs uniform
+distribution) helpx.adobe.com/substance-3d-bake/bakers-settings/ambient-occlusion-from-mesh.html; a
+Marmoset Toolbag 5 AO distance guide (3dartist.neocities.org/ao_distance/ao_distance: unlimited distance
+grays flat areas, tune it until they read white); NVIDIA's OptiX Prime baking sample (per-vertex
+cosine-distributed hemisphere rays averaged into one value); Sloan et al., "Ambient Obscurance Baking on
+the GPU" (2013, per-vertex AO fitted with an edge regularizer, i.e. smoothing along the mesh); GPU Gems 3
+ch. 12 (per-vertex occlusion is fine where it varies smoothly; long triangles need finer vertices). Gaps:
+occlusion is still per vertex, so sparse meshes (decimated sculpts' flat faces, coarse primitives past
+the tessellation budget) interpolate it across long triangles; no bent normals; ray count and reach
+aren't settable per file; the luminance-ratio images show 8-bit contour banding that is quantization,
+not the bake.
 
 ### VFX Builder (`.vfx`)
 

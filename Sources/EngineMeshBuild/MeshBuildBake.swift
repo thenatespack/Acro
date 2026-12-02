@@ -213,6 +213,67 @@ enum MeshBuildSurfaceBaker {
             }
             return bestTriangle >= 0 ? (bestTriangle, bestU, bestV) : nil
         }
+
+        /// The distance to the nearest triangle (either side) hit by the ray `origin + t dir`,
+        /// 0 < t <= `maxT` (`dir` unit length), or nil. For the occlusion bake (MeshBuildAO.swift).
+        func nearestDistance(_ origin: Vec3, _ dir: Vec3, maxT: Float) -> Float? {
+            guard triangleCount > 0 else { return nil }
+            let ox = origin.x, oy = origin.y, oz = origin.z
+            let dx = dir.x, dy = dir.y, dz = dir.z
+            let ix: Float = dx != 0 ? 1 / dx : 1e30, iy: Float = dy != 0 ? 1 / dy : 1e30, iz: Float = dz != 0 ? 1 / dz : 1e30
+            let boxes = boxPointer, links = linkPointer, tris = flat
+            var limit = maxT
+            var found = false
+            return withUnsafeTemporaryAllocation(of: Int32.self, capacity: 128) { stack -> Float? in
+                var top = 1
+                stack[0] = 0
+                while top > 0 {
+                    top -= 1
+                    let node = Int(stack[top])
+                    let b = node * 6
+                    var a0 = (boxes[b] - ox) * ix, a1 = (boxes[b + 3] - ox) * ix
+                    if a0 > a1 { swap(&a0, &a1) }
+                    var c0 = (boxes[b + 1] - oy) * iy, c1 = (boxes[b + 4] - oy) * iy
+                    if c0 > c1 { swap(&c0, &c1) }
+                    var d0 = (boxes[b + 2] - oz) * iz, d1 = (boxes[b + 5] - oz) * iz
+                    if d0 > d1 { swap(&d0, &d1) }
+                    let t0 = max(max(a0, c0), max(d0, 0)), t1 = min(min(a1, c1), min(d1, limit))
+                    if t0 > t1 { continue }
+                    let first = Int(links[node * 2]), count = Int(links[node * 2 + 1])
+                    if count < 0 {
+                        if top + 2 <= 128 {
+                            stack[top] = Int32(first)
+                            stack[top + 1] = Int32(node + 1)
+                            top += 2
+                        }
+                        continue
+                    }
+                    var s = first
+                    while s < first + count {
+                        let c = s * 9
+                        s += 1
+                        let e1x = tris[c + 3], e1y = tris[c + 4], e1z = tris[c + 5]
+                        let e2x = tris[c + 6], e2y = tris[c + 7], e2z = tris[c + 8]
+                        let px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x
+                        let det = e1x * px + e1y * py + e1z * pz
+                        if abs(det) < 1e-20 { continue }
+                        let id = 1 / det
+                        let tx = ox - tris[c], ty = oy - tris[c + 1], tz = oz - tris[c + 2]
+                        let u = (tx * px + ty * py + tz * pz) * id
+                        if u < 0 || u > 1 { continue }
+                        let qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x
+                        let v = (dx * qx + dy * qy + dz * qz) * id
+                        if v < 0 || u + v > 1 { continue }
+                        let t = (e2x * qx + e2y * qy + e2z * qz) * id
+                        if t > 0 && t <= limit {
+                            limit = t
+                            found = true
+                        }
+                    }
+                }
+                return found ? limit : nil
+            }
+        }
     }
 
     /// The baked texture for the `low` meshes (all in one atlas, each with UVs and tangents) from
