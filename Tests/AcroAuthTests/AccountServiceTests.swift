@@ -248,7 +248,8 @@ enum AuthTestDB {
         let contents = try NetConnectTokenValidator(key: key, protocolID: DedicatedServerOptions.defaultTokenProtocolID).validate(token).get()
         #expect(contents.clientID == alice.accountID)
         #expect(NetTokenIdentity(userData: contents.userData) == NetTokenIdentity(accountID: alice.accountID, characterID: made.id, realmID: UInt32(realmA),
-                                                                                  ownerKey: made.ownerKey, characterName: name))
+                                                                                  ownerKey: made.ownerKey, characterName: name,
+                                                                                  appearance: AccountService.compactAppearance(made)))
         #expect(NetGameplayServer.ownerName(client: NetClientID(1), token: contents) == made.ownerKey)
         #expect(selection.expiresAt > Int(Date().timeIntervalSince1970))
         #expect(throws: (any Error).self) { try NetConnectTokenValidator(key: NetKey.random(), protocolID: DedicatedServerOptions.defaultTokenProtocolID).validate(token).get() }

@@ -227,7 +227,7 @@ public final class SocialNode {
     public func send(_ command: SocialCommand) -> UInt32 {
         ensureConnected()
         var command = command
-        if command.request == 0, !SocialOp.nodeOnly.contains(command.op) || command.op == .login {
+        if command.request == 0, !SocialOp.nodeOnly.contains(command.op) || command.op == .login || command.op == .announce {
             command.request = nextRequest
             nextRequest = nextRequest == .max ? 1 : nextRequest + 1
         }
@@ -301,6 +301,13 @@ public final class SocialNode {
     @discardableResult
     public func mute(_ name: String, seconds: Int, reason: String = "", unmute: Bool = false) -> UInt32 {
         send(SocialCommand(op: unmute ? .unmute : .mute, owner: SocialHub.serverOwner, target: name, text: reason, value: seconds))
+    }
+
+    /// A system line to every character online on every zone server (the hub sends it), as the
+    /// server itself or a game master (`as`). `sender` names who announces ("" shows none).
+    @discardableResult
+    public func announce(_ text: String, sender: String = "", as owner: String = SocialHub.serverOwner) -> UInt32 {
+        send(SocialCommand(op: .announce, owner: owner, target: sender, text: text))
     }
 
     private func position(_ entity: Entity) -> Vec3 {

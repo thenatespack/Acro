@@ -195,8 +195,9 @@ public enum AcroLoginRequests {
 ///
 /// Encoding: `"ACID"` | version (1, or 2 with an appearance) | account id u64 | character id u64 |
 /// realm u32 | owner key (u8 length, utf8) | character name (u8 length, utf8) | version 2: the
-/// character's appearance (u8 length, `CharacterAppearance.compactBytes`), little-endian; at most
-/// 256 bytes.
+/// character's appearance (u8 length, `CharacterAppearance.compactBytes`) [| role u8],
+/// little-endian; at most 256 bytes. The trailing role byte is optional (absent: player), so tokens
+/// from before roles (either version) still read, and servers from before roles ignore it.
 public struct NetTokenIdentity: Equatable, Sendable {
     public var accountID: UInt64
     public var characterID: UInt64
@@ -206,14 +207,18 @@ public struct NetTokenIdentity: Equatable, Sendable {
     /// The character's appearance in its compact form (`CharacterAppearance(compactBytes:)`);
     /// empty: none. The game server puts it on the player's character.
     public var appearance: [UInt8]
+    /// The account's role when the token was issued (`AcroRole`, docs/LiveOps.md "Roles").
+    public var role: AcroRole
 
-    public init(accountID: UInt64, characterID: UInt64, realmID: UInt32, ownerKey: String, characterName: String, appearance: [UInt8] = []) {
+    public init(accountID: UInt64, characterID: UInt64, realmID: UInt32, ownerKey: String, characterName: String, appearance: [UInt8] = [],
+                role: AcroRole = .player) {
         self.accountID = accountID
         self.characterID = characterID
         self.realmID = realmID
         self.ownerKey = ownerKey
         self.characterName = characterName
         self.appearance = appearance
+        self.role = role
     }
 
     static let magic: [UInt8] = Array("ACID".utf8)
@@ -239,6 +244,7 @@ public struct NetTokenIdentity: Equatable, Sendable {
             w.u8(UInt8(look.count))
             w.bytes(look)
         }
+        if role != .player { w.u8(role.rank) }
         return w.data
     }
 
@@ -256,8 +262,51 @@ public struct NetTokenIdentity: Equatable, Sendable {
             guard let count = try? r.u8(), let bytes = try? r.bytes(Int(count)) else { return nil }
             appearance = bytes
         }
-        self.init(accountID: account, characterID: character, realmID: realm, ownerKey: ownerKey, characterName: characterName, appearance: appearance)
+        let role = (try? r.u8()).flatMap { AcroRole(rank: $0) } ?? .player
+        self.init(accountID: account, characterID: character, realmID: realm, ownerKey: ownerKey, characterName: characterName, appearance: appearance,
+                  role: role)
     }
+}
+
+/// An account's role (docs/LiveOps.md "Roles"), stored by the account service and sealed into
+/// connect tokens so game servers know a moderator or game master without asking. Each role can do
+/// what the ones below it can.
+public enum AcroRole: String, Codable, CaseIterable, Comparable, Sendable {
+    case player, moderator
+    case gameMaster = "gm"
+    case admin
+
+    public var rank: UInt8 {
+        switch self {
+        case .player: 0
+        case .moderator: 1
+        case .gameMaster: 2
+        case .admin: 3
+        }
+    }
+
+    public init?(rank: UInt8) {
+        guard let role = Self.allCases.first(where: { $0.rank == rank }) else { return nil }
+        self = role
+    }
+
+    /// "gm", "GM", "gamemaster", "game-master", "mod" and the raw values.
+    public init?(name: String) {
+        let key = name.lowercased().replacingOccurrences(of: "-", with: "").replacingOccurrences(of: "_", with: "")
+        if let role = AcroRole(rawValue: key) { self = role; return }
+        switch key {
+        case "gamemaster": self = .gameMaster
+        case "mod": self = .moderator
+        default: return nil
+        }
+    }
+
+    public static func < (a: AcroRole, b: AcroRole) -> Bool { a.rank < b.rank }
+
+    /// Moderators and up (chat moderation, kicks, inspection).
+    public var isStaff: Bool { self >= .moderator }
+    /// Game masters and admins: the world-changing GM tools, and the social services' `gameMaster`.
+    public var isGameMaster: Bool { self >= .gameMaster }
 }
 
 extension String {

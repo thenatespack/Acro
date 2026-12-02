@@ -25,6 +25,15 @@ import Foundation
 ///   requiring the `Host` header to be a loopback name and, when a browser sends `Origin`,
 ///   that to be a loopback origin too. There are no CORS headers, so browsers can't read
 ///   responses from other origins either.
+///
+/// ## Remote endpoints
+///
+/// `start(inbox:port:access:)` serves other hosts too (a dedicated server's GM tools,
+/// docs/LiveOps.md): it binds `access.host`, accepts the `Host` names in `access.allowedHosts`, and
+/// asks `access.authenticate` for every request's principal (an API key checked against the
+/// account service) instead of comparing one token. A session stays bound to the principal that
+/// opened it. TLS is terminated in front of it (`LiveOps`' TLS front); the transport itself speaks
+/// plain HTTP and must only be reachable from that front or the machine.
 public final class MCPHTTPTransport: @unchecked Sendable {
     /// The endpoint's path.
     public static let path = "/mcp"
@@ -42,6 +51,8 @@ public final class MCPHTTPTransport: @unchecked Sendable {
     private var stopped = false
     /// Diagnostics, called from connection threads.
     public var log: @Sendable (String) -> Void = { MCPServer.logToStandardError($0) }
+    /// How a remote endpoint checks requests (nil: the local editor's one token, loopback only).
+    private var access: MCPHTTPAccess?
 
     /// Listens on 127.0.0.1:`port` (0: any free port; taken: the next `fallbackPorts` ports,
     /// then any free one) and starts accepting connections.
@@ -61,6 +72,17 @@ public final class MCPHTTPTransport: @unchecked Sendable {
             }
         }
         throw lastError ?? SocketError.failed("listen", 0)
+    }
+
+    /// A remote endpoint (see "Remote endpoints" above): listens on `access.host`:`port` (0: any free
+    /// port) and authenticates every request with `access.authenticate`.
+    public static func start(inbox: MCPInbox, port: UInt16, access: MCPHTTPAccess) throws -> MCPHTTPTransport {
+        MCPStdioTransport.ignoreBrokenPipes()
+        let socket = try Socket.listen(port: port, host: access.host)
+        let transport = MCPHTTPTransport(inbox: inbox, listener: socket, token: "")
+        transport.access = access
+        transport.startAccepting()
+        return transport
     }
 
     private init(inbox: MCPInbox, listener: Socket, token: String) {
@@ -104,7 +126,10 @@ public final class MCPHTTPTransport: @unchecked Sendable {
     private func serve(_ socket: Socket) {
         socket.setReceiveTimeout(Self.idleTimeout)
         var reader = HTTPRequestReader(socket: socket)
-        defer { socket.close() }
+        defer {
+            socket.close()
+            pendingPrincipal.withLock { $0[Thread.current.hash] = nil }
+        }
         while true {
             let request: HTTPRequest
             switch reader.next() {
@@ -152,6 +177,7 @@ public final class MCPHTTPTransport: @unchecked Sendable {
     /// (DNS rebinding), a missing or wrong token, an unsupported protocol version.
     private func refusal(for request: HTTPRequest) -> HTTPResponse? {
         guard request.path == Self.path else { return HTTPResponse(status: 404) }
+        if let access { return remoteRefusal(for: request, access: access) }
         guard let host = request.header("host"), Self.isLoopback(host: host) else {
             log("MCP HTTP: refused a request for host \(request.header("host") ?? "(none)")")
             return HTTPResponse(status: 403, body: Data("Forbidden host".utf8), contentType: "text/plain")
@@ -169,6 +195,36 @@ public final class MCPHTTPTransport: @unchecked Sendable {
         }
         return nil
     }
+
+    /// A remote endpoint's checks: an allowed `Host`, no browser `Origin`, a principal for the
+    /// bearer credential (requests that fail are slowed down a little), the session's own principal.
+    private func remoteRefusal(for request: HTTPRequest, access: MCPHTTPAccess) -> HTTPResponse? {
+        if let host = request.header("host"), !Self.isLoopback(host: host), !access.allowedHosts.isEmpty {
+            let name = host.hasPrefix("[") ? String(host.dropFirst().prefix { $0 != "]" }) : String(host.prefix { $0 != ":" })
+            guard access.allowedHosts.contains(name.lowercased()) else {
+                return HTTPResponse(status: 403, body: Data("Forbidden host".utf8), contentType: "text/plain")
+            }
+        }
+        if request.header("origin") != nil {
+            // Browsers never drive GM tools: no CORS, no cookies, no pages.
+            return HTTPResponse(status: 403, body: Data("Forbidden origin".utf8), contentType: "text/plain")
+        }
+        guard let authorization = request.header("authorization"), let principal = access.authenticate(authorization) else {
+            Thread.sleep(forTimeInterval: 0.2)
+            return HTTPResponse(status: 401, headers: [("WWW-Authenticate", "Bearer")], body: Data("Missing or invalid API key".utf8), contentType: "text/plain")
+        }
+        if let version = request.header("mcp-protocol-version"), !MCPProtocol.supportedVersions.contains(version) {
+            return .jsonRPCError(400, .invalidRequest("Unsupported MCP-Protocol-Version \(version)"))
+        }
+        if let id = request.header("mcp-session-id"), let session = lock.withLock({ sessions[id] }), let owner = session.principal, owner.id != principal.id {
+            return HTTPResponse(status: 403, body: Data("That session belongs to someone else".utf8), contentType: "text/plain")
+        }
+        pendingPrincipal.withLock { $0[Thread.current.hash] = principal }
+        return nil
+    }
+
+    /// The principal the current connection thread's request authenticated as (set by `remoteRefusal`).
+    private let pendingPrincipal = MCPLocked<[Int: MCPPrincipal]>([:])
 
     private enum SessionLookup {
         case found(MCPClientSession)
@@ -200,6 +256,7 @@ public final class MCPHTTPTransport: @unchecked Sendable {
         let session: MCPClientSession
         if isInitialize {
             session = MCPClientSession()
+            session.principal = pendingPrincipal.withLock { $0.removeValue(forKey: Thread.current.hash) }
             lock.withLock { sessions[session.id] = session }
         } else {
             switch self.session(for: request) {
@@ -493,5 +550,37 @@ struct HTTPRequestReader {
         if let query = path.firstIndex(of: "?") { path = String(path[..<query]) }
         return .request(HTTPRequest(method: String(requestLine[0]), path: path, version: String(requestLine[2]),
                                     headers: headers, body: body))
+    }
+}
+
+
+/// Who may use a remote MCP endpoint and from where (`MCPHTTPTransport.start(inbox:port:access:)`).
+public struct MCPHTTPAccess: Sendable {
+    /// The IPv4 address to bind: 127.0.0.1 (the default: a TLS front or this machine only) or a
+    /// private address.
+    public var host: String
+    /// `Host` header names accepted besides loopback ones (the endpoint's DNS name behind its TLS
+    /// front); empty accepts any.
+    public var allowedHosts: Set<String>
+    /// The principal for an `Authorization` header, or nil (401). Called on connection threads,
+    /// for every request; it may block (a call to the account service), so cache.
+    public var authenticate: @Sendable (_ authorization: String) -> MCPPrincipal?
+
+    public init(host: String = "127.0.0.1", allowedHosts: Set<String> = [], authenticate: @escaping @Sendable (_ authorization: String) -> MCPPrincipal?) {
+        self.host = host
+        self.allowedHosts = Set(allowedHosts.map { $0.lowercased() })
+        self.authenticate = authenticate
+    }
+}
+
+/// A value behind a lock.
+final class MCPLocked<Value>: @unchecked Sendable {
+    private var value: Value
+    private let lock = NSLock()
+    init(_ value: Value) { self.value = value }
+    func withLock<T>(_ body: (inout Value) -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body(&value)
     }
 }

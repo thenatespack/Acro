@@ -332,7 +332,7 @@ public final class SocialHub {
     // MARK: Commands
 
     private func run(_ c: SocialCommand, from node: String) -> SocialResult {
-        let asServer = c.owner == Self.serverOwner && (c.op == .mute || c.op == .unmute)
+        let asServer = c.owner == Self.serverOwner && (c.op == .mute || c.op == .unmute || c.op == .announce)
         if c.op != .login, online[c.owner] == nil, !asServer { return .refused(.notLoggedIn, "\(c.owner) isn't online") }
         switch c.op {
         case .login: return login(c, node: node)
@@ -346,6 +346,7 @@ public final class SocialHub {
         case .chat: return chat(c)
         case .roll: return roll(c)
         case .mute, .unmute: return mute(c)
+        case .announce: return announce(c)
         case .leaveTrade, .joinTrade:
             return updateCharacter(c.owner) { $0.leftTrade = c.op == .leaveTrade }
         case .addFriend, .removeFriend, .friendNote, .addIgnore, .removeIgnore: return lists(c)
@@ -747,6 +748,19 @@ public final class SocialHub {
         emit(target, .muted(until: until, reason: reason))
         notice(target, c.op == .mute ? "You have been muted for \(max(1, c.value)) seconds: \(reason)" : "You are no longer muted.")
         return SocialResult(message: c.op == .mute ? "\(name) is muted" : "\(name) is unmuted")
+    }
+
+    /// A system line to everyone online (game masters and the server only).
+    private func announce(_ c: SocialCommand) -> SocialResult {
+        guard isGM(c.owner) else { return .refused(.noPermission, "only game masters announce") }
+        let text = String(c.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(255))
+        guard !text.isEmpty else { return .refused(.badRequest, "nothing to announce") }
+        let id = takeMessageID(), now = clock()
+        let sender = String(c.target.prefix(32))
+        for owner in online.keys.sorted() {
+            emit(owner, .chat(ChatMessage(id: id, channel: .system, sender: sender, text: text, time: now, gameMaster: true)))
+        }
+        return SocialResult(message: "announced to \(online.count) online")
     }
 
     // MARK: Groups
