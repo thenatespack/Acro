@@ -39,9 +39,11 @@ extension MeshBuildPart {
     public var lookWarnings: [String] {
         var warnings: [String] = []
         if let look, !look.trimmingCharacters(in: .whitespaces).isEmpty, MeshBuildLook.named(look) == nil,
-           MeshBuildLeafLook.named(look) == nil, shape != .foliage {
-            warnings.append("unknown look '\(look)'; looks: \(MeshBuildLook.nameList); leaf looks: \(MeshBuildLeafLook.nameList)")
+           MeshBuildLeafLook.named(look) == nil, MeshBuildSurfaceLook.named(look) == nil, shape != .foliage {
+            warnings.append("unknown look '\(look)'; looks: \(MeshBuildLook.nameList), \(MeshBuildSurfaceLook.nameList); "
+                            + "leaf looks: \(MeshBuildLeafLook.nameList)")
         }
+        warnings += surfaceLookWarnings  // MeshBuildSkinLooks.swift
         if let lookScale, !(lookScale.isFinite && lookScale > 0) { warnings.append("lookScale must be a number of meters > 0") }
         if let wear, !(wear.isFinite && wear >= 0 && wear <= 1) { warnings.append("wear must be between 0 and 1") }
         return warnings

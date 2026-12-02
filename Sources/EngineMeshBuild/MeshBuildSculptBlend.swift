@@ -227,7 +227,9 @@ extension MeshBuildPart {
     /// The look fields that choose a look's textures and their mapping (equal: the looks blend in
     /// the vertex paint; different: they cross-fade with a blend layer).
     var lookTextureKey: String {
-        let base = "\(texture)|\(textureScale)|\(worldUV)|\(material)"
+        var base = "\(texture)|\(textureScale)|\(worldUV)|\(material)"
+        // Skin and eye looks (MeshBuildSkinLooks.swift) shade differently from plain parts: never one paint group.
+        if let surface = surfaceLook { base += "|\(surface.rawValue)|\(String(describing: skin))|\(String(describing: eye))" }
         guard resolvedLook != nil || resolvedLeafLook != nil else { return base }
         return base + "|\(String(describing: resolvedLook))|\(String(describing: resolvedLeafLook))|\(effectiveLookScale)|"
             + "\(MeshBuildLookTextures.wearLevel(wear))|\(lookGrainAxis)"
