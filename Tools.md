@@ -2015,6 +2015,43 @@ Verified: macOS (unit tests, `NetZone check`, the browser check with Playwright 
 - Safari / Firefox weren't run against the WebSocket server (Chromium only); the WebNetClient wasm
   builds release only (the debug link needs Foundation.Bundle, the known WebInputSmoke issue).
 
+### Stats, attributes and modifiers (`Attributes`, ACRO_NEEDS item 7)
+
+Stat definitions are a stat table: a `.table` with a number column `base` and a text column
+`formula` (plus optional `min`, `max`, `category`, `display`, `visibility`), so the Data Table tab
+and `table.*` tools edit it and its warnings (formula syntax with position, unknown stats, cycles,
+min above max) show at import, in the tab and in tool results. EngineScene (Gameplay/):
+`Attributes` (owner-only replication audience), `VisibleStats` (everyone), `StatDefinition`,
+`StatSheet` (dependency order, cycle breaking), `StatFormula` (safe expression language),
+`StatModifier` (add / percent / multiply / override with priority, by source), `ResourcePool` and
+`ResourceRegen` (per second or ticks, in / out of combat, decay toward a value, delay after a
+spend, percent of max), `StatBreakdown`; world API `addModifier(s)`, `removeModifiers(source:)`,
+`setBaseStat`, `modifyAttributes`, `spend`, `gain`, `stat`, `statBreakdown`,
+`attributeWarnings`, `updateAttributes`; `ReplicationAudience` / `ReplicationScoped` and
+`Replicated.audience(ofComponent:)` mark owner-only components for interest management. `Health`
+follows `healthMaxStat` and `resistanceStats`. EngineAssets: `DataTable.isStatTable`,
+`statDefinitions`, `statTableIssues`, `starterStatTable`, `AssetDatabase.statSheet(path:)`,
+`World.useStatTables(from:)`. Engine: the "attributes" system in `addGameplay`. Tools
+`attributes.get`, `attributes.set`, `attributes.addModifier`, `attributes.removeModifiers`,
+`attributes.spend`, `attributes.gain`, `attributes.newTable`. See docs/Gameplay.md. Tests:
+`AttributesTests` (formulas, cycles, modifier order, pools, Health, stat tables, a lossy in-process
+server and client agreeing after equip, buff and unequip), `AttributeToolsTests`.
+Not done: no asset browser "New Stat Table" entry (use `attributes.newTable`, or New Data Table
+and add `base` and `formula` columns); no dedicated stat sheet editor or live formula preview in
+the Data Table tab (formulas are text cells, checked on save); pools are defined per entity on the
+component (no pool templates in a table, no class / race presets); modifiers have no duration or
+stacking rules (auras and buffs with timers are item 8; equip is "add a source's modifiers" until
+items, item 10); `Attributes.inCombat` is set by game code (combat state is item 9); interest
+management doesn't exist yet, so owner-only `Attributes` still go to every client (the marker is
+there for item 2); both components use the keyed binary coder (620 bytes for a hero with nine
+stats, two modifiers and one pool) and `Attributes` is resent whole whenever anything in it changes, so a
+regenerating pool resends it every snapshot (no per-field deltas, quantization or regen
+prediction on clients); clients without the stat table can't break values down (tooltips show the
+server's value only); no Visual Script nodes or UI widget bindings for stats and pools yet; no
+inspector editor for the `base` / `resistanceStats` dictionaries beyond existing keys (scene files
+and `attributes.set` can add them); stat values are `Float`; no playtest covers it (agents use
+the `attributes.*` tools while playing).
+
 ## Follow-ups
 
 Connections between builders: all of the 0.15.0 list is done in 0.16.0 (`.sprite` tile sets,
