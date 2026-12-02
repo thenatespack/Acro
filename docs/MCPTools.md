@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 325 tools.
+named by its id (see README › Use the editor › AI control). 362 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -12,28 +12,34 @@ optional arguments.
 
 | Namespace | Tools |
 |---|---|
+| `ability` | [`ability.cast`](#abilitycast), [`ability.edit`](#abilityedit), [`ability.examples`](#abilityexamples), [`ability.get`](#abilityget), [`ability.log`](#abilitylog), [`ability.new`](#abilitynew), [`ability.open`](#abilityopen), [`ability.preview`](#abilitypreview), [`ability.set`](#abilityset), [`ability.state`](#abilitystate) |
 | `activity` | [`activity.clear`](#activityclear), [`activity.list`](#activitylist), [`activity.revert`](#activityrevert) |
 | `ai` | [`ai.settings`](#aisettings) |
 | `animGraph` | [`animGraph.assign`](#animgraphassign), [`animGraph.bones`](#animgraphbones), [`animGraph.clipEvents`](#animgraphclipevents), [`animGraph.edit`](#animgraphedit), [`animGraph.get`](#animgraphget), [`animGraph.hitboxes`](#animgraphhitboxes), [`animGraph.new`](#animgraphnew), [`animGraph.open`](#animgraphopen), [`animGraph.set`](#animgraphset), [`animGraph.setClipEvents`](#animgraphsetclipevents) |
 | `asset` | [`asset.applySettings`](#assetapplysettings), [`asset.assign`](#assetassign), [`asset.delete`](#assetdelete), [`asset.extractMaterials`](#assetextractmaterials), [`asset.get`](#assetget), [`asset.import`](#assetimport), [`asset.instantiate`](#assetinstantiate), [`asset.list`](#assetlist), [`asset.move`](#assetmove), [`asset.newFolder`](#assetnewfolder), [`asset.newMaterial`](#assetnewmaterial), [`asset.newProceduralTexture`](#assetnewproceduraltexture), [`asset.openPopOut`](#assetopenpopout), [`asset.reimport`](#assetreimport), [`asset.rename`](#assetrename), [`asset.select`](#assetselect), [`asset.setProceduralTexture`](#assetsetproceduraltexture), [`asset.waitForImports`](#assetwaitforimports) |
+| `attributes` | [`attributes.addModifier`](#attributesaddmodifier), [`attributes.gain`](#attributesgain), [`attributes.get`](#attributesget), [`attributes.newTable`](#attributesnewtable), [`attributes.removeModifiers`](#attributesremovemodifiers), [`attributes.set`](#attributesset), [`attributes.spend`](#attributesspend) |
 | `audio` | [`audio.info`](#audioinfo), [`audio.preview`](#audiopreview) |
+| `aura` | [`aura.edit`](#auraedit), [`aura.get`](#auraget), [`aura.new`](#auranew), [`aura.open`](#auraopen), [`aura.set`](#auraset) |
 | `behavior` | [`behavior.assign`](#behaviorassign), [`behavior.debug`](#behaviordebug), [`behavior.edit`](#behavioredit), [`behavior.get`](#behaviorget), [`behavior.navigation`](#behaviornavigation), [`behavior.new`](#behaviornew), [`behavior.open`](#behavioropen), [`behavior.set`](#behaviorset) |
 | `builder` | [`builder.select`](#builderselect) |
 | `cameraRig` | [`cameraRig.activate`](#camerarigactivate), [`cameraRig.setTarget`](#camerarigsettarget), [`cameraRig.state`](#camerarigstate) |
 | `character` | [`character.action`](#characteraction), [`character.bones`](#characterbones), [`character.combat`](#charactercombat), [`character.edit`](#characteredit), [`character.get`](#characterget), [`character.ik`](#characterik), [`character.new`](#characternew), [`character.open`](#characteropen), [`character.ragdoll`](#characterragdoll), [`character.set`](#characterset), [`character.state`](#characterstate) |
-| `combat` | [`combat.inspect`](#combatinspect), [`combat.overlay`](#combatoverlay), [`combat.simulateHit`](#combatsimulatehit) |
+| `combat` | [`combat.inspect`](#combatinspect), [`combat.overlay`](#combatoverlay), [`combat.simulateHit`](#combatsimulatehit), [`combat.state`](#combatstate) |
 | `component` | [`component.add`](#componentadd), [`component.remove`](#componentremove), [`component.setField`](#componentsetfield), [`component.types`](#componenttypes) |
 | `diagnostics` | [`diagnostics.get`](#diagnosticsget) |
 | `dialogue` | [`dialogue.edit`](#dialogueedit), [`dialogue.get`](#dialogueget), [`dialogue.new`](#dialoguenew), [`dialogue.open`](#dialogueopen), [`dialogue.play`](#dialogueplay), [`dialogue.set`](#dialogueset) |
 | `edit` | [`edit.batch`](#editbatch), [`edit.beginBatch`](#editbeginbatch), [`edit.endBatch`](#editendbatch), [`edit.redo`](#editredo), [`edit.undo`](#editundo) |
 | `entity` | [`entity.create`](#entitycreate), [`entity.delete`](#entitydelete), [`entity.duplicate`](#entityduplicate), [`entity.find`](#entityfind), [`entity.get`](#entityget), [`entity.rename`](#entityrename), [`entity.reparent`](#entityreparent) |
+| `factions` | [`factions.get`](#factionsget), [`factions.newTable`](#factionsnewtable) |
 | `file` | [`file.openInCodeEditor`](#fileopenincodeeditor), [`file.reveal`](#filereveal) |
 | `files` | [`files.list`](#fileslist), [`files.newScene`](#filesnewscene), [`files.open`](#filesopen) |
-| `game` | [`game.build`](#gamebuild), [`game.info`](#gameinfo), [`game.load`](#gameload), [`game.reload`](#gamereload), [`game.unload`](#gameunload) |
+| `game` | [`game.build`](#gamebuild), [`game.buildServer`](#gamebuildserver), [`game.info`](#gameinfo), [`game.load`](#gameload), [`game.reload`](#gamereload), [`game.unload`](#gameunload) |
 | `gridMap` | [`gridMap.edit`](#gridmapedit), [`gridMap.erase`](#gridmaperase), [`gridMap.fill`](#gridmapfill), [`gridMap.get`](#gridmapget), [`gridMap.new`](#gridmapnew), [`gridMap.open`](#gridmapopen), [`gridMap.paint`](#gridmappaint), [`gridMap.set`](#gridmapset) |
 | `groom` | [`groom.apply`](#groomapply), [`groom.edit`](#groomedit), [`groom.examples`](#groomexamples), [`groom.get`](#groomget), [`groom.new`](#groomnew), [`groom.open`](#groomopen), [`groom.presets`](#groompresets), [`groom.preview`](#groompreview), [`groom.set`](#groomset) |
 | `input` | [`input.action`](#inputaction), [`input.actions`](#inputactions), [`input.clear`](#inputclear), [`input.gamepad`](#inputgamepad), [`input.inject`](#inputinject), [`input.state`](#inputstate) |
 | `interaction` | [`interaction.list`](#interactionlist), [`interaction.use`](#interactionuse) |
+| `inventory` | [`inventory.equip`](#inventoryequip), [`inventory.get`](#inventoryget), [`inventory.give`](#inventorygive), [`inventory.move`](#inventorymove), [`inventory.remove`](#inventoryremove) |
+| `item` | [`item.newTable`](#itemnewtable) |
 | `launcher` | [`launcher.dismiss`](#launcherdismiss), [`launcher.settings`](#launchersettings), [`launcher.show`](#launchershow) |
 | `layout` | [`layout.reset`](#layoutreset) |
 | `lighting` | [`lighting.bake`](#lightingbake), [`lighting.debug`](#lightingdebug) |
@@ -61,7 +67,9 @@ optional arguments.
 | `sprite` | [`sprite.draw`](#spritedraw), [`sprite.edit`](#spriteedit), [`sprite.get`](#spriteget), [`sprite.importSheet`](#spriteimportsheet), [`sprite.new`](#spritenew), [`sprite.open`](#spriteopen), [`sprite.set`](#spriteset) |
 | `stats` | [`stats.get`](#statsget) |
 | `table` | [`table.edit`](#tableedit), [`table.exportCsv`](#tableexportcsv), [`table.get`](#tableget), [`table.importCsv`](#tableimportcsv), [`table.new`](#tablenew), [`table.open`](#tableopen), [`table.query`](#tablequery), [`table.set`](#tableset) |
+| `target` | [`target.click`](#targetclick), [`target.get`](#targetget), [`target.set`](#targetset), [`target.tab`](#targettab) |
 | `terrain` | [`terrain.edit`](#terrainedit), [`terrain.get`](#terrainget), [`terrain.new`](#terrainnew), [`terrain.open`](#terrainopen), [`terrain.paint`](#terrainpaint), [`terrain.scatter`](#terrainscatter), [`terrain.sculpt`](#terrainsculpt), [`terrain.set`](#terrainset) |
+| `threat` | [`threat.get`](#threatget) |
 | `tilemap` | [`tilemap.edit`](#tilemapedit), [`tilemap.erase`](#tilemaperase), [`tilemap.fill`](#tilemapfill), [`tilemap.get`](#tilemapget), [`tilemap.new`](#tilemapnew), [`tilemap.open`](#tilemapopen), [`tilemap.paint`](#tilemappaint), [`tilemap.set`](#tilemapset) |
 | `timeline` | [`timeline.edit`](#timelineedit), [`timeline.get`](#timelineget), [`timeline.new`](#timelinenew), [`timeline.open`](#timelineopen), [`timeline.sample`](#timelinesample), [`timeline.set`](#timelineset) |
 | `tool` | [`tool.set`](#toolset), [`tool.snapping`](#toolsnapping) |
@@ -71,6 +79,234 @@ optional arguments.
 | `vfx` | [`vfx.edit`](#vfxedit), [`vfx.get`](#vfxget), [`vfx.new`](#vfxnew), [`vfx.open`](#vfxopen), [`vfx.set`](#vfxset) |
 | `view` | [`view.animateInEditMode`](#viewanimateineditmode), [`view.appearance`](#viewappearance), [`view.frameSelection`](#viewframeselection), [`view.gameCamera`](#viewgamecamera), [`view.goTo`](#viewgoto), [`view.home`](#viewhome), [`view.pick`](#viewpick), [`view.scenePostFX`](#viewscenepostfx), [`view.screenshot`](#viewscreenshot) |
 | `vscript` | [`vscript.attach`](#vscriptattach), [`vscript.edit`](#vscriptedit), [`vscript.get`](#vscriptget), [`vscript.new`](#vscriptnew), [`vscript.nodes`](#vscriptnodes), [`vscript.open`](#vscriptopen), [`vscript.set`](#vscriptset), [`vscript.step`](#vscriptstep), [`vscript.validate`](#vscriptvalidate) |
+
+## ability
+
+### `ability.cast`
+
+**Cast Ability**
+
+While playing: `caster` casts `ability` at `target` / `aim` through the same checks as game code (cost, cooldown, GCD, range, requirements, crowd control). Returns whether it started and why not. Step frames (play.step) to let casts finish; read the result with ability.state and ability.log.
+
+Arguments:
+
+- `ability`: string
+- `aim?`: number[3] — [x, y, z]
+- `caster`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `rank?`: integer
+- `target?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `castID`: integer
+- `castTime`: number
+- `failure?`: string
+- `gcd`: number
+- `message`: string
+- `succeeded`: boolean
+
+### `ability.edit`
+
+**Edit Ability** · _undoable_
+
+Changes part of an .ability file in one undoable step, in this order: fields (top-level keys merged), removeEffects, updateEffects, addEffects, removeAuras, updateAuras, addAuras, removeRequirements, addRequirements, ranks. Returns the summary, effects, auras and warnings. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `addAuras?`: [{breakOnDamage?: boolean, crowdControl?: string, description?: string, dispelType?: string, duration?: number, harmful?: boolean, icon?: string, id?: string, maxStacks?: integer, modifiers?: [object], name?: string, period?: number, refresh?: "duration" \| "pandemic" \| "add" \| "none", school?: string, stacking?: "perCaster" \| "shared", tick?: [object]}]
+- `addEffects?`: [{ability?: string, amount?: number, aura?: string, chance?: number, count?: integer, dispelType?: string, distance?: number, duration?: number, formula?: string, lockout?: number, on?: "target" \| "caster", percent?: number, pet?: object, pool?: string, prefab?: string, rank?: integer, school?: string, stacks?: integer, to?: "aim" \| "forward" \| "behindTarget" \| "target", type?: string (12 cases)}]
+- `addRequirements?`: [{aura?: string, behindTarget?: boolean, combat?: string, flag?: string, form?: string, max?: number, message?: string, min?: number, missing?: boolean, on?: "caster" \| "target", pool?: string, stance?: string, stat?: string, targetHealthBelow?: number}]
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `fields?`: any — Any JSON value.
+- `path?`: string
+- `ranks?`: [{amounts?: [number], castTime?: number, cooldown?: number, cost?: [object], level?: integer, range?: number}]
+- `removeAuras?`: [string]
+- `removeEffects?`: [integer]
+- `removeRequirements?`: [integer]
+- `updateAuras?`: object
+- `updateEffects?`: object
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `auras`: [string]
+- `effects`: [string]
+- `name`: string
+- `path`: string
+- `ranks`: integer
+- `requirements`: [string]
+- `summary`: string
+- `warnings`: [string]
+
+### `ability.examples`
+
+**Ability Examples** · _read-only_, _idempotent_
+
+Returns warning-free .ability files to copy or adapt: Frost Bolt (cast, projectile, damage, slow aura, ranks), Corruption (DoT, pandemic), Arcane Missiles (channel), Blizzard (ground channel), Cone of Cold (cone), Counterspell (interrupt, off GCD), Hammer of Justice (stun with diminishing returns), Renew (HoT on a friend), Cleanse (dispel), Eviscerate (combo points requirement, formula), Shadowstep (teleport behind, charges), Summon Water Elemental (pet), Taunt. Pass `name` for one; ability.new {example} writes one.
+
+Arguments:
+
+- `name?`: string
+
+Result:
+
+- `examples`: [{ability: object, about: string, name: string}]
+
+### `ability.get`
+
+**Get Ability** · _read-only_, _idempotent_
+
+Reads an .ability file as stored (defaults left out), a one-line summary and its warnings.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+
+Result:
+
+- `ability`: {auras?: [object], castTime?: number, castWhileMoving?: boolean, channel?: number, charges?: integer, cooldown?: number, cost?: [object], description?: string, effects?: [object], gcd?: number, gcdCategory?: string, icon?: string, interruptible?: boolean, lineOfSight?: boolean, minRange?: number, name?: string, projectile?: {prefab?: string, speed?: number}, pushback?: number, range?: number, ranks?: [object], requirements?: [object], school?: string, targeting?: {affects?: string, angle?: number, maxTargets?: integer, radius?: number, type?: "self" \| "unit" \| "friendlyUnit" \| "ground" \| "cone" \| "line", width?: number}, threat?: number, ticks?: integer}
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `path`: string
+- `summary`: string
+- `warnings`: [string]
+
+### `ability.log`
+
+**Combat Log** · _read-only_, _idempotent_
+
+The combat log: every cast start and end, effect (damage, heals, resources, knockbacks, teleports, interrupts, dispels, taunts, summons), aura change, cooldown and death, as text and fields. `after` continues from a previous call.
+
+Arguments:
+
+- `after?`: integer
+- `entity?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `limit?`: integer
+
+Result:
+
+- `last`: integer
+- `lines`: [{ability: string, amount: number, aura: string, kind: string (32 cases), school: string, sequence: integer, source?: entity id, target?: entity id, text: string, time: number}]
+
+### `ability.new`
+
+**New Ability**
+
+Writes an .ability file in `folder` (default: the Assets root) and imports it: `ability` as given, else the example `example` (ability.examples), else Frost Bolt. Returns a summary, effects, auras and warnings. Change it with ability.edit, try it with ability.preview. An .ability file (every key optional): name, description, icon, school (damage school: frost, fire, physical…; silence blocks non-physical), cost [{pool (any resource pool: mana, rage, energy, comboPoints…), amount, percentOfMax}], cooldown (s; with charges > 1 the recharge per charge), charges, gcdCategory ("global"; "none" = off the GCD), gcd (s; default the Caster's globalCooldown 1.5), castTime (s, 0 = instant), channel (s) + ticks, range, minRange, targeting {type self|unit|friendlyUnit|ground|cone|line, radius (ground area / splash), angle (cone degrees), width (line), maxTargets, affects enemies|allies|all}, requirements [{pool|stat + min/max, behindTarget, aura (+ on caster|target, missing), stance, form, flag, targetHealthBelow (%), combat in|out, message}], interruptible, pushback (s per hit, max 2), castWhileMoving, projectile {speed m/s, prefab}, effects [{type damage|heal|applyAura|resource|knockback|teleport|interrupt|dispel|taunt|summon|triggerAbility|threat, amount, formula (over the caster's stats and pools, with amount, rank, stacks: "amount + spellPower * 0.8"), school, on target|caster, chance (%), aura (an id in `auras` or a .aura path), stacks, pool, distance, to aim|forward|behindTarget|target (teleport), lockout (interrupt s), dispelType + count, duration (taunt/summon), percent (threat: -100 drops it), prefab + pet {mode assist|passive|stay, followDistance, attackRange, speed, attackAbility, attackDamage, attackInterval, attackSchool} (summon), ability + rank (trigger)}], auras [{id, name, description, icon, duration (0 = until removed), period + tick [damage/heal/resource effects, × stacks], harmful, dispelType (magic, curse, poison, disease…), maxStacks, refresh duration|pandemic|add|none, stacking perCaster|shared, modifiers [{stat, kind add|percent|multiply|override, value, perStack}] (applied to the unit's Attributes with the aura as source), crowdControl stun|root|silence|fear|slow (diminishing returns on players: 100/50/25%/immune within 18 s), breakOnDamage, school}], ranks [{level, cost, castTime, cooldown, range, amounts (per effect)}], lineOfSight (default true: the target must be in sight), threat (multiplies the threat its damage and healing cause). Units cast with a Caster component (spellbook, globalCooldown, stance/form/flags, player); game code calls world.cast(path, by:target:aim:). Problems come back as `warnings`.
+
+Arguments:
+
+- `ability?`: {auras?: [object], castTime?: number, castWhileMoving?: boolean, channel?: number, charges?: integer, cooldown?: number, cost?: [object], description?: string, effects?: [object], gcd?: number, gcdCategory?: string, icon?: string, interruptible?: boolean, lineOfSight?: boolean, minRange?: number, name?: string, projectile?: {prefab?: string, speed?: number}, pushback?: number, range?: number, ranks?: [object], requirements?: [object], school?: string, targeting?: {affects?: string, angle?: number, maxTargets?: integer, radius?: number, type?: "self" \| "unit" \| "friendlyUnit" \| "ground" \| "cone" \| "line", width?: number}, threat?: number, ticks?: integer}
+- `example?`: string
+- `folder?`: string
+- `name?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `auras`: [string]
+- `effects`: [string]
+- `name`: string
+- `path`: string
+- `ranks`: integer
+- `requirements`: [string]
+- `summary`: string
+- `warnings`: [string]
+
+### `ability.open`
+
+**Open in Ability Builder** · _idempotent_
+
+Opens an .ability file in the editor's Ability tab (a form for its settings, effects, auras, requirements and costs, plus a simulated preview of the combat log) and brings the tab to the front. view.screenshot {source: "panel", panel: "abilityBuilder"} shows it.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+
+Result:
+
+- `path`: string
+
+### `ability.preview`
+
+**Preview Ability** · _read-only_, _idempotent_
+
+Simulates an .ability without the game: a caster (Attributes with `casterStats`, pools for its costs) casts it `casts` times at a target dummy `distance` m ahead (a friend for friendly abilities, the aimed point for ground ones) at 60 steps per second. Returns the combat log as a timeline, total damage and healing, DPS, auras applied, resources spent, casts that failed, and warnings. Read-only.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `casterStats?`: object
+- `casts?`: integer
+- `distance?`: number
+- `path?`: string
+- `rank?`: integer
+- `seconds?`: number
+- `targetHealth?`: number
+
+Result:
+
+- `aurasApplied`: [string]
+- `casts`: integer
+- `damagePerSecond`: number
+- `failures`: [string]
+- `firstEffectAt?`: number
+- `spent`: object
+- `summary`: string
+- `timeline`: [string]
+- `totalDamage`: number
+- `totalHealing`: number
+- `warnings`: [string]
+
+### `ability.set`
+
+**Set Ability** · _undoable_, _idempotent_
+
+Replaces an .ability file's whole contents and reimports it (running games pick it up). Undoable. For a few changes, ability.edit is shorter. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `ability`: {auras?: [object], castTime?: number, castWhileMoving?: boolean, channel?: number, charges?: integer, cooldown?: number, cost?: [object], description?: string, effects?: [object], gcd?: number, gcdCategory?: string, icon?: string, interruptible?: boolean, lineOfSight?: boolean, minRange?: number, name?: string, projectile?: {prefab?: string, speed?: number}, pushback?: number, range?: number, ranks?: [object], requirements?: [object], school?: string, targeting?: {affects?: string, angle?: number, maxTargets?: integer, radius?: number, type?: "self" \| "unit" \| "friendlyUnit" \| "ground" \| "cone" \| "line", width?: number}, threat?: number, ticks?: integer}
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `auras`: [string]
+- `effects`: [string]
+- `name`: string
+- `path`: string
+- `ranks`: integer
+- `requirements`: [string]
+- `summary`: string
+- `warnings`: [string]
+
+### `ability.state`
+
+**Ability State** · _read-only_, _idempotent_
+
+An entity's ability state now: its cast bar (progress), cooldowns, charges, global cooldowns, school lockouts, auras (remaining, stacks, caster, crowd control), diminishing returns, movement multiplier, attack target and pets.
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `auras`: [{caster?: entity id, crowdControl?: "stun" \| "root" \| "silence" \| "fear" \| "slow", duration: number, harmful: boolean, id: integer, key: string, name: string, remaining: number, stacks: integer}]
+- `cast?`: {ability: string, aim?: number[3], castWhileMoving: boolean, channeled: boolean, duration: number, elapsed: number, id: integer, interruptible: boolean, name: string, predicted: boolean, pushbacks: integer, rank: integer, school: string, target?: {$entity: integer[2]}, ticks: integer, ticksDone: integer}
+- `castTarget?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `charges`: object
+- `cooldowns`: object
+- `crowdControl`: ["stun" \| "root" \| "silence" \| "fear" \| "slow"]
+- `diminishingReturns`: object
+- `globalCooldowns`: object
+- `lockouts`: object
+- `movementMultiplier`: number
+- `pets`: [entity id]
+- `target?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
 
 ## activity
 
@@ -637,6 +873,167 @@ Result:
 - `finished`: boolean
 - `pending`: integer
 
+## attributes
+
+### `attributes.addModifier`
+
+**Add Stat Modifiers** · _undoable_
+
+Adds stat modifiers to an entity (equipping an item or applying an aura is adding its source's modifiers): each {stat, kind (add, percent, multiply, override; default add), value, source ("item:sword", "aura:blessing"), priority (overrides only), label (tooltip text)}. With `replaceSource`, the given sources' old modifiers are removed first. Returns the recomputed attributes with breakdowns of the changed stats. A stat's value: base (the entity's `base` value, else the stat table's) or its formula → + every add → × (1 + sum of percent/100) → × every multiply → the override with the highest priority (last added on a tie) replaces it → clamped to the stat's min/max. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `modifiers`: [{kind?: "add" \| "percent" \| "multiply" \| "override", label?: string, priority?: integer, source?: string, stat?: string, value?: number}]
+- `replaceSource?`: boolean
+
+Result:
+
+- `base`: object
+- `breakdowns`: [{add: number, base: number, category: string, display: string, formula?: string, formulaValue?: number, lines: [string], max?: number, min?: number, modifiers: [object], multiply: number, override?: number, percent: number, stat: string, value: number}]
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `health?`: number
+- `healthMax?`: number
+- `inCombat`: boolean
+- `modifiers`: [{kind?: "add" \| "percent" \| "multiply" \| "override", label?: string, priority?: integer, source?: string, stat?: string, value?: number}]
+- `pools`: [{current?: number, max?: number, maxStat?: string, name?: string, regen?: [object], sinceSpend?: number, visibility?: "owner" \| "everyone"}]
+- `sources`: [string]
+- `table`: string
+- `values`: object
+- `visible?`: {pools?: object, values?: object}
+- `warnings`: [string]
+
+### `attributes.gain`
+
+**Gain Resource** · _undoable_
+
+Adds up to `amount` to an entity's resource `pool` (not past its max). Returns what was added. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `amount`: number
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `pool`: string
+
+Result:
+
+- `amount`: number
+- `ok`: boolean
+- `pool`: {current?: number, max?: number, maxStat?: string, name?: string, regen?: [object], sinceSpend?: number, visibility?: "owner" \| "everyone"}
+
+### `attributes.get`
+
+**Get Attributes** · _read-only_, _idempotent_
+
+Reads an entity's Attributes: every stat's computed value, its base values, modifiers (with sources), resource pools, what every client sees (VisibleStats), Health, warnings, and breakdowns of `stats` (or all with `breakdown: true`). A stat's value: base (the entity's `base` value, else the stat table's) or its formula → + every add → × (1 + sum of percent/100) → × every multiply → the override with the highest priority (last added on a tie) replaces it → clamped to the stat's min/max.
+
+Arguments:
+
+- `breakdown?`: boolean
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `stats?`: [string]
+
+Result:
+
+- `base`: object
+- `breakdowns`: [{add: number, base: number, category: string, display: string, formula?: string, formulaValue?: number, lines: [string], max?: number, min?: number, modifiers: [object], multiply: number, override?: number, percent: number, stat: string, value: number}]
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `health?`: number
+- `healthMax?`: number
+- `inCombat`: boolean
+- `modifiers`: [{kind?: "add" \| "percent" \| "multiply" \| "override", label?: string, priority?: integer, source?: string, stat?: string, value?: number}]
+- `pools`: [{current?: number, max?: number, maxStat?: string, name?: string, regen?: [object], sinceSpend?: number, visibility?: "owner" \| "everyone"}]
+- `sources`: [string]
+- `table`: string
+- `values`: object
+- `visible?`: {pools?: object, values?: object}
+- `warnings`: [string]
+
+### `attributes.newTable`
+
+**New Stat Table**
+
+Writes a starter stat table (a .table with columns base, min, max, category, display, formula, visibility; one row per stat: level, strength, agility, intellect, stamina, and derived maxHealth, armor, attackPower, critChance, maxMana, manaRegen, fireDamageTaken) and imports it. Edit it with table.edit like any data table; point an entity's Attributes.table at it. Formulas: + - * / % ^, comparisons and && || ! (1 or 0), min max clamp floor ceil round abs sqrt pow lerp if, `base` for the stat's own base, [names with spaces]. Warnings report formulas that don't parse, unknown stats and cycles.
+
+Arguments:
+
+- `folder?`: string
+- `name?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `columns`: [string]
+- `path`: string
+- `rowCount`: integer
+- `rows`: [string]
+- `warnings`: [string]
+
+### `attributes.removeModifiers`
+
+**Remove Stat Modifiers** · _undoable_
+
+Removes an entity's stat modifiers from `source` (unequipping an item, an aura ending), or on `stat`, or those matching both. Returns how many were removed and the recomputed attributes. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `source?`: string
+- `stat?`: string
+
+Result:
+
+- `attributes`: {base: object, breakdowns: [object], entity: entity id, health?: number, healthMax?: number, inCombat: boolean, modifiers: [object], pools: [object], sources: [string], table: string, values: object, visible?: {pools?: object, values?: object}, warnings: [string]}
+- `removed`: integer
+
+### `attributes.set`
+
+**Set Attributes** · _undoable_, _idempotent_
+
+Sets an entity's base stat values (`base` {stat: number, or null for the table's}), its stat `table`, `inCombat` (picks regen rules) and pools' current amounts, then recomputes. Returns what attributes.get does. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `base?`: object
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `inCombat?`: boolean
+- `pools?`: object
+- `table?`: string
+
+Result:
+
+- `base`: object
+- `breakdowns`: [{add: number, base: number, category: string, display: string, formula?: string, formulaValue?: number, lines: [string], max?: number, min?: number, modifiers: [object], multiply: number, override?: number, percent: number, stat: string, value: number}]
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `health?`: number
+- `healthMax?`: number
+- `inCombat`: boolean
+- `modifiers`: [{kind?: "add" \| "percent" \| "multiply" \| "override", label?: string, priority?: integer, source?: string, stat?: string, value?: number}]
+- `pools`: [{current?: number, max?: number, maxStat?: string, name?: string, regen?: [object], sinceSpend?: number, visibility?: "owner" \| "everyone"}]
+- `sources`: [string]
+- `table`: string
+- `values`: object
+- `visible?`: {pools?: object, values?: object}
+- `warnings`: [string]
+
+### `attributes.spend`
+
+**Spend Resource** · _undoable_
+
+Spends `amount` of an entity's resource `pool` (mana, rage, energy, runes…). When there isn't enough, nothing changes and `ok` is false (what an ability's cost check does). Spending restarts regen rules that have a `delay`. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `amount`: number
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `pool`: string
+
+Result:
+
+- `amount`: number
+- `ok`: boolean
+- `pool`: {current?: number, max?: number, maxStat?: string, name?: string, regen?: [object], sinceSpend?: number, visibility?: "owner" \| "everyone"}
+
 ## audio
 
 ### `audio.info`
@@ -679,6 +1076,99 @@ Arguments:
 Result:
 
 - `playing`: boolean
+
+## aura
+
+### `aura.edit`
+
+**Edit Aura** · _undoable_
+
+Changes some fields of a .aura file in one undoable step. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `fields`: any — Any JSON value.
+- `path?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `path`: string
+- `summary`: string
+- `warnings`: [string]
+
+### `aura.get`
+
+**Get Aura** · _read-only_, _idempotent_
+
+Reads a .aura file, a one-line summary and its warnings.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `aura`: {breakOnDamage?: boolean, crowdControl?: string, description?: string, dispelType?: string, duration?: number, harmful?: boolean, icon?: string, id?: string, maxStacks?: integer, modifiers?: [object], name?: string, period?: number, refresh?: "duration" \| "pandemic" \| "add" \| "none", school?: string, stacking?: "perCaster" \| "shared", tick?: [object]}
+- `path`: string
+- `summary`: string
+- `warnings`: [string]
+
+### `aura.new`
+
+**New Aura**
+
+Writes a .aura file (a buff or debuff that any ability applies by path: applyAura {aura: "Spells/Chill.aura"}) and imports it. Keys as an ability's `auras` entries: name, description, icon, duration, period + tick, harmful, dispelType, maxStacks, refresh, stacking, modifiers, crowdControl, breakOnDamage, school.
+
+Arguments:
+
+- `aura?`: {breakOnDamage?: boolean, crowdControl?: string, description?: string, dispelType?: string, duration?: number, harmful?: boolean, icon?: string, id?: string, maxStacks?: integer, modifiers?: [object], name?: string, period?: number, refresh?: "duration" \| "pandemic" \| "add" \| "none", school?: string, stacking?: "perCaster" \| "shared", tick?: [object]}
+- `folder?`: string
+- `name?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `path`: string
+- `summary`: string
+- `warnings`: [string]
+
+### `aura.open`
+
+**Open Aura** · _idempotent_
+
+Opens a .aura file in the Ability tab (its form) and brings the tab to the front.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+
+Result:
+
+- `path`: string
+
+### `aura.set`
+
+**Set Aura** · _undoable_, _idempotent_
+
+Replaces a .aura file's contents and reimports it. Undoable. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `aura`: {breakOnDamage?: boolean, crowdControl?: string, description?: string, dispelType?: string, duration?: number, harmful?: boolean, icon?: string, id?: string, maxStacks?: integer, modifiers?: [object], name?: string, period?: number, refresh?: "duration" \| "pandemic" \| "add" \| "none", school?: string, stacking?: "perCaster" \| "shared", tick?: [object]}
+- `path?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `path`: string
+- `summary`: string
+- `warnings`: [string]
 
 ## behavior
 
@@ -1284,6 +1774,20 @@ Result:
 - `hit?`: {attacker?: entity id, bone: string, damage: number, health: number, hitbox: string, killed: boolean, normal: number[3], point: number[3], region: string, sequence: integer, type: string, victim?: entity id, victimName: string}
 - `ragdoll?`: string
 
+### `combat.state`
+
+**Combat State** · _read-only_, _idempotent_
+
+Whether a unit is in combat and why: it has a threat table, it is on one, its pet is, or its combat timer runs (5 s after a hostile action against a unit without a threat table). Killing or losing every enemy leaves combat at once. Also the tables it is on and Attributes.inCombat (in-/out-of-combat regen). Without `entity`: every unit in combat.
+
+Arguments:
+
+- `entity?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `units`: [{attributesInCombat?: boolean, entity: entity id, inCombat: boolean, name: string, reasons: [string], tables: [entity id], timer: number}]
+
 ## component
 
 ### `component.add`
@@ -1661,6 +2165,47 @@ Arguments:
 - `index?`: integer
 - `parent?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
 
+## factions
+
+### `factions.get`
+
+**Get Factions** · _read-only_, _idempotent_
+
+The project's faction table (a .table with a `reaction` column; `factions.table`, else the first by path): each faction (a unit's Health.team) with its default reaction and overrides, every pair's reaction (the less friendly direction wins; a faction is friendly to itself), warnings, and with `a` and `b` the two units' reaction. Without a table: the same non-empty team is friendly, anything else hostile. Hostile and neutral units can be attacked; only friendly ones are allies.
+
+Arguments:
+
+- `a?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `b?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `factions`: [{display: string, friendly: [string], hostile: [string], id: string, neutral: [string], reaction: "hostile" \| "neutral" \| "friendly"}]
+- `path?`: string
+- `reaction?`: "hostile" \| "neutral" \| "friendly"
+- `reactions`: object
+- `warnings`: [string]
+
+### `factions.newTable`
+
+**New Faction Table**
+
+Writes a starter faction table (a .table with columns reaction (hostile/neutral/friendly: the default toward other factions), friendly, hostile, neutral (factions it treats differently, comma separated) and display; rows players, guards, merchants, wolves, bandits) and imports it. A row id is a faction: units belong to the faction named by their Health.team. Edit it with table.edit like any data table. Warnings report unknown reactions, overrides naming factions that don't exist and factions that disagree about each other.
+
+Arguments:
+
+- `folder?`: string
+- `name?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `columns`: [string]
+- `path`: string
+- `rowCount`: integer
+- `rows`: [string]
+- `warnings`: [string]
+
 ## file
 
 ### `file.openInCodeEditor`
@@ -1768,8 +2313,37 @@ Result:
 - `executablePath?`: string
 - `outputPath`: string
 - `packPath`: string
+- `servers?`: [{architecture: "x86_64" \| "arm64", executableBytes: integer, executablePath: string, image?: string, outputPath: string}]
 - `summary`: string
 - `totalSeconds`: number
+- `warnings?`: [string]
+
+### `game.buildServer`
+
+**Build Server** · _deferred_
+
+Exports the project's dedicated server (docs/Server.md): the game module and Engine built headless (no window, GPU, audio, Vulkan or X11: runs on a GPU-less Linux machine), linked into one executable that loads the cooked start scene with the module's systems and serves it over UDP at a fixed tick (20 Hz by default), with GET /healthz, JSON logs and a graceful shutdown on SIGTERM. One folder per architecture, <output>/<platform>-<arch>[-debug]-server/<Name>Server/, with the executable, the pack (textures as imported: the server never samples them), run.sh, README.txt and, for Linux, a Dockerfile; `image: true` also runs docker build (tag <name>-server:<amd64|arm64>). Linux is built in a Docker container unless this is a Linux machine of that architecture (Docker must be running; the first build compiles Engine: many minutes, more for the emulated architecture). `architectures` defaults to this machine's; pass ["x86_64", "arm64"] for both. Runs in the background; progress goes to the console. Returns each folder, the pack's contents and `warnings` (scenes with nothing marked Replicated send every entity; scenes without colliders leave --avatars characters floating; a project without game code runs only the engine's play systems).
+
+Arguments:
+
+- `architectures?`: ["x86_64" \| "arm64"]
+- `configuration?`: "release" \| "debug"
+- `image?`: boolean
+- `output?`: string
+- `platform?`: "macos" \| "linux" \| "windows" \| "web"
+- `scenes?`: [string]
+
+Result:
+
+- `buildSeconds?`: number
+- `cook`: {assetCount: integer, fileBytes: integer, files: integer, fromCookCache: integer, fromLibrary: integer, imported: [string], manifestPath?: string, meshBytes: integer, packBytes: integer, packPath: string, scenes: [string], seconds: number, storedFileBytes: integer, storedMeshBytes: integer, storedTextureBytes: integer, textureBytes: integer, warnings: [string]}
+- `executablePath?`: string
+- `outputPath`: string
+- `packPath`: string
+- `servers?`: [{architecture: "x86_64" \| "arm64", executableBytes: integer, executablePath: string, image?: string, outputPath: string}]
+- `summary`: string
+- `totalSeconds`: number
+- `warnings?`: [string]
 
 ### `game.info`
 
@@ -2426,6 +3000,148 @@ Result:
 - `items`: object
 - `result`: string
 - `verb`: string
+
+## inventory
+
+### `inventory.equip`
+
+**Equip Item** · _undoable_
+
+Equips the item at `from` (in `slot`, or the first fitting empty slot, else swapping with what is there), or with `unequip: "mainHand"` takes an item off (into `to` or the first free slot). Checks the item's slot kind, level (the `level` stat), classes (Inventory.characterClass) and `requires` condition; binds bind-on-equip items. Equipping adds the item's stats as Attributes modifiers (source "item:<instance id>"; broken items give none) and updates EquipmentVisuals (the item's .meshbuild attaches to its bone while playing). A two-hand weapon sends the off-hand item to the bags. Locations are "container:slot" ("0:3": the backpack's 4th slot; containers 1… are the bags in bag slots 1…) or an equipment slot name (head, neck, shoulders, back, chest, shirt, tabard, wrists, hands, waist, legs, feet, finger1, finger2, trinket1, trinket2, mainHand, offHand, ranged, bag1…). Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `from?`: string
+- `slot?`: string
+- `to?`: string
+- `unequip?`: string
+
+Result:
+
+- `failure?`: string
+- `inventory`: {characterClass: string, containerSizes: [integer], counts: object, entity: entity id, equipment: [object], freeSlots: integer, items: [object], log: [string], modifiers: [object], owner: string, revision: integer, table: string, visuals: [object], warnings: [string]}
+- `message`: string
+- `ok`: boolean
+- `placed`: [string]
+- `removed`: integer
+
+### `inventory.get`
+
+**Get Inventory** · _read-only_, _idempotent_
+
+Reads an entity's Inventory: every item with its location, count, unique instance id, durability, binding and per-instance properties; equipment; container sizes and free slots; counts by item; the stat modifiers the equipment gives; what other players see (EquipmentVisuals); recent item log lines (including refusals) and warnings (unknown items, a missing or broken item table). Locations are "container:slot" ("0:3": the backpack's 4th slot; containers 1… are the bags in bag slots 1…) or an equipment slot name (head, neck, shoulders, back, chest, shirt, tabard, wrists, hands, waist, legs, feet, finger1, finger2, trinket1, trinket2, mainHand, offHand, ranged, bag1…).
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `characterClass`: string
+- `containerSizes`: [integer]
+- `counts`: object
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `equipment`: [{boundTo?: string, count: integer, durability?: integer, id: integer, item: string, location: string, maxDurability?: integer, name: string, properties?: object}]
+- `freeSlots`: integer
+- `items`: [{boundTo?: string, count: integer, durability?: integer, id: integer, item: string, location: string, maxDurability?: integer, name: string, properties?: object}]
+- `log`: [string]
+- `modifiers`: [{kind?: "add" \| "percent" \| "multiply" \| "override", label?: string, priority?: integer, source?: string, stat?: string, value?: number}]
+- `owner`: string
+- `revision`: integer
+- `table`: string
+- `visuals`: [{bone: string, item: string, quality: string (7 cases), slot: string, visual: string}]
+- `warnings`: [string]
+
+### `inventory.give`
+
+**Give Items** · _undoable_
+
+Puts items in an entity's bags, as loot or a quest reward would (World.grantItems): `items` [{item (an item table row id), count, properties (per-instance data such as a random suffix)}]. All or nothing: refused when they don't all fit, an item is unknown, or a unique item is already owned. Stacks fill first; bind-on-pickup items bind to the inventory's owner. With `table`, an entity without an Inventory gets one reading that item table. Returns where they went and the inventory. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `items`: [{count?: integer, item?: string, properties?: object}]
+- `table?`: string
+
+Result:
+
+- `failure?`: string
+- `inventory`: {characterClass: string, containerSizes: [integer], counts: object, entity: entity id, equipment: [object], freeSlots: integer, items: [object], log: [string], modifiers: [object], owner: string, revision: integer, table: string, visuals: [object], warnings: [string]}
+- `message`: string
+- `ok`: boolean
+- `placed`: [string]
+- `removed`: integer
+
+### `inventory.move`
+
+**Move Item** · _undoable_
+
+Moves `count` (default: the whole stack) of the item at `from` to `to`: into an empty slot (a split when it is part of the stack), onto a stack of the same item (merging up to the stack size), or swapping with what is there (whole stacks). An equipment slot as `to` equips; as `from` unequips. Without `to` and with a `count`, splits into the first free slot. `sort: true` merges stacks and orders the bags instead. Bags: a bag item in a bag slot (bag1…) adds a container; it can't leave while it holds items or go inside itself. Locations are "container:slot" ("0:3": the backpack's 4th slot; containers 1… are the bags in bag slots 1…) or an equipment slot name (head, neck, shoulders, back, chest, shirt, tabard, wrists, hands, waist, legs, feet, finger1, finger2, trinket1, trinket2, mainHand, offHand, ranged, bag1…). Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `count?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `expect?`: integer
+- `from?`: string
+- `sort?`: boolean
+- `to?`: string
+
+Result:
+
+- `failure?`: string
+- `inventory`: {characterClass: string, containerSizes: [integer], counts: object, entity: entity id, equipment: [object], freeSlots: integer, items: [object], log: [string], modifiers: [object], owner: string, revision: integer, table: string, visuals: [object], warnings: [string]}
+- `message`: string
+- `ok`: boolean
+- `placed`: [string]
+- `removed`: integer
+
+### `inventory.remove`
+
+**Remove Item** · _undoable_
+
+Takes the item at `at` out of the inventory: `mode` destroy (default; `count` or the whole stack), drop (on the ground in front of the entity as a Loot entity anyone can loot; soulbound items can't be dropped) or use (casts the item's useAbility on `target` and, for consumables, takes one). Locations are "container:slot" ("0:3": the backpack's 4th slot; containers 1… are the bags in bag slots 1…) or an equipment slot name (head, neck, shoulders, back, chest, shirt, tabard, wrists, hands, waist, legs, feet, finger1, finger2, trinket1, trinket2, mainHand, offHand, ranged, bag1…). Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `at`: string
+- `count?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `mode?`: string
+- `target?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `failure?`: string
+- `inventory`: {characterClass: string, containerSizes: [integer], counts: object, entity: entity id, equipment: [object], freeSlots: integer, items: [object], log: [string], modifiers: [object], owner: string, revision: integer, table: string, visuals: [object], warnings: [string]}
+- `message`: string
+- `ok`: boolean
+- `placed`: [string]
+- `removed`: integer
+
+## item
+
+### `item.newTable`
+
+**New Item Table**
+
+Writes a starter item table (a .table with columns name, description, icon, quality, stackSize, slot, stats, useAbility, consumeOnUse, bind, unique, durability, sellPrice, level, classes, requires, bagSlots, visual, bone; rows: a one-hand sword, a two-hand axe with a level and strength requirement, a buckler, a cap, a class-restricted robe, a unique bind-on-pickup ring, two bags, a potion and trade goods) and imports it. Edit it with table.edit like any data table and point an entity's Inventory.table at it. `stats` is text: "strength +10, critChance +5%, armor x1.1, speed =7" (stat modifiers while equipped). `slot`: none, head, neck, shoulders, back, chest, shirt, tabard, wrists, hands, waist, legs, feet, finger, trinket, oneHand, mainHand, offHand, twoHand, ranged, bag. `bind`: none, pickup, equip, use. `useAbility` is an .ability, `visual` a .meshbuild attached to `bone` when equipped. Warnings report unknown slots, stats that don't parse, missing abilities, icons and visuals, stacking equipment and bags without slots.
+
+Arguments:
+
+- `folder?`: string
+- `name?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `columns`: [string]
+- `path`: string
+- `rowCount`: integer
+- `rows`: [string]
+- `warnings`: [string]
 
 ## launcher
 
@@ -4815,7 +5531,7 @@ Result:
 - `appearance?`: {effectiveUIScale: number, theme: string, themes: [string], uiScale: number}
 - `editor`: {cameraFieldOfView?: number, cameraFlySpeed?: number, codeEditor?: string (7 cases), codeEditorCommand?: string, reloadGameOnSave?: boolean, snapRotateDegrees?: number, snapScale?: number, snapTranslate?: number}
 - `gameTargets?`: [string]
-- `project?`: {build?: {enginePackage?: string, include?: [string], name?: string, output?: string, scenes?: [string], textureFamily?: "bc" \| "astc", textures?: "compress" \| "asImported"}, engineVersion?: string, game?: {buildCommand?: [string], library?: string, package?: string, target?: string, watch?: boolean}, name?: string, runtime?: {physics?: object, window?: object}, version?: integer}
+- `project?`: {build?: {enginePackage?: string, include?: [string], name?: string, output?: string, scenes?: [string], textureFamily?: "bc" \| "astc", textures?: "compress" \| "asImported"}, engineVersion?: string, game?: {buildCommand?: [string], library?: string, package?: string, target?: string, watch?: boolean}, name?: string, runtime?: {network?: object, physics?: object, window?: object}, version?: integer}
 - `projectPath?`: string
 - `scenes?`: [string]
 
@@ -4852,7 +5568,7 @@ Result:
 
 **Project Settings** · _idempotent_
 
-Changes the open project's settings (the Settings window's Project tab) and writes Project.json. `name` sets the display name; `game`, `build` and `runtime` each replace their whole section (read it with settings.get, change it, send it back); `clear` removes sections. `runtime.window` (title, width, height, vsync, quality low|medium|high|ultra, showDebugOverlay, renderResolution native|720p|1080p|4k|<w>x<h>|quality|balanced|performance|ultraperformance|<factor>x, upscaler bilinear|fsr1|metalfx|metalfx-temporal|taau|fsr3, upscalerSharpness 0-4 stops, msaa 1|2|4|8, backend metal|vulkan, minWidth, minHeight, allowLargerThanScreen) applies to exported games; `runtime.physics` (gravity [x,y,z], gravity2D [x,y], fixedTimestep in seconds) applies in play mode and exported games. AI clients can't change `game`, `build.enginePackage` or `build.output` (they decide what code runs and where files go): change those in the editor. Not while playing.
+Changes the open project's settings (the Settings window's Project tab) and writes Project.json. `name` sets the display name; `game`, `build` and `runtime` each replace their whole section (read it with settings.get, change it, send it back); `clear` removes sections. `runtime.window` (title, width, height, vsync, quality low|medium|high|ultra, showDebugOverlay, renderResolution native|720p|1080p|4k|<w>x<h>|quality|balanced|performance|ultraperformance|<factor>x, upscaler bilinear|fsr1|metalfx|metalfx-temporal|taau|fsr3, upscalerSharpness 0-4 stops, msaa 1|2|4|8, backend metal|vulkan, minWidth, minHeight, allowLargerThanScreen) applies to exported games; `runtime.physics` (gravity [x,y,z], gravity2D [x,y], fixedTimestep in seconds) applies in play mode and exported games; `runtime.network.serverURL` (ws://host:7778, wss://host:7778 or host:7777) makes exported games join that dedicated server as clients (web builds need ws:// or wss://). AI clients can't change `game`, `build.enginePackage` or `build.output` (they decide what code runs and where files go): change those in the editor. Not while playing.
 
 Arguments:
 
@@ -4860,12 +5576,12 @@ Arguments:
 - `clear?`: [string]
 - `game?`: {buildCommand?: [string], library?: string, package?: string, target?: string, watch?: boolean}
 - `name?`: string
-- `runtime?`: {physics?: {fixedTimestep?: number, gravity?: number[3], gravity2D?: number[2]}, window?: {allowLargerThanScreen?: boolean, backend?: "metal" \| "vulkan" \| "webgpu" \| "webgl2", height?: integer, minHeight?: integer, minWidth?: integer, msaa?: integer, quality?: "low" \| "medium" \| "high" \| "ultra", renderResolution?: string, showDebugOverlay?: boolean, title?: string, upscaler?: string, upscalerSharpness?: number, vsync?: boolean, width?: integer}}
+- `runtime?`: {network?: {serverURL?: string}, physics?: {fixedTimestep?: number, gravity?: number[3], gravity2D?: number[2]}, window?: {allowLargerThanScreen?: boolean, backend?: "metal" \| "vulkan" \| "webgpu" \| "webgl2" \| "null", height?: integer, minHeight?: integer, minWidth?: integer, msaa?: integer, quality?: "low" \| "medium" \| "high" \| "ultra", renderResolution?: string, showDebugOverlay?: boolean, title?: string, upscaler?: string, upscalerSharpness?: number, vsync?: boolean, width?: integer}}
 
 Result:
 
 - `path`: string
-- `project`: {build?: {enginePackage?: string, include?: [string], name?: string, output?: string, scenes?: [string], textureFamily?: "bc" \| "astc", textures?: "compress" \| "asImported"}, engineVersion?: string, game?: {buildCommand?: [string], library?: string, package?: string, target?: string, watch?: boolean}, name?: string, runtime?: {physics?: object, window?: object}, version?: integer}
+- `project`: {build?: {enginePackage?: string, include?: [string], name?: string, output?: string, scenes?: [string], textureFamily?: "bc" \| "astc", textures?: "compress" \| "asImported"}, engineVersion?: string, game?: {buildCommand?: [string], library?: string, package?: string, target?: string, watch?: boolean}, name?: string, runtime?: {network?: object, physics?: object, window?: object}, version?: integer}
 
 ## sfx
 
@@ -5476,6 +6192,108 @@ Result:
 - `rows`: [string]
 - `warnings`: [string]
 
+## target
+
+### `target.click`
+
+**Click Target**
+
+While playing: clicks pixel (`x`, `y`) of a view (as view.pick; default the game camera) for `entity`: the unit the click hits first (a hit on its body parts or gear counts; a wall in front hides it) becomes its target. Returns what it hit, what it selected and target.get's result.
+
+Arguments:
+
+- `camera?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `eye?`: number[3] — [x, y, z]
+- `fov?`: number
+- `height?`: integer
+- `maxSize?`: integer
+- `source?`: "viewport" \| "game" \| "camera" \| "window" \| "panel" \| "thumbnail"
+- `target?`: number[3] — [x, y, z]
+- `width?`: integer
+- `x`: number
+- `y`: number
+
+Result:
+
+- `hit?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `selected?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `target`: {distance?: number, entity: entity id, faction: string, focus?: entity id, focusName?: string, inCombat: boolean, lineOfSight?: boolean, reaction?: "hostile" \| "neutral" \| "friendly", target?: entity id, targetName?: string, targetOfTarget?: entity id, targetOfTargetName?: string}
+
+### `target.get`
+
+**Get Target** · _read-only_, _idempotent_
+
+An entity's selected target and focus target (Target component), target of target, the target's reaction to it (hostile/neutral/friendly, from the faction table or teams), distance, line of sight, its faction (Health.team) and whether it is in combat.
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `distance?`: number
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `faction`: string
+- `focus?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `focusName?`: string
+- `inCombat`: boolean
+- `lineOfSight?`: boolean
+- `reaction?`: "hostile" \| "neutral" \| "friendly"
+- `target?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `targetName?`: string
+- `targetOfTarget?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `targetOfTargetName?`: string
+
+### `target.set`
+
+**Set Target**
+
+While playing: selects `target` (null clears) as the entity's target, or its focus target with `focus: true`, with the checks a server makes (a unit with Health, within 100 m). A hit on a child selects the unit it belongs to. Returns what target.get does.
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `focus?`: boolean
+- `target?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `distance?`: number
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `faction`: string
+- `focus?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `focusName?`: string
+- `inCombat`: boolean
+- `lineOfSight?`: boolean
+- `reaction?`: "hostile" \| "neutral" \| "friendly"
+- `target?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `targetName?`: string
+- `targetOfTarget?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `targetOfTargetName?`: string
+
+### `target.tab`
+
+**Tab Target**
+
+While playing: presses tab for `entity`: selects the next attackable (hostile or neutral), living unit in line of sight within `range` (40 m) and a cone of `angle` degrees (120) in front of the camera, best score first (distance × (1 + angle off center / half the cone)). Presses within 5 s of each other walk the candidates without repeats until each had its turn. Returns the selection, every candidate with its score, and target.get's result.
+
+Arguments:
+
+- `angle?`: number
+- `camera?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `eye?`: number[3] — [x, y, z]
+- `forward?`: number[3] — [x, y, z]
+- `range?`: number
+
+Result:
+
+- `candidates`: [{angle: number, distance: number, entity: entity id, name: string, score: number}]
+- `selected?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `selectedName?`: string
+- `target`: {distance?: number, entity: entity id, faction: string, focus?: entity id, focusName?: string, inCombat: boolean, lineOfSight?: boolean, reaction?: "hostile" \| "neutral" \| "friendly", target?: entity id, targetName?: string, targetOfTarget?: entity id, targetOfTargetName?: string}
+
 ## terrain
 
 ### `terrain.edit`
@@ -5731,6 +6549,25 @@ Result:
 - `scatterCounts`: [integer]
 - `size`: number[2] — [x, y]
 - `warnings`: [string]
+
+## threat
+
+### `threat.get`
+
+**Get Threat** · _read-only_, _idempotent_
+
+An NPC's threat table (highest first, with each unit's percentage of the victim's threat, whether it is in melee range and the threat it needs to pull), its victim (who it attacks) and fixate; and the tables `entity` is on, with its threat multiplier. Threat: damage 1 per point × the attacker's threat multiplier (its `threat` stat, or the modifiers on it: a tank stance aura `multiply 1.5`) × the ability's `threat`; healing 0.5 per effective point split across the NPCs fighting the healer or the healed; a taunt raises the taunter to the top and fixates the NPC for its duration. The NPC keeps its victim until another unit has more than 110% of the victim's threat in melee range (Threat.meleeRange, 5 m) or 130% farther away.
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `keepsThreat`: boolean
+- `onTables`: [{entries: [object], fixate?: entity id, fixateRemaining?: number, name: string, npc: entity id, victim?: entity id, victimName?: string}]
+- `table?`: {entries: [object], fixate?: entity id, fixateRemaining?: number, name: string, npc: entity id, victim?: entity id, victimName?: string}
+- `threatMultiplier`: number
 
 ## tilemap
 

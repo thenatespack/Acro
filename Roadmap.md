@@ -106,6 +106,14 @@ Table and Visual Script.
   that attaches to character bones, crafting recipes, and pickups. Inventories save through
   `SaveGame`. Includes `items.*` MCP tools and Visual Script nodes. The default inventory UI is a
   `.ui` layout.
+- **Status (2026-12-02):** items, inventory and equipment done (ACRO_NEEDS 10, docs/Gameplay.md
+  "Items, inventory and equipment"): item tables (Data Table Builder, `item.newTable`), item
+  instances, bags in bag slots, stacking / splitting / merging / sorting, equipment stats through
+  `Attributes` and a basic `.meshbuild`-on-a-bone visual hook, loot and drops (`Loot`),
+  server-authoritative requests (`NetInventoryServer`), an `InventoryStore` with in-memory and
+  `SaveGame` stores, `inventory.*` tools. Still to do: crafting recipes, weight, Visual Script
+  nodes, the default inventory `.ui` layout, and `Pickup` / `Container` interactables granting
+  real items.
 
 ### 5C. Game UI and accessibility kit
 
@@ -139,9 +147,17 @@ tabs.
 - **Weapons and projectiles:** a `.weapon` builder with fire modes, rate, recoil and spread
   patterns, hitscan or physics projectiles (using continuous collision), ammo, and
   VFX/sound/IK-aim hooks. Weapons are inventory items.
-- **Abilities and status effects:** abilities stored as data with costs, cooldowns, targeting and
-  effects, and buffs/debuffs with stacking rules and durations. Uses an `.ability` file and
-  tools, and works with replication.
+- **Abilities and status effects (done, ACRO_NEEDS 8):** `.ability` / `.aura` files with costs,
+  cooldowns, charges, GCD categories, cast times, channels, targeting, requirements, effects,
+  ranks and auras (stacking, refresh, dispel types, stat modifiers, crowd control with diminishing
+  returns); casting with cast bars, pushback, interrupts and movement cancelling; pets; a combat
+  log; server-authoritative with client prediction of the cast start and GCD; the Ability tab,
+  `ability.*` / `aura.*` tools and Visual Script nodes. See docs/Gameplay.md.
+- **Stats and resources (done, ACRO_NEEDS 7):** `Attributes` with stats from a stat table,
+  modifiers by source (add, percent, multiply, override), derived stats by formula, resource pools
+  with regen and spend / gain, `Health` from stats, replicated server-authoritatively (owner-only
+  `Attributes`, everyone's `VisibleStats`), `attributes.*` tools. See docs/Gameplay.md. Ability
+  costs and buff modifiers should use it.
 
 ### 6C. GPU profiler and memory budgets
 
@@ -205,7 +221,11 @@ Lane: multiplayer. Touches `EngineNet`, `GameRunner`, a null graphics backend in
 `EngineBackends`, and export.
 
 - **Dedicated server build:** a headless export (no window or GPU, null graphics backend) for
-  Linux and Windows, plus a Docker image and a health-check endpoint.
+  Linux and Windows, plus a Docker image and a health-check endpoint. **Done for Linux (and macOS)**
+  (ACRO_NEEDS item 1, docs/Server.md): `GraphicsBackend.null`, `ENGINE_HEADLESS=1` builds,
+  `DedicatedServer` (fixed 20 Hz tick, `/healthz`, JSON logs, graceful SIGTERM shutdown, saves,
+  avatars, the module's typed messages), `Editor --build-server` / `game.buildServer` for Linux
+  x86_64 and arm64 with a Dockerfile. Windows servers wait for Winsock in `UDPTransport`.
 - **Lobby and matchmaking:** lobbies, invites, ready states and host migration. NAT punch-through
   with a relay server fallback that can be hosted yourself. Steam lobbies are available when
   Steam integration is enabled.

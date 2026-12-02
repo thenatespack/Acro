@@ -11,16 +11,21 @@ import Foundation
 // sysroot lacks (Vulkan/GLFW, system zlib). Spike: see docs/wasm-spike.md.
 let wasmBuild = ProcessInfo.processInfo.environment["ENGINE_WASM"] != nil
 
+// ENGINE_HEADLESS=1: no Vulkan, GLFW or window system on any platform; the null graphics backend
+// (Sources/EngineBackends/Backends/Null) is then the default. Dedicated server builds use it
+// (docs/Server.md): the executable needs no libvulkan, libglfw or X11 on the machine that runs it.
+let headlessBuild = ProcessInfo.processInfo.environment["ENGINE_HEADLESS"].map { $0 != "0" && !$0.isEmpty } ?? false
+
 #if os(macOS)
 let vulkanEnabled: Bool = {
-    if wasmBuild { return false }
+    if wasmBuild || headlessBuild { return false }
     if ProcessInfo.processInfo.environment["ENGINE_DISABLE_VULKAN"] != nil { return false }
     let prefixes = ["/opt/homebrew", "/usr/local"]
     let sdk = ProcessInfo.processInfo.environment["VULKAN_SDK"].map { [$0] } ?? []
     return (prefixes + sdk).contains { FileManager.default.fileExists(atPath: "\($0)/include/vulkan/vulkan.h") }
 }()
 #else
-let vulkanEnabled = true
+let vulkanEnabled = !headlessBuild
 #endif
 
 // The engine is split into modules so release builds (whole-module optimization, which runs
@@ -204,7 +209,7 @@ let wasmSpikeTargets: [Target] = wasmBuild
                          path: "Spikes/WebInputSmoke", exclude: ["index.html", "smoke.mjs"], swiftSettings: wasmFoundationSettings),
        // Browser client of the NetZone transport check (see Spikes/WebNetClient/main.swift).
        .executableTarget(name: "WebNetClient", dependencies: ["NetZoneKit", "EngineNet"] + webDependencies,
-                         path: "Spikes/WebNetClient", exclude: ["index.html", "check.mjs"], swiftSettings: wasmFoundationSettings),
+                         path: "Spikes/WebNetClient", exclude: ["index.html", "check.mjs", "game-check.mjs"], swiftSettings: wasmFoundationSettings),
        // WebGPU backend smoke test: renders frames in a browser (see Spikes/WebGPUSmoke/main.swift).
        .executableTarget(name: "WebGPUSmoke", dependencies: ["EngineRendering", "EngineMeshBuild", "EngineUI", "EngineBackends"] + webDependencies,
                          path: "Spikes/WebGPUSmoke", exclude: ["web"], swiftSettings: wasmFoundationSettings)]
@@ -286,7 +291,7 @@ let package = Package(
             dependencies: ["EngineRendering", "EngineMeshBuild", "EngineUI", "EngineNet", "EngineBackends", "EngineAudio", "EngineMCP"] + backendDependencies + webDependencies,
             // WebAssembly: no processes, dynamic loading or Docker. Exporting and building or loading
             // game modules are editor-side; a web build links its game statically.
-            exclude: wasmBuild ? ["Packaging/GameExporter.swift", "Packaging/GameExporterDocker.swift", "GameModule/GameModuleBuilder.swift",
+            exclude: wasmBuild ? ["Packaging/GameExporter.swift", "Packaging/GameExporterDocker.swift", "Packaging/GameServerExport.swift", "GameModule/GameModuleBuilder.swift",
                                   "GameModule/GameModuleFastBuild.swift", "GameModule/GameModuleLoader.swift"] : [],
             swiftSettings: engineSwiftSettings,
             linkerSettings: windowsLinkerSettings

@@ -78,6 +78,15 @@ public enum EditorIcons {
         Lever.componentName: "lever",
         Container.componentName: "chest",
         Pickup.componentName: "pickup",
+        Attributes.componentName: "sliders-horizontal",
+        Caster.componentName: "sparkles",
+        Pet.componentName: "bot",
+        Target.componentName: "circle-dot",
+        Threat.componentName: "triangle-alert",
+        Inventory.componentName: "package",
+        EquipmentVisuals.componentName: "box",
+        Loot.componentName: "package-open",
+        VisibleStats.componentName: "list",
         "Pulse": "gauge",
     ]
 
@@ -442,6 +451,7 @@ public enum EditorIcons {
         EditorLayout.visualScript: "network",
         EditorLayout.groomBuilder: "brush",
         EditorLayout.musicBuilder: "music",
+        EditorLayout.abilityBuilder: "sparkles",
     ]
 
     /// Console lines by level.

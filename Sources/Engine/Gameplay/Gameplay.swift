@@ -6,6 +6,7 @@ import Foundation
 import EngineAssets
 import EngineCore
 import EnginePhysics
+import EngineRendering
 import EngineScene
 
 // Installs the gameplay systems a host runs while playing: interaction (InteractionSystem.swift),
@@ -25,8 +26,42 @@ public final class GameplaySystems {
         self.feel = feel
     }
 
+    /// The "attributes" system: stats, modifiers and resource pools (EngineScene/Gameplay/Attributes.swift).
+    public static let attributesSystemName = "attributes"
+
+    /// The "abilities" system: casting, cooldowns, projectiles, auras and pets (EngineScene/Gameplay/Abilities).
+    public static let abilitiesSystemName = "abilities"
+
+    /// The "items" system: inventories edited outside the item API, and equipment visuals on
+    /// characters (EngineScene/Gameplay/Items).
+    public static let itemsSystemName = "items"
+
+    /// The "targeting" system: threat tables, NPC targets and combat state (EngineScene/Gameplay/Targeting).
+    public static let targetingSystemName = "targeting"
+
+    /// The behavior tree leaf that points a tree at the top of its entity's threat table:
+    /// `{"type": "custom", "leaf": "topThreatTarget"}` (optional `key`, default "target").
+    public static let topThreatLeaf = "topThreatTarget"
+
     /// The system names `addGameplay` adds.
-    public static let systemNames = [InteractionSystem.systemName, InteractionSystem.devicesSystemName, CombatSystem.systemName, GameFeel.systemName]
+    public static let systemNames = [attributesSystemName, abilitiesSystemName, targetingSystemName, itemsSystemName, InteractionSystem.systemName,
+                                     InteractionSystem.devicesSystemName, CombatSystem.systemName, GameFeel.systemName]
+}
+
+extension GameplaySystems {
+    /// Registers the `topThreatTarget` leaf: writes the entity's threat victim (else the top of
+    /// its threat table) to the blackboard `key` ("target") and succeeds; fails with no threat.
+    public static func registerThreatLeaf() {
+        BehaviorTreeLeaves.register(topThreatLeaf) { leaf in
+            let world = leaf.world
+            guard let victim = world.threatVictim(of: leaf.entity) ?? world.threatList(of: leaf.entity).first?.unit else {
+                return .failure
+            }
+            let key = leaf.string("key", default: "target")
+            leaf[blackboard: key.isEmpty ? "target" : key] = .entity(victim)
+            return .success
+        }
+    }
 }
 
 /// Which gameplay systems each `World` runs (weak).
@@ -51,7 +86,10 @@ enum GameplayAttachment {
 }
 
 extension World {
-    /// Adds the gameplay systems: "interaction" and "interaction.devices" (`.update`: focus,
+    /// Adds the gameplay systems: "attributes" (`.update`: recomputes changed stats, regenerates
+    /// resource pools, stat tables read from `assets`), "abilities" (`.update`: casts, cooldowns,
+    /// projectiles, auras and pets; `.ability` / `.aura` files read from `assets`), "items" (`.update`:
+    /// item tables read from `assets`, equipment stats and visuals), "interaction" and "interaction.devices" (`.update`: focus,
     /// prompts and uses from `input`; doors, levers and lids swinging), "combat" and "gameFeel"
     /// (`.lateUpdate`, after animation and ragdoll poses: hitboxes against hurtboxes, hit
     /// effects, camera shake). `assets` resolves effect VFX and sounds, `physics` gives impact
@@ -64,6 +102,23 @@ extension World {
         let feel = GameFeel()
         let systems = GameplaySystems(combat: CombatSystem(feel: feel, assets: assets, physics: physics, startingAfter: combat.lastSequence),
                                       interaction: InteractionSystem(input: input), feel: feel)
+        useStatTables(from: assets)
+        useAbilities(from: assets)
+        useFactions(from: assets)
+        useLineOfSight(physics)
+        GameplaySystems.registerThreatLeaf()
+        useItemTables(from: assets)
+        abilities.petDrivenExternally = { pet, world in world.has(BehaviorTreeRunner.self, for: pet) }
+        addSystem(GameplaySystems.attributesSystemName, stage: .update) { world in world.updateAttributes() }
+        addSystem(GameplaySystems.abilitiesSystemName, stage: .update) { world in
+            world.updateAbilities()
+            world.steerBehaviorTreePets()
+        }
+        addSystem(GameplaySystems.targetingSystemName, stage: .update) { world in
+            world.updateTargeting()
+            world.steerBehaviorTreesByThreat()
+        }
+        addSystem(GameplaySystems.itemsSystemName, stage: .update) { world in world.updateItems() }
         addSystem(InteractionSystem.systemName, stage: .update) { world in systems.interaction.update(world) }
         addSystem(InteractionSystem.devicesSystemName, stage: .update) { world in systems.interaction.updateDevices(world) }
         addSystem(CombatSystem.systemName, stage: .lateUpdate) { world in systems.combat.update(world) }
@@ -81,6 +136,57 @@ extension World {
         for name in GameplaySystems.systemNames { removeSystem(named: name) }
         GameplayAttachment.set(nil, for: self)
         resetTimeScale()
+    }
+
+    /// Points the `BehaviorTreeRunner` of every pet that has one at what it should attack, else its owner.
+    func steerBehaviorTreePets() {
+        var pets: [(Entity, Entity?)] = []
+        query(Pet.self, BehaviorTreeRunner.self) { entity, _, _ in pets.append((entity, petTarget(entity) ?? petOwner(entity))) }
+        for (pet, goal) in pets {
+            let ref = goal.flatMap { ensureID(of: $0) }.map { EntityRef($0) } ?? .none
+            modify(BehaviorTreeRunner.self, for: pet) { if $0.target != ref { $0.target = ref } }
+        }
+    }
+
+    /// Line of sight for casts and tab-targeting: a physics raycast between the eyes that only
+    /// bodies of non-units block (anything without `Health` above it; a body with no entity, such
+    /// as level geometry added in code, blocks too). Without physics everything is in sight.
+    public func useLineOfSight(_ physics: @escaping () -> PhysicsWorld?) {
+        targeting.lineOfSight = { world, from, to, _, _ in
+            guard let physics = physics() else { return true }
+            let offset = to - from
+            let distance = length(offset)
+            guard distance > 1e-3 else { return true }
+            for hit in physics.raycastAll(Ray(origin: from, direction: offset), maxDistance: distance) {
+                guard let entity = hit.entity, world.isAlive(entity) else { return false }
+                if world.damageable(entity) == nil { return false }
+            }
+            return true
+        }
+    }
+
+    /// Points the `BehaviorTreeRunner` of every NPC that follows its threat at its threat victim
+    /// while it has one (its chase / attack leaves go after it), and back at what it had when the
+    /// fight ends.
+    func steerBehaviorTreesByThreat() {
+        let state = targeting
+        var npcs: [(Entity, Entity?)] = []
+        query(Threat.self, BehaviorTreeRunner.self) { entity, threat, _ in
+            guard threat.followsThreat, !has(Pet.self, for: entity) else { return }
+            npcs.append((entity, state.tables[entity]?.victim))
+        }
+        for (npc, victim) in npcs {
+            if let victim {
+                if state.savedTreeTargets[npc] == nil { state.savedTreeTargets[npc] = get(BehaviorTreeRunner.self, for: npc)?.target ?? .none }
+                let ref = EntityRef(ensureID(of: victim))
+                modify(BehaviorTreeRunner.self, for: npc) { if $0.target != ref { $0.target = ref } }
+            } else if let saved = state.savedTreeTargets.removeValue(forKey: npc) {
+                modify(BehaviorTreeRunner.self, for: npc) { $0.target = saved }
+            }
+        }
+        if state.savedTreeTargets.keys.contains(where: { !isAlive($0) }) {
+            state.savedTreeTargets = state.savedTreeTargets.filter { isAlive($0.key) }
+        }
     }
 
     /// The gameplay systems `addGameplay` installed, if any.

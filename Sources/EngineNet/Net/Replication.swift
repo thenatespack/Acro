@@ -255,11 +255,12 @@ public final class NetServer {
         clientStates[client]?.connection.send(message: message) ?? false
     }
 
-    /// Disconnects `client` (it is told so, if the packets get through).
-    public func disconnect(_ client: NetClientID) {
+    /// Disconnects `client` (it is told so, if the packets get through). `close` is what a
+    /// connection-based transport (WebSocket) closes the connection with.
+    public func disconnect(_ client: NetClientID, close: NetCloseReason = .kicked) {
         guard let state = clientStates[client] else { return }
         for _ in 0..<3 { sendConnected(.disconnect, to: state) { $0.u8(NetDisconnectReason.kicked.rawValue) } }
-        remove(client, reason: .kicked)
+        remove(client, reason: .kicked, close: close)
     }
 
     /// The next input commands of `client` in order (at most `max`), marking them processed: the
@@ -365,6 +366,7 @@ public final class NetServer {
             }
             if clientStates.count >= maxClients {
                 transport.send(NetPacket.make(.denied) { $0.u64(salt); $0.u8(NetDisconnectReason.serverFull.rawValue) }, to: peer)
+                transport.closePeer(peer, reason: .serverFull) // a WebSocket gets a close frame (1013) after the denial
                 return
             }
             let token = NetPacket.challengeToken(secret: secret, peer: peer, salt: salt, bucket: bucket)
@@ -383,6 +385,7 @@ public final class NetServer {
             }
             if clientStates.count >= maxClients {
                 transport.send(NetPacket.make(.denied) { $0.u64(salt); $0.u8(NetDisconnectReason.serverFull.rawValue) }, to: peer)
+                transport.closePeer(peer, reason: .serverFull) // a WebSocket gets a close frame (1013) after the denial
                 return
             }
             admit(peer: peer, session: nil, token: nil)
@@ -471,6 +474,7 @@ public final class NetServer {
             var generator = SystemRandomNumberGenerator()
             transport.send(tls ? packet : NetPacketCrypto.seal(packet, key: contents.serverToClientKey.bytes, sequence: generator.next(),
                                                                protocolID: protocolID), to: peer)
+            transport.closePeer(peer, reason: .serverFull) // a WebSocket gets a close frame (1013) after the denial
             return
         }
         if tls {
@@ -525,9 +529,10 @@ public final class NetServer {
         }
     }
 
-    private func remove(_ client: NetClientID, reason: NetDisconnectReason) {
+    private func remove(_ client: NetClientID, reason: NetDisconnectReason, close: NetCloseReason? = nil) {
         guard let state = clientStates.removeValue(forKey: client) else { return }
         clientsByPeer[state.peer] = nil
+        transport.closePeer(state.peer, reason: close ?? NetCloseReason(reason))
         lastSnapshotBytes[client] = nil
         lastSnapshotWireBytes[client] = nil
         lastSnapshotDeferred[client] = nil
@@ -920,12 +925,13 @@ public final class NetClient {
     @discardableResult
     public func send(message: [UInt8]) -> Bool { connection?.send(message: message) ?? false }
 
-    /// Says goodbye to the server and stops.
-    public func disconnect() {
+    /// Says goodbye to the server and stops. `close` is what a connection-based transport
+    /// (WebSocket) closes the connection with.
+    public func disconnect(close reason: NetCloseReason = .normal) {
         if let connection {
             for _ in 0..<3 { sendConnected(.disconnect, connection) { $0.u8(NetDisconnectReason.requested.rawValue) } }
         }
-        close(.requested)
+        close(.requested, transportReason: reason)
     }
 
     /// Queues an input command (sent with the next packets until the server acknowledges it)
@@ -1046,9 +1052,12 @@ public final class NetClient {
         transport.send(packet, to: server)
     }
 
-    private func close(_ reason: NetDisconnectReason) {
+    private func close(_ reason: NetDisconnectReason, transportReason: NetCloseReason? = nil) {
         if case .disconnected = state { return }
         state = .disconnected(reason)
+        // A kick comes with the server closing the connection itself (its close frame says why:
+        // kicked, shutting down, update required), so leave that to the server.
+        if transportReason != nil || reason != .kicked { transport.closePeer(server, reason: transportReason ?? NetCloseReason(reason)) }
         events.append(.disconnected(reason))
     }
 

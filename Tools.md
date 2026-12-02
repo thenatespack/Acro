@@ -1975,8 +1975,9 @@ to one / a set, `broadcast`, `update(time:)`, `players`, `stats`, `onProblem`),
 `NetMessageRejected`, `NetCompactEncoder` / `NetCompactDecoder`. See docs/Networking.md, "Typed
 gameplay messages". Tests: `NetMessagesTests` (round trip, 48 KB chunked under loss, version
 mismatch, rate limit, 100k-frame fuzz).
-Not done: no game module ABI hook, so `GameRunner --server` and editor network play don't set up
-message handlers for a module (needs the headless-server work); no Visual Script nodes; no
+Since item 1 (dedicated server): game modules register handlers with `GameModule.netMessages`
+(ABI 1.6), used by `GameRunner --server`, exported servers and GameRunner clients.
+Not done: editor network play doesn't set up message handlers for a module; no Visual Script nodes; no
 auto-registration scan (one line per type); one reliable channel, so a large chunked message
 holds up later ones and throughput is about one 1000-byte frame per update; no unreliable typed
 messages or payload compression; the protocol version is a single number the game must bump (no
@@ -2004,12 +2005,30 @@ Verified: macOS (unit tests, `NetZone check`, the browser check with Playwright 
   on a Windows PC against a NetZone server with a browser connected would show it.
 - WebSocket is TCP: head-of-line blocking under loss. WebTransport (unreliable datagrams for
   browsers) is a follow-up that needs an HTTP/3 server (MsQuic / quiche, with the encrypted-transport card).
-- Games don't get it for free yet: the web player (`GamePlayerWeb`) has no connect option, and
-  `GameRunner --server` has no WebSocket port (and its networked runs are POSIX-only); a game wires
-  `MultiTransport` / `WebSocketClientTransport` itself, as NetZone does.
-- No permessage-deflate, no text messages, no WebSocket keep-alive pings from the server (a dead TCP
-  connection is noticed by NetServer's timeout; the server then still holds the socket until the OS
-  reports it closed). The server never closes a connection when NetServer drops its client.
+- ~~Games don't get it for free yet~~ Fixed: dedicated servers (`GameRunner --server`, exported
+  servers, the Docker image) take WebSocket clients on `--ws-port` (7778 by default; `--cert` / `--key`
+  for wss://) next to UDP in one world, `/healthz` counts clients per transport; exported players and
+  web builds join with `--connect` / `?server=` / `runtime.network.serverURL` (`NetPlayerGame`), and
+  `GameRunner --connect` takes `ws://` / `wss://`. Checked with `Spikes/WebNetClient/game-check.mjs`
+  (SampleGame: the Web export in Chromium and a native UDP bot see each other walk). GameRunner's
+  networked runs are still POSIX-only.
+- ~~No keep-alive pings; the server never closes a connection when NetServer drops its client~~ Fixed:
+  `NetTransport.closePeer` with `NetCloseReason` codes (kick 4001, timeout 4000, version mismatch 4002,
+  shutdown 1001, goodbye 1000), the closing handshake with a 2 s limit, `closeAll` + `drain` on shutdown,
+  pings both ways every 15 s with a 45 s idle timeout (data-based on the browser). Tests in
+  `NetTransportTests` and `DedicatedServerTests`.
+- No permessage-deflate, no text messages.
+- New: the web client can't send pings (browsers don't expose them), so a half-open connection on the
+  browser side is only found by its data idle timeout (45 s) or NetClient's own 5 s timeout.
+- ~~A denied client (`serverFull`) isn't closed from the server's side~~ Fixed with the encryption
+  work: the server sends the denial, then a close frame (1013) (`droppedClientsGetACloseFrame`).
+- New: the stock web client (`NetPlayerGame`) is an avatar viewer: no camera follow, no client-side
+  prediction, no reconnect, no in-game server picker or lobby; the project setting isn't in the
+  editor's Settings window yet (Project.json or MCP `settings.setProject`).
+- A native wss client verifies against OpenSSL's default trust store, which on macOS (Homebrew) may
+  differ from the system keychain.
+- Safari / Firefox weren't run against the WebSocket server (Chromium only); the WebNetClient wasm
+  builds release only (the debug link needs Foundation.Bundle, the known WebInputSmoke issue).
 
 ### Encrypted, authenticated connections (ACRO_NEEDS item 3)
 
@@ -2026,10 +2045,11 @@ WebSocket, two 30-minute release fuzz runs), Linux arm64 in Docker (`swift:6.4-n
   `NetZone`'s `--token-key` shortcut, where the client holds the servers' key, which a real client
   must never do. Key distribution and rotation (several valid keys at once) aren't built: one
   `NetKey` per validator.
-- **Games don't use it yet**: `GameRunner --server` / `--connect`, the demo scenes and editor
-  network play run `.insecureDevelopment` (GameRunner is being reworked for headless servers; it
-  needs a token source, e.g. `--token-key` like NetZone, or a login). The web player has no connect
-  option at all yet.
+- **Tokens are opt-in on dedicated servers**: `DedicatedServer` (GameRunner `--server`, exported
+  servers) requires them only when a key is configured (`ACRO_TOKEN_KEY` / `--token-key`); without one
+  it runs insecure with a `server.insecure` warning (no login service yet). Clients take `--token` /
+  `ACRO_CONNECT_TOKEN` / `?token=`. The demo scenes and editor network play stay `.insecureDevelopment`
+  (in-process loopback).
 - **Windows not compiled here**: swift-crypto supports Windows (BoringSSL), but the first build is
   Windows CI after push; it adds a BoringSSL compile (C, a few minutes cold) to Linux, Windows and
   wasm builds and to their caches. The repo keeps no Package.resolved, so swift-crypto floats within
@@ -2055,10 +2075,267 @@ WebSocket, two 30-minute release fuzz runs), Linux arm64 in Docker (`swift:6.4-n
   through insecure pairs (packets behind the encryption can't be reached by mutation).
 - The encrypted-transport alternatives in the research notes (QUIC / MsQuic, DTLS) and WebTransport
   are still not built; browsers use WebSocket over TLS.
-- A native wss client verifies against OpenSSL's default trust store, which on macOS (Homebrew) may
-  differ from the system keychain.
-- Safari / Firefox weren't run against the WebSocket server (Chromium only); the WebNetClient wasm
-  builds release only (the debug link needs Foundation.Bundle, the known WebInputSmoke issue).
+
+### Stats, attributes and modifiers (`Attributes`, ACRO_NEEDS item 7)
+
+Stat definitions are a stat table: a `.table` with a number column `base` and a text column
+`formula` (plus optional `min`, `max`, `category`, `display`, `visibility`), so the Data Table tab
+and `table.*` tools edit it and its warnings (formula syntax with position, unknown stats, cycles,
+min above max) show at import, in the tab and in tool results. EngineScene (Gameplay/):
+`Attributes` (owner-only replication audience), `VisibleStats` (everyone), `StatDefinition`,
+`StatSheet` (dependency order, cycle breaking), `StatFormula` (safe expression language),
+`StatModifier` (add / percent / multiply / override with priority, by source), `ResourcePool` and
+`ResourceRegen` (per second or ticks, in / out of combat, decay toward a value, delay after a
+spend, percent of max), `StatBreakdown`; world API `addModifier(s)`, `removeModifiers(source:)`,
+`setBaseStat`, `modifyAttributes`, `spend`, `gain`, `stat`, `statBreakdown`,
+`attributeWarnings`, `updateAttributes`; `ReplicationAudience` / `ReplicationScoped` and
+`Replicated.audience(ofComponent:)` mark owner-only components for interest management. `Health`
+follows `healthMaxStat` and `resistanceStats`. EngineAssets: `DataTable.isStatTable`,
+`statDefinitions`, `statTableIssues`, `starterStatTable`, `AssetDatabase.statSheet(path:)`,
+`World.useStatTables(from:)`. Engine: the "attributes" system in `addGameplay`. Tools
+`attributes.get`, `attributes.set`, `attributes.addModifier`, `attributes.removeModifiers`,
+`attributes.spend`, `attributes.gain`, `attributes.newTable`. See docs/Gameplay.md. Tests:
+`AttributesTests` (formulas, cycles, modifier order, pools, Health, stat tables, a lossy in-process
+server and client agreeing after equip, buff and unequip), `AttributeToolsTests`.
+Not done: no asset browser "New Stat Table" entry (use `attributes.newTable`, or New Data Table
+and add `base` and `formula` columns); no dedicated stat sheet editor or live formula preview in
+the Data Table tab (formulas are text cells, checked on save); pools are defined per entity on the
+component (no pool templates in a table, no class / race presets); modifiers themselves have no
+duration or stacking rules (timed, stacking buffs are auras, item 8, which add and remove their
+modifiers; equip is "add a source's modifiers" until items, item 10); ~~`Attributes.inCombat` is set by game code (combat state is item 9)~~ done in item 9: the "targeting" system sets it from the combat state (`targeting.drivesAttributes`); interest
+management doesn't exist yet, so owner-only `Attributes` still go to every client (the marker is
+there for item 2); both components use the keyed binary coder (620 bytes for a hero with nine
+stats, two modifiers and one pool) and `Attributes` is resent whole whenever anything in it changes, so a
+regenerating pool resends it every snapshot (no per-field deltas, quantization or regen
+prediction on clients); clients without the stat table can't break values down (tooltips show the
+server's value only); no Visual Script nodes or UI widget bindings for stats and pools yet; no
+inspector editor for the `base` / `resistanceStats` dictionaries beyond existing keys (scene files
+and `attributes.set` can add them); stat values are `Float`; no playtest covers it (agents use
+the `attributes.*` tools while playing).
+
+### Dedicated server (`DedicatedServer`, `game.buildServer`, ACRO_NEEDS item 1)
+
+Not a content builder (no asset or editor tab: a server is an export of the game). Code and tools:
+`GraphicsBackend.null` (`NullRenderDevice`, `HeadlessWindow`), `ENGINE_HEADLESS=1` builds without
+Vulkan / GLFW / X11, `DedicatedServer` + `DedicatedServerOptions` (fixed tick, default 20 Hz;
+`GET /healthz`; JSON logs; graceful SIGTERM / SIGINT shutdown; save slot; avatars; the module's
+typed messages through `GameModule.netMessages`, ABI 1.6), `GameServer.main` (the exported
+server), `GameRunner --server` with the same flags and `--connect … --headless --bot` test
+clients. MCP `game.buildServer` and `Editor --build-server` export it for Linux x86_64 / arm64
+(Docker) or macOS with a Dockerfile, `--image` / `image` builds the image; warnings for scenes
+with nothing `Replicated`, scenes without colliders and projects without game code. See
+docs/Server.md. Tests: `DedicatedServerTests` (module-registered request handled by the server,
+version mismatch, avatars moved by input and despawned, graceful shutdown, real-time tick rate and
+health over TCP, option parsing and JSON lines, the server export's package and Dockerfile, a game
+on the null backend). Measured: the arm64 image (318 MB) in Docker with no GPU, 2 bot clients from the Mac connecting, walking,
+disconnecting and reconnecting (4 sessions), then a 10-minute idle soak: CPU 0.9% mean of one core,
+memory flat (container 6-7 MiB, RSS 34.2 MB), 20.0 ticks/s, 0 overruns, healthy, graceful stop
+exit 0.
+Since the WebSocket follow-up: `--ws-port` (7778 by default, `--no-ws`), `--cert` / `--key` (wss://),
+`--ws-ping`; `/healthz` `clientsByTransport`; the Dockerfile exposes 7778/tcp; WebSocket clients get
+a close frame when dropped or on shutdown; web builds and exported players join with `--connect` /
+`?server=` / `runtime.network.serverURL`.
+Not done: the 24-hour run on a real $20 VPS (commands in docs/Server.md); lobbies / matchmaking /
+relays (rest of 8B); Windows servers (the transports are on Winsock, the server loop is POSIX-only); the Docker image's
+WebSocket port wasn't run in Docker for this change (the Dockerfile's EXPOSE and the README are unit-checked); scene switching on a running server;
+textures are still cooked into the server pack (as imported, never loaded); no Prometheus metrics,
+no TLS or auth on the health endpoint; avatars are a stock cube character (GameRunner clients
+don't predict them); editor network play doesn't use `DedicatedServer` or the module's message
+handlers; no Acro playtest covers the server (playtests are single-client); the amd64 image was
+only checked under emulation on the Mac (built, ran the same client test, healthy), not natively.
+### Abilities, casting and auras (`.ability`, ACRO_NEEDS item 8)
+
+`.ability` files (EngineScene/Gameplay/Abilities, every key optional): cost in any resource pool,
+cooldown and charges, GCD categories, cast time, channels with ticks, range and min range,
+targeting (self, unit, friendly unit, ground, cone, line; splash, max targets, affects),
+requirements (pool or stat ranges on caster or target, behind target, has / lacks an aura,
+stance, form, flags, target health), effects (damage by school through `Health` resistances,
+heal, apply aura, resource, knockback, teleport, interrupt with school lockout, dispel, taunt,
+summon, trigger ability; formulas over stats and pools; chance), ranks, projectiles. Auras in the
+file or `.aura` files: duration, period ticks scaled by stacks, harmful / helpful, dispel type,
+max stacks, refresh (duration, pandemic, add, none), per-caster or shared, stat modifiers through
+`Attributes` with the aura as source (this is where item 7's modifier durations and stacking
+live), crowd control (stun, root, silence, fear, slow) with diminishing returns 100/50/25/immune
+per category in an 18 s window. Runtime: `World.cast` / `castFailure` / `cancelCast` /
+`interruptCast`, cast bars (`castState`), pushback, movement cancelling, cooldowns, charges, GCD
+categories, lockouts, projectiles, aura ticking, pets (`Pet`: follow, assist, stay; plain attacks
+or an attack ability; behavior trees drive pets that have a runner), and a combat log line for
+every effect (`CombatLogEntry`, `combatLogText`). Components `Caster` and `Pet`; the "abilities"
+system in `addGameplay`. Networking: `CastRequest`, `CastCancelRequest`, `CastReply`,
+`CastBarEvent`, `AuraEvent`, `CooldownEvent`, `CombatLogEvent`; `NetAbilityServer` (authoritative)
+and `NetAbilityClient` (predicts the cast start and GCD, rolls back refusals, mirrors the rest).
+Editor: the Ability tab (form + simulated preview), `ability.*` and `aura.*` tools, `ability.cast`
+/ `.state` / `.log` in play mode, Visual Script nodes (Cast Ability, Cancel Cast, Interrupt Cast,
+Apply / Remove Aura, Get Cast Bar, Get Cooldown, Has Aura, Get Crowd Control; On Cast Start / End,
+On Aura Applied / Removed, On Combat Log). See docs/Gameplay.md. Tests: `AbilitiesTests` (format,
+problems, Frost Bolt, instants / cooldowns / charges / GCD categories, pushback / movement /
+interrupt lockouts, channels, aura stacking / refresh / ticks / dispel, diminishing returns,
+requirements, area shapes and the other effects, pets, project files and hot reload),
+`AbilityNetTests` (Frost Bolt over 150 ms latency each way: GCD and cast bar predicted at the
+press, server start +183 ms, reply +366 ms, interrupt seen on the client +199 ms, a refused cast
+rolled back +333 ms), `AbilityToolsTests` (examples warning-free and previewed, tools, undo, the
+tab's form, play-mode tools, Visual Script node registration, an agent playtest saved and replayed).
+
+Not done:
+- ~~Targeting and threat are item 9~~ Done in item 9 (see "Targeting, threat and combat state"
+  below): a pet assists against its owner's selected target (`Target.current`) while the owner is
+  in combat (the last unit cast at stays the fallback); taunt raises the taunter to the top of the
+  NPC's threat table and fixates it; casts check line of sight (physics raycast) at the start and
+  the end; any hostile ability effect, damage or heal enters combat and sets `Attributes.inCombat`.
+- No hit, crit, miss, dodge, parry or partial-resist rolls, no absorb shields, no haste (cast time
+  and GCD don't scale with stats), no spell queue window (a press just before the GCD ends is
+  refused, not queued), and no casting of off-GCD instants while casting (`alreadyCasting`).
+- Movement isn't driven: crowd control and slows don't touch `CharacterController`; movement code
+  multiplies by `World.movementMultiplier(of:)`. Knockbacks and teleports set the `Transform`
+  directly (no physics impulse or arc, no collision or ground check, can pass through walls).
+  Areas, cones and lines are flat (XZ; height ignored). Projectiles are homing points (no world
+  collision, can't miss); a projectile's prefab is just moved along.
+- Pets without a `BehaviorTreeRunner` walk straight to their goal (no pathfinding, no avoidance);
+  there is no pet command UI or pet bar (set `Pet.settings.mode`), and a summon's prefab gets
+  `Health` / team / `Pet` added if it lacks them.
+- The format has no animation, VFX or sound hooks (cast animation, impact effect), no icons
+  shown anywhere yet (the HUD kit is item 27), and no cast-time or GCD categories beyond names.
+- Diminishing returns apply to players (`Caster.player`) unless `diminishingReturnsOnAll`; there
+  are only the five categories, and slows are diminished too (WoW doesn't).
+- Networking: every event goes to every client (interest filtering is item 2); combat log lines
+  carry their strings (ability keys, names) each time, about 40–70 bytes a line; other players'
+  aura stat changes reach clients only through `VisibleStats` (`Attributes` is owner-only). The
+  client predicts the cast start and GCD only: an instant's cooldown arrives with the server's
+  `CooldownEvent` a round trip later, so a second press inside that window is predicted and then
+  rolled back. The client's cast bar starts half a round trip before the server's and isn't
+  re-timed; range is checked against the server's positions with no lag compensation. Clients
+  need the same ability files (they read them to check and predict). No game-module or
+  `GameRunner --server` hook creates `NetAbilityServer` (as for typed messages, item 5).
+- The Ability tab's form doesn't edit ranks, pet settings or `breakOnDamage` (use `ability.edit`
+  / the JSON), has no icon or prefab picker, and its preview is a simulated log, not a 3D view.
+- The agent playtest is made by a test (`AbilityToolsTests.agentPlaytestCastsFrostBoltThroughAVisualScript`:
+  a visual script casts Frost Bolt on an input action; the playtest presses it, asserts the
+  damage and the slowed `moveSpeed`, saves and replays) rather than committed to SampleGame, which
+  has no casters. Playtests don't record `ability.cast` calls, so a recorded playtest drives
+  abilities through input actions and visual scripts.
+
+### Targeting, threat and combat state (ACRO_NEEDS item 9)
+
+EngineScene/Gameplay/Targeting: the `Target` component (current and focus target, replicated)
+with `setTarget` validation (a unit within 100 m), target of target, tab-targeting (attackable,
+living units in line of sight within 40 m and a 120° cone in front of the camera, scored distance ×
+(1 + angle / half cone); presses walk the candidates without repeats until each had a turn), line
+of sight (`targeting.lineOfSight`; Engine sets a physics raycast that only non-unit bodies block;
+casts check it at start and finish, `lineOfSight: false` opts out). Threat tables for NPCs with a
+`Threat` component: damage (all sources, through the hit log) × threat multiplier (the `threat`
+stat or modifiers on it: tank stance) × the ability's `threat`; healing 0.5 per effective point
+split across the healer's and the healed unit's enemies; taunt (top threat + fixate); fixate;
+`threat` effects (percent, then amount; -100% drops); pull-over at 110% in melee range / 130%
+beyond; the victim drives `Target`, pets of the NPC and its behavior tree's target (and the
+`topThreatTarget` custom leaf). Combat state: own table, on a table, a pet in combat, or a 5 s
+timer between units without threat tables; leaving at once when the last table drops you;
+`enterCombat` / `leaveCombat` / `threat` combat log lines; drives `Attributes.inCombat`; ability
+requirement `combat: in|out`. Factions from a data table (`reaction`, `friendly` / `hostile` /
+`neutral` lists, `display`; the project's `factions.table`), symmetric (less friendly direction
+wins), warnings for unknown reactions, unknown factions, duplicate listings and disagreeing
+pairs; abilities' enemies are hostile or neutral, allies friendly. Networking (EngineNet
+TargetNet.swift): `TargetRequest` / `TargetReply` (validated on the server, predicted and rolled
+back on the client), `ThreatListEvent` (throttled per NPC), `CombatStateEvent`;
+`NetTargetServer`, `NetTargetClient` (mirror). Engine: the "targeting" system in `addGameplay`,
+`clickTarget(_:picker:for:)` (ScenePicker), `tabTarget(for:camera:)`, `useLineOfSight`,
+`useFactions`. Tools `target.get`, `target.set`, `target.tab`, `target.click`, `threat.get`,
+`combat.state`, `factions.get`, `factions.newTable`. See docs/Gameplay.md. Tests: `TargetingTests`
+(a stanced tank holds threat over a DPS and the pull-over margins, taunt and fixate, healing split
+and threat drops, combat entering / leaving / timers / regen, pets on the owner's target, tab
+through a pack with a wall and a moving pack, line of sight on casts, target validation, faction
+tables), `TargetNetTests` (100 ms each way: the client's selection, the ogre's target and threat
+table on the client, a pull to the client's mage, a refused target rolled back, leaving combat),
+`TargetingToolsTests` (an agent playtest through the tools: faction table, tab through a pack,
+threat table, combat state).
+
+Not done:
+- No target frame, nameplate or threat meter UI (the HUD kit is item 27): the data is there
+  (`target(of:)`, `targetOfTarget`, `threatList` on clients through the mirror).
+- No hit-test for clicks beyond meshes: `clickTarget` picks rendered meshes with `ScenePicker`, so
+  units without a mesh (or only a skinned mesh the picker can't see) can't be clicked; there's no
+  click-forgiveness radius, no "target nearest enemy" / shift-tab reverse / "target last target"
+  keys, and no Visual Script nodes for targets or threat yet.
+- Tab-targeting has no LOS cache: each press raycasts every candidate (fine for a pack, not tuned
+  for a city of 500 units); dead-but-lootable units are never tab candidates.
+- Threat: no threat from resource gains or buffs on allies (only healing), no aggro radius, social
+  aggro, leashing / evade or resets (item 13); an NPC never leaves combat on its own while it has
+  living hostile entries (no "out of reach" drop); healing threat splits evenly instead of WoW's
+  per-mob proportions; Fade-style temporary threat reductions are permanent changes (no restore
+  when the aura ends).
+- Combat timer is 5 s for every action (WoW uses ~5–6 s and different rules per action); no
+  "combat with" lists for players beyond the threat tables.
+- Line of sight is one eye-to-eye ray (no partial visibility, no height of the target's head vs.
+  feet); triggers never block; ground targets are tested 0.25 m above the point.
+- Faction reactions are fixed by the table (no reputation, no per-player standing, no "at war"
+  toggles); units whose team the table doesn't list fall back to the team rule.
+- Networking: `ThreatListEvent` and `CombatStateEvent` go to every client (interest filtering is
+  item 2), threat tables are sent whole (no deltas); the client's tab picks from its mirror, so a
+  candidate the server's world disagrees about (a unit just out of sight there) is refused and
+  rolled back. No game-module or `GameRunner --server` hook creates `NetTargetServer` (as for
+  abilities). Fixate time on clients is the remaining at the last table update, not counted down.
+- No `Threat` / `Target` inspector affordances beyond the default fields; `target.*` mutating
+  tools only work while playing (they change the live world, not undo steps).
+
+### Items, inventory and equipment (`Inventory`, ACRO_NEEDS item 10)
+
+Item tables (a `.table` with `stackSize` and `slot` columns: name, description, icon, quality,
+stats as modifier text, use ability, consume on use, bind on pickup / equip / use, unique,
+durability, sell price, level, classes, a `requires` stat condition, bag slots, a `.meshbuild`
+visual and bone) with warnings for unknown slots / binds / qualities, stats that don't parse,
+missing or wrong-kind abilities, icons and visuals, and inconsistent rows. `ItemInstance` (unique
+id, count, durability, bound owner, free-form properties); the `Inventory` component (backpack,
+bags in bag slots adding containers, equipment slots, owner, class, revision); `EquipmentVisuals`
+(everyone) and `Loot` (dropped items, corpses, chests). World API (EngineScene/Gameplay/Items):
+`grantItems` (the hook loot, rewards and vendors call: all or nothing), `moveItem` (move, merge,
+swap, split, equip by destination), `splitItem`, `equipItem` (slot kinds, level, class and
+`requires` checks, two-hand weapons empty the off hand), `unequipItem`, `destroyItem`, `useItem`
+(casts the use ability, consumes one), `dropItem`, `lootItem` (dead, in range, allowed looter),
+`addLoot`, `sortInventory`, `damageEquipment`, `repairItems`, `loadInventory`, `storeInventory`;
+each runs as one edit on a copy, committed to an `InventoryStore` (`MemoryInventoryStore`,
+`SaveGameInventoryStore`; revision-checked) before the world changes. Equipment gives its stats as
+`item:<instance id>` modifiers on `Attributes`; the "items" system attaches visuals
+(`items.attachVisual`, `attachEquipmentVisual`: the `.meshbuild` under the named bone).
+Networking: `InventoryRequest` (move, split, equip, unequip, destroy, use, sort, drop, loot),
+`InventoryReply`, `InventoryUpdate` (changed slots or the whole inventory, to the owner only),
+`InventorySyncRequest`; `NetInventoryServer` (per-client increasing request numbers, so replays are
+refused) and `NetInventoryClient` (a mirror, no prediction). Tools `item.newTable`,
+`inventory.get`, `.give`, `.move`, `.equip`, `.remove`. See docs/Gameplay.md. Tests:
+`InventoryTests` (grants, stacking, unique, binding, moves / splits / merges / swaps, stale
+requests, requirements, two-hand weapons, bags, sort, durability, drop / loot / use, store
+atomicity and conflicts, save-game round trip, the visual hook, item tables), `InventoryNetTests`
+(loot, equip, swap and drop at 150 ms each way; 10,000 fuzzed requests at 150 ms with jitter, loss
+and duplication, including ~300 replays and ~200 garbage requests: items conserved per item,
+instance ids unique, mirror == server == store), `InventoryToolsTests`.
+
+Not done:
+- Crafting (5B), loot tables, group loot and vendors (item 11: they call `grantItems` /
+  `addLoot`; `sellPrice` is only data), trading and mail between players (item 18: a
+  multi-inventory `commit` is there, no API uses it yet), money / currencies, a bank.
+- The database store is item 14 (`InventoryStore` is the seam). `SaveGameInventoryStore` rewrites
+  the whole slot on each commit, fine for one player or a small server, not for many. Items on the
+  ground (`Loot`) are only in the world: they aren't stored, so a server restart loses drops.
+  A use's ability effect happens before the consumption is committed: if the store fails right
+  then, the effect happened and the item stays.
+- Equipment visuals are a basic hook: a `.meshbuild` spawned under the bone entity with the
+  item's bone name, at the bone's origin with no offset, rotation or scale per item, no hiding or
+  covering of body regions, no sheathed weapons or color variants (item 31). Clients attach what
+  `EquipmentVisuals` names, so they need the same item tables only for names and icons.
+- Bags are WoW-style (bag items in bag slots add containers); bags don't nest inside bag items, and
+  there are no special bags (profession, ammo), no bank or keyring, no weight or volume limits.
+- `twoHand` empties the off hand, but titan grip, dual-wield rules and ranged / ammo slots beyond a
+  `ranged` slot aren't modelled; `uniqueEquipped`, item sets, sockets and random-suffix generation
+  are not built in (`properties` holds whatever a game puts there).
+- Networking: clients predict nothing (a move shows after a round trip, ~300 ms at 150 ms
+  latency); the mirror is sent by typed messages to the owner because per-client snapshot
+  filtering (item 2) doesn't exist; ground loot entities replicate to everyone with their contents.
+  No game-module or `GameRunner --server` hook creates `NetInventoryServer` (like abilities).
+  Requests carry numbers that must increase, so a client that reconnects starts a new sequence on
+  a new connection (the server forgets a client's last number when it disconnects).
+- The interaction system's `Pickup` and `Container` still add names to `Interactor.items`; they
+  don't grant inventory items. No Visual Script nodes, no inventory tab or default inventory `.ui`
+  layout (the HUD kit is item 27), no item tooltips beyond `attributes.get` breakdowns.
+- Agent playtests drive inventories with the `inventory.*` tools while playing; no recorded
+  playtest is committed (SampleGame has no inventories).
 
 ## Follow-ups
 

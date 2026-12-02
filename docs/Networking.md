@@ -144,7 +144,7 @@ replication and the reliable message channel are unchanged on all of them.
 | Transport | Where | Notes |
 |---|---|---|
 | `UDPTransport` | macOS, Linux, Windows | Non-blocking UDP. `NetSocket.swift` is the only file with socket calls (BSD sockets or Winsock: `WSAStartup`, `ioctlsocket(FIONBIO)`, `SIO_UDP_CONNRESET` off so an ICMP "port unreachable" doesn't fail later receives). Bind `::` (`UDPTransport.dualStack`) for one socket serving IPv6 and IPv4 peers (IPV6_V6ONLY off; IPv4 peers show up unmapped), `::1` / `127.0.0.1` for one family. `peer(host:port:)` takes numeric addresses (`[::1]`, `fe80::1%4`) and host names (getaddrinfo). |
-| `WebSocketServerTransport` | server (macOS, Linux, Windows) | A TCP listener in the server's process (dual-stack by default) that upgrades HTTP requests to WebSocket (RFC 6455) and treats each binary message as one datagram. ws://, or wss:// with a `NetTLSCertificate` (PEM chain + key). Caps: `maxConnections` (1024), `handshakeTimeout` (10 s), 1 MB of unsent data per connection (a slower reader is dropped), messages over 1200 bytes ignored, optional `path`. Non-upgrade requests get 400 / 404. |
+| `WebSocketServerTransport` | server (macOS, Linux, Windows) | A TCP listener in the server's process (dual-stack by default) that upgrades HTTP requests to WebSocket (RFC 6455) and treats each binary message as one datagram. ws://, or wss:// with a `NetTLSCertificate` (PEM chain + key). Caps: `maxConnections` (1024), `handshakeTimeout` (10 s), 1 MB of unsent data per connection (a slower reader is dropped), messages over 1200 bytes ignored, optional `path`. Non-upgrade requests get 400 / 404. Keep-alive pings every `pingInterval` (15 s), `idleTimeout` (45 s). |
 | `WebSocketClientTransport` | browsers (WebAssembly), and natively | In a WebAssembly build it is the browser's `WebSocket` through JavaScriptKit (`WebSocketClientTransport+Web.swift`); natively the same protocol over a TCP / TLS socket (tests, tools, desktop clients behind UDP-blocking firewalls). Datagrams sent while connecting are queued (newest 64). `server` is the peer to give `NetClient`. |
 | `MultiTransport` | server | Several transports as one, so one `NetServer` takes UDP and WebSocket clients into the same world. Peer ids pack the inner id and the transport index. |
 
@@ -173,19 +173,41 @@ let client = NetClient(world: world, transport: transport, server: transport.ser
   loss. **WebTransport** (HTTP/3 datagrams, unreliable) would fix that for browsers; it needs a QUIC /
   HTTP/3 server (MsQuic or quiche), so it waits for the encrypted-transport card (phase 5). No
   permessage-deflate (snapshots are already zlib-compressed where it pays).
+- **Closing** (`NetTransport.closePeer(_:reason:)`, a no-op for datagram transports): when NetServer drops
+  a client (`remove`: timeout, kick, the client's goodbye) the WebSocket server sends a close frame with a
+  `NetCloseReason` code, waits up to 2 s for the client's answer (or hang-up), closes the TCP / TLS
+  connection and frees its state. Codes: 1000 `disconnected` (the client said goodbye), 1001 `server
+  shutting down`, 1013 `server full`, 4000 `timed out`, 4001 `kicked`, 4002 `update required` (typed-message
+  protocol version mismatch: `NetServer.disconnect(_:close:)`). A NetClient that disconnects or gives up
+  closes its WebSocket the same way (`NetClient.disconnect(close:)`). `closeAll(reason:)` + `drain(timeout:)`
+  close every connection before a server exits (DedicatedServer's shutdown does). The clients keep the code
+  and reason (`closeCode`, `closeReason`).
+- **Keep-alive**: the server pings every open connection every `pingInterval` (15 s) and closes one that
+  sent nothing, pongs included, for `idleTimeout` (45 s) with 4000; the native client does the same towards
+  the server. Browsers answer pings themselves and can't send any, so the web client's idle check is on data
+  (`idleTimeout`, 45 s; NetServer sends a keep-alive packet every 0.1 s anyway). NetServer's own 5 s timeout
+  still notices a silent client first; the pings find dead TCP connections that never became clients, and
+  free the socket instead of holding it until the OS gives up.
 - **Checks**: `NetTransportTests` (addresses and layouts, SHA-1 / base64 / handshake / frames, UDP over
   `::1`, a dual-stack server with IPv4 and IPv6 clients, one NetServer with a UDP and a WebSocket client,
   HTTP refusals, wss:// with a self-signed certificate including a rejected untrusted one and a plain client
-  on the TLS port). `swift run NetZone check`: a server on UDP + WebSocket and four clients (UDP and
+  on the TLS port; close frames for kicked, timed-out and wrong-version clients, a client's own goodbye,
+  `closeAll` + `drain`, keep-alive pings and idle timeouts both ways, `NetServerAddress` parsing). `swift run NetZone check`: a server on UDP + WebSocket and four clients (UDP and
   WebSocket over IPv4 and IPv6 loopback) that must each see the three others walk; Windows CI runs it.
   `Spikes/WebNetClient/check.mjs`: the native `NetZone server`, a native UDP client over `[::1]` and the
   WebNetClient wasm in Playwright's Chromium (ws:// over `[::1]`, then wss:// with a self-signed
-  certificate) see each other walk.
+  certificate) see each other walk. `Spikes/WebNetClient/game-check.mjs` does the same for games: a
+  GameRunner `--server --avatars`, a game's Web export joining with `?server=` and a GameRunner UDP bot
+  (docs/Server.md "Web and native game clients").
 - **Tools**: `NetZone server [--udp 7777] [--ws 7778] [--cert chain.pem --key key.pem]`,
   `NetZone client udp://host:7777 | ws://host:7778/ | wss://host:7778/ [--label name] [--expect n] [--insecure]`;
-  the web client page takes `?server=wss://...&label=...`. `GameRunner --server` now binds `::` by default
-  and `--connect` takes `[::1]:7777` or host names (UDP only; GameRunner has no WebSocket option and its
-  networked runs are still POSIX-only).
+  the web client page takes `?server=wss://...&label=...`. Games: `GameRunner --server` and exported servers
+  bind `::` and take WebSocket clients on `--ws-port` (7778 by default; `--cert` / `--key` for wss://,
+  `--no-ws` to turn it off) next to UDP in one world (docs/Server.md); `GameRunner --connect` takes
+  `host:port` / `[::1]:7777` (UDP) or `ws://` / `wss://` URLs (`--insecure` for self-signed certificates),
+  parsed by `NetServerAddress`, whose `clientTransport()` opens the right transport; exported players take
+  the same `--connect`, and web builds `?server=wss://host:7778` or the project's
+  `runtime.network.serverURL` (`NetPlayerGame`). GameRunner's networked runs are still POSIX-only.
 
 Measured (macOS, loopback, debug builds; since item 3 every client uses a connect token): `NetZone check` converges in 0.6 s (each client sees the others
 walk 2 m); the browser and the native client see each other within about a second of connecting, over
@@ -279,9 +301,13 @@ insecure server and a wss:// round against a token server, the browser using a t
 **Modes in the tree.** New servers choose: `NetZone server` requires tokens (it makes a random key
 and prints it unless given `--token-key hex`, or `--insecure-dev`); `NetZone token --token-key hex
 [--server url]` prints a token (hex) as a login would; `NetZone check` runs with tokens (UDP and ws://
-clients, all encrypted) and the WebNetClient check's wss:// round too. Insecure (development) mode: the `net` / `netcharacter` demo
-scenes, editor network play (in-process loopback), `GameRunner --server` / `--connect`, and the
-existing tests of replication, prediction and messages (the security layer is tested on its own).
+clients, all encrypted) and the WebNetClient check's wss:// round too. Dedicated servers (`GameRunner --server`, exported
+servers) require tokens when a key is configured (`ACRO_TOKEN_KEY` / `--token-key`) and otherwise
+run insecure with a loud warning (docs/Server.md, "Connect tokens"); their clients take `--token` /
+`?token=`. Insecure (development) mode: the `net` / `netcharacter` demo scenes, editor network play
+(in-process loopback), and the existing tests of replication, prediction, messages and gameplay
+networking (the security layer is tested on its own). A client denied for a full server gets a
+WebSocket close frame (1013) from the server after the denial.
 
 **Tests** (`NetSecurityTests`): token round trip and every rejection (wrong key, protocol, server,
 expired, extended expiry, each changed sealed byte, malformed encodings, issuer limits); three token
@@ -563,6 +589,10 @@ Card 671 (phases 4 and 6) added:
   the toolbar's Network menu. Clients only display (game input and systems run on the server).
 - **`GameRunner --server` / `--connect`** (`Sources/GameRunner/NetRun.swift`, GameModule ABI 1.3
   `networkedWorld`): a game module headless as a UDP server, and clients with a window (or `--headless`).
+  Since ACRO_NEEDS item 1 the server side is a `DedicatedServer` (docs/Server.md): a fixed 20 Hz
+  tick, `GET /healthz`, JSON logs, graceful shutdown on SIGTERM, `--avatars`, the module's typed
+  messages (`GameModule.netMessages`, ABI 1.6), and an exported Linux server with a Docker image
+  (`Editor --build-server`, `game.buildServer`).
 
 Measured (phase 6):
 
@@ -576,6 +606,13 @@ A finding from the budget work (phase 3): deltas were always against the newest 
 so when a budget allowed only about one entity per snapshot and the round trip spanned several
 snapshots, a large backlog progressed about one entity per acknowledgement round (36 new entities at
 600 B/s and 15% loss took 6.5 s). Fixed by card 672: 1.4-1.8 s, see "Budget backlogs" above.
+
+Who a component is for: a component type can conform to `ReplicationScoped` and say its
+`replicationAudience` (`.everyone` or `.owner`; `Replicated.audience(ofComponent:)` reads it).
+Nothing filters on it yet, every client receives every listed component; it marks what interest
+management must send only to the owning client. `Attributes` (a player's full stat sheet and
+modifiers) is `.owner`, `VisibleStats` (health and power others see) `.everyone`; see
+[Gameplay.md](Gameplay.md).
 
 Not done yet: sibling order in replicated hierarchies, client input in editor network play
 and GameRunner clients (they only display; a game sends its own input commands),
@@ -671,15 +708,28 @@ registered with `messages.register(Chat.self)`.
   random payloads, mutated and truncated valid messages, random chunk frames) plus 50,000 random
   decodes: no trap, 4,021 accepted by chance, 72,651 malformed / 18,415 unknown / 8 oversized on the
   server, and the connection still works after (1.4 s in a debug build).
-- Not done: the game module ABI has no hook for message handlers, so `GameRunner --server` and
-  editor network play don't create a `NetServerMessages` (a game builds its own server loop or
-  waits for the headless-server work); no Visual Script nodes for sending or handling messages;
+- Game modules register handlers with `GameModule.netMessages(protocolVersion:server:client:)`
+  (ABI 1.6): the dedicated server (`GameRunner --server`, exported servers; docs/Server.md) and
+  GameRunner clients create `NetServerMessages` / `NetClientMessages` with that version and pass
+  them to the module (`DedicatedServerTests.moduleRegisteredRequestIsHandledByTheHeadlessServer`).
+- Not done: editor network play doesn't create a `NetServerMessages` for the module; no Visual Script nodes for sending or handling messages;
   no auto-registration by scanning the game target (registration is one line per type); no
   per-message priority or a separate channel, so a big chunked message delays later messages
   (head-of-line blocking on the one reliable channel); no unreliable typed messages; no
   compression of large payloads; the version check is one number (no feature negotiation or
   schema hash, so forgetting to bump it after changing a message shows up as malformed
   messages); typed messages aren't in `net.stats` or the stats overlay.
+
+Abilities use them (EngineNet/Net/AbilityNet.swift, [Gameplay.md](Gameplay.md#networking)):
+`NetAbilityServer` handles `CastRequest` / `CastCancelRequest` and sends `CastReply`,
+`CastBarEvent`, `AuraEvent`, `CooldownEvent` and `CombatLogEvent`; `NetAbilityClient` predicts
+the cast start and global cooldown at the press and rolls back casts the server refuses.
+
+Inventories use them too (EngineNet/Net/InventoryNet.swift, [Gameplay.md](Gameplay.md#networking-1)):
+`NetInventoryServer` handles `InventoryRequest` (move, split, equip, unequip, destroy, use, sort,
+drop, loot; request numbers must increase, so replays are refused) and sends `InventoryReply` and,
+to the owner only, `InventoryUpdate` (changed slots or the whole inventory); `NetInventoryClient`
+keeps the mirror and predicts nothing.
 
 
 ## Phased plan (suggested cards)
