@@ -499,6 +499,36 @@ alone rendered clean) and not AO (they stayed with ao off) but the thin ears' ba
 poking out through the skull at a grazing angle, their downward faces dark; the rebuilt ears sit
 well inside the head, both checked with
 meshBuild.preview and the Mesh Builder tab (cage wireframe and point dots over the welded body).
+Stylized Human example (~47k triangles, 1.77 m, A-pose): welded half cages of rings for the shirt
+(a collar rim whose last rings turn in and run down inside), pants hips, head (10 half rings of 9)
+and hair (a shell following the head's rings out from a tilted hairline, its edge's inner ring
+tucked inside the skull, plus flattened pointed fringe / temple / sideburn clump cages); tube cages
+along paths for arms, sleeves, mitten hands + thumb, legs and sneakers, mirrored with weld false;
+sphere eyes (iris, pupil, glowing glint), ears and nose, capsule brows, a sweep smile. Fitted with
+meshBuild.compare to front + right silhouettes drawn by Scripts/make-human-reference.py (no CC0
+front + side turnaround of one figure turned up; see Projects/SampleGame/References/StylizedHuman):
+the first build scored a mean IoU of 0.91, the fitted one front 0.935 / right 0.926 (400 px
+tiles). What the fitting and the renders taught: a neck capsule
+sunk through the torso's top cap drew a jagged dark AO line round the collar in the Mesh Builder
+view (gone with a real collar opening); a hair shell's thick edge reads as a helmet with a dark
+underside lip, so keep the edge thin at the back; nape clumps laid over skin looked like claws
+(removed); levels 3 on head / torso / hair (86k triangles) looked the same as levels 2 (47k).
+Gaps found: mirrored `weld: false` cages warned "weld only matters with mirror; it is ignored"
+for every original and copy at import, because the expansion cleared `mirror` but not `weld`
+(fixed: MeshBuildExpansion drops a cage's weld with its mirror). meshBuild.preview / compare
+called right after the .meshbuild file was rewritten on disk (not through the tools) rendered the
+previous import while already reporting the new file's warnings (meshBuild.set avoids it). No
+ring / loft helper for cages: every cage here came from an external script turning rings into
+points, quads and caps; bands whose rings sit at one height (the hair's edge lip, the collar
+turned in) are easy to wind wrongly (the tool flips them, naming only face indices). compare: the
+"taller / shorter" column bands span separate pieces (side view: chest and face in one column), so
+a 1 cm nose / fringe difference read "25% taller … 0.141 m past the reference at the top"; one
+"14% taller at x 0.158–0.302" line on one side only of a symmetric model and reference stayed to
+the end (a pixel of centering?); on a thin 1.8 m figure the default tile is ~4.6 mm a pixel, so a
+one-pixel contour error costs ~5% IoU and the score flattens near 0.93 (a mean contour distance in
+mm would say more); no zoom / region option for the difference map (cropped with a stdlib PNG
+script). Viewport: ui.scroll zooms about the view's center, not the `point` given; meshBuild.set
+leaves a part selected, so the view shows its cage dots until an empty spot is clicked.
 Cages not done: no Chaikin crease rule, semi-sharp (non-infinite) corner sharpness, face-varying
 UVs or hole tags; limit normals at crease and boundary points are averaged face normals per
 sector (not OpenSubdiv's crease tangent masks), and points still smooth-ruled where the final
