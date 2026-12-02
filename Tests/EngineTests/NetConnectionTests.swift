@@ -30,14 +30,14 @@ import Testing
 
         init(conditions: LinkConditions, seed: UInt64 = 1, clients count: Int = 1) {
             network = LoopbackNetwork(conditions: conditions, seed: seed)
-            server = NetServer(world: World(), transport: network.makeEndpoint(), secret: 1234)
+            server = NetServer(world: World(), transport: network.makeEndpoint(), security: .insecureDevelopment, secret: 1234)
             for _ in 0..<count { addClient() }
         }
 
         @discardableResult
         func addClient() -> NetClient {
             let serverID = (server.transport as! LoopbackTransport).id
-            let client = NetClient(world: World(), transport: network.makeEndpoint(), server: serverID, salt: UInt64(clients.count + 1) * 77)
+            let client = NetClient(world: World(), transport: network.makeEndpoint(), server: serverID, security: .insecureDevelopment, salt: UInt64(clients.count + 1) * 77)
             clients.append(client)
             clientEvents.append([])
             return client
@@ -84,7 +84,7 @@ import Testing
     @Test func handshakeRejectsBadTokensAndDoesNotAmplify() {
         let network = LoopbackNetwork()
         let serverEnd = network.makeEndpoint()
-        let server = NetServer(world: World(), transport: serverEnd, secret: 42)
+        let server = NetServer(world: World(), transport: serverEnd, security: .insecureDevelopment, secret: 42)
         let attacker = network.makeEndpoint()
         var sent = 0
         func send(_ packet: [UInt8]) {
@@ -160,7 +160,7 @@ import Testing
 
     @Test func connectTimesOutWithoutAServer() {
         let network = LoopbackNetwork()
-        let client = NetClient(world: World(), transport: network.makeEndpoint(), server: PeerID(99))
+        let client = NetClient(world: World(), transport: network.makeEndpoint(), server: PeerID(99), security: .insecureDevelopment)
         client.connectTimeout = 1
         for _ in 0..<70 { client.update(dt: 1.0 / 60.0) }
         #expect(client.state == .disconnected(.connectTimedOut))
@@ -213,8 +213,8 @@ import Testing
     @Test func udpHandshakeAndMessages() throws {
         let serverSocket = try UDPTransport(port: 0)
         let clientSocket = try UDPTransport(port: 0)
-        let server = NetServer(world: World(), transport: serverSocket)
-        let client = NetClient(world: World(), transport: clientSocket, server: try clientSocket.peer(host: "127.0.0.1", port: serverSocket.port))
+        let server = NetServer(world: World(), transport: serverSocket, security: .insecureDevelopment)
+        let client = NetClient(world: World(), transport: clientSocket, server: try clientSocket.peer(host: "127.0.0.1", port: serverSocket.port), security: .insecureDevelopment)
         var serverMessages: [[UInt8]] = []
         var clientMessages: [[UInt8]] = []
         var sent = false

@@ -86,7 +86,7 @@ public final class EditorNetPlay {
         self.scene = scene
         network = LoopbackNetwork(conditions: conditions, seed: 671)
         serverEndpoint = network.makeEndpoint()
-        server = NetServer(world: session.world, transport: serverEndpoint, secret: 671)
+        server = NetServer(world: session.world, transport: serverEndpoint, security: .insecureDevelopment, secret: 671)
         server.maxClients = 64
         let world = session.world
         replicatesAll = replication == .all || (replication == .auto && world.count(of: Replicated.self) == 0)
@@ -103,7 +103,7 @@ public final class EditorNetPlay {
         if replicatesAll { Self.markReplicated(world) }
         world.propagateTransforms()
         let endpoint = network.makeEndpoint()
-        let net = NetClient(world: world, transport: endpoint, server: serverEndpoint.id, salt: UInt64(index) &* 0x9E37_79B9)
+        let net = NetClient(world: world, transport: endpoint, server: serverEndpoint.id, security: .insecureDevelopment, salt: UInt64(index) &* 0x9E37_79B9)
         let client = EditorNetClient(index: index, world: world, net: net, transport: endpoint, conditions: conditions)
         clients.append(client)
         return client

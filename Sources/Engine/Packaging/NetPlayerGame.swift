@@ -66,6 +66,9 @@ public final class NetPlayerGame: Game {
     public var bot = false
     /// Check a wss:// server's certificate (native only: browsers always do).
     public var verifyCertificate = true
+    /// The connect token for a server that requires them (`--token`, `?token=`); nil connects in
+    /// insecure development mode.
+    public var token: NetConnectToken?
 
     public private(set) var world: World!
     public private(set) var client: NetClient!
@@ -115,7 +118,8 @@ public final class NetPlayerGame: Game {
         if world.count(of: Replicated.self) == 0 { NetWorld.markReplicated(world) }
         self.world = world
         let (transport, serverPeer) = try server.clientTransport(verifyCertificate: verifyCertificate)
-        client = NetClient(world: world, transport: transport, server: serverPeer)
+        client = NetClient(world: world, transport: transport, server: serverPeer,
+                           security: token.map { .connectToken($0) } ?? .insecureDevelopment)
         // Three snapshots at a dedicated server's 20 Hz.
         client.interpolationDelay = 0.15
         let messages = NetClientMessages(client: client, protocolVersion: module.netProtocolVersion ?? 1)

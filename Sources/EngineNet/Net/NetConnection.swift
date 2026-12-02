@@ -1,7 +1,8 @@
 // Networking (card 662): the connection layer under `NetServer` / `NetClient`.
 //
-// Handshake (no server state and no reply bigger than the request until the client proved it
-// receives at its address):
+// Handshake in `.insecureDevelopment` mode (no server state and no reply bigger than the request
+// until the client proved it receives at its address). Servers with connect tokens use the
+// token handshake and encrypt every packet after it (NetSecurity.swift):
 //   client: connectRequest(salt), padded to `connectRequestSize`
 //   server: challenge(salt, token)       token = keyed hash of (peer, salt, time bucket)
 //   client: challengeResponse(salt, token), padded
@@ -59,8 +60,11 @@ public struct NetConnectionStats: Equatable, Sendable {
 
 enum NetPacket {
     static let magic: [UInt8] = [0x53, 0x4E] // "SN"
-    static let version: UInt8 = 3
+    static let version: UInt8 = 4
     static let headerSize = 4
+    /// Header and encryption overhead of the largest packet: what a sender subtracts from
+    /// `NetLimits.maxDatagramSize` (the same in both modes, so packets fit either way).
+    static let maxOverhead = headerSize + NetPacketCrypto.overhead
     /// Requests are padded to this size so the server's answers (challenge, denied) are never
     /// bigger than what an unverified address sent (no reflection amplification).
     static let connectRequestSize = 64
@@ -77,6 +81,19 @@ enum NetPacket {
         case disconnect = 7
         case snapshotFragment = 8
         case clientUpdate = 9
+        // Connect-token handshake (secure servers; see NetSecurity.swift).
+        case tokenRequest = 10
+        case tokenChallenge = 11
+        case tokenResponse = 12
+        case tokenDenied = 13
+
+        /// Kinds sent after the handshake (encrypted by secure connections).
+        var isConnected: Bool {
+            switch self {
+            case .accepted, .keepAlive, .disconnect, .snapshotFragment, .clientUpdate: true
+            default: false
+            }
+        }
     }
 
     static func make(_ kind: Kind, _ body: (inout ByteWriter) -> Void = { _ in }) -> [UInt8] {
@@ -105,7 +122,7 @@ enum NetPacket {
     static let fragmentHeaderSize = 6
     /// Room left for a connection header with a few reliable messages.
     static let connectionHeaderReserve = 96
-    static let maxFragmentPayload = NetLimits.maxDatagramSize - headerSize - connectionHeaderReserve - fragmentHeaderSize
+    static let maxFragmentPayload = NetLimits.maxDatagramSize - maxOverhead - connectionHeaderReserve - fragmentHeaderSize
 
     /// The keyed hash the challenge token is (not cryptographic: it only proves the client
     /// receives at its address; see docs/Networking.md, "Security").

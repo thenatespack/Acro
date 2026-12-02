@@ -26,8 +26,8 @@ import Testing
             world.addSystem("targeting") { $0.updateTargeting() }
         }
         let serverEnd = network.makeEndpoint(), clientEnd = network.makeEndpoint()
-        let server = NetServer(world: serverWorld, transport: serverEnd, secret: 4)
-        let client = NetClient(world: clientWorld, transport: clientEnd, server: serverEnd.id, salt: 8)
+        let server = NetServer(world: serverWorld, transport: serverEnd, security: .insecureDevelopment, secret: 4)
+        let client = NetClient(world: clientWorld, transport: clientEnd, server: serverEnd.id, security: .insecureDevelopment, salt: 8)
         let serverMessages = NetServerMessages(server: server, protocolVersion: 1)
         let clientMessages = NetClientMessages(client: client, protocolVersion: 1)
         let abilityServer = NetAbilityServer(messages: serverMessages, world: serverWorld)

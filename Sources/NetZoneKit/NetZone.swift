@@ -22,6 +22,21 @@ import EngineNet
 public enum NetZone {
     public static let defaultUDPPort: UInt16 = 7777
     public static let defaultWebSocketPort: UInt16 = 7778
+    /// The connect tokens' protocol id ("NETZONE1").
+    public static let protocolID: UInt64 = 0x3145_4E4F_5A54_454E
+
+    /// A connect token for the zone, minted with the servers' key. Development and checks only:
+    /// a real client gets its token from a login service and never holds the key.
+    public static func developmentToken(key: NetKey, serverAddress: String) throws -> NetConnectToken {
+        var generator = SystemRandomNumberGenerator()
+        return try NetConnectTokenIssuer(key: key, protocolID: protocolID)
+            .issue(clientID: generator.next(), serverAddresses: [serverAddress], validFor: 300)
+    }
+
+    /// Server security with the servers' key (nil: insecure development mode).
+    public static func serverSecurity(key: NetKey?) -> NetServerSecurity {
+        key.map { .connectTokens(NetConnectTokenValidator(key: $0, protocolID: protocolID)) } ?? .insecureDevelopment
+    }
     static let replicated = [Transform.componentName, Name.componentName]
 
     static func encode(x: Float, z: Float) -> [UInt8] {
@@ -48,8 +63,8 @@ public enum NetZone {
         /// Lines for a log ("#1 connected", ...).
         public var log: (String) -> Void = { _ in }
 
-        public init(transport: any NetTransport) {
-            server = NetServer(world: world, transport: transport)
+        public init(transport: any NetTransport, security: NetServerSecurity) {
+            server = NetServer(world: world, transport: transport, security: security)
         }
 
         public func update(time: Double) {
@@ -101,8 +116,8 @@ public enum NetZone {
         private var labelSent = false
         private let phase: Float
 
-        public init(transport: any NetTransport, server: PeerID, label: String) {
-            client = NetClient(world: world, transport: transport, server: server)
+        public init(transport: any NetTransport, server: PeerID, label: String, security: NetClientSecurity) {
+            client = NetClient(world: world, transport: transport, server: server, security: security)
             client.interpolationDelay = 0.1
             self.label = label
             var hash: UInt32 = 2_166_136_261

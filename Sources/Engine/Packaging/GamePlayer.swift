@@ -67,11 +67,15 @@ public enum GamePlayer {
         public var bot = false
         /// `--insecure`: accept a wss:// server's self-signed certificate (native only).
         public var insecure = false
+        /// `--token <hex>`: the connect token for a server that requires them (from the game's
+        /// login service; `NetConnectToken.hex`), else the `ACRO_CONNECT_TOKEN` environment variable.
+        /// Without one the client connects in insecure development mode.
+        public var token: String?
 
         public init() {}
 
         public static let usage = "Usage: <game> [--pack <file.pack>] [--scene <path>] [--backend metal|vulkan|null] [--size <w>x<h>] "
-            + "[--connect ws://host:7778 | wss://host:7778 | host:7777] [--offline] [--bot] [--insecure] [--version]"
+            + "[--connect ws://host:7778 | wss://host:7778 | host:7777] [--offline] [--bot] [--insecure] [--token <hex>] [--version]"
 
         /// Parses `arguments` (without the program name).
         public static func parse(_ arguments: [String]) throws -> Options {
@@ -94,6 +98,10 @@ public enum GamePlayer {
                 case "--offline": options.offline = true
                 case "--bot": options.bot = true
                 case "--insecure": options.insecure = true
+                case "--token":
+                    let text = try value(argument)
+                    guard (try? NetConnectToken(hex: text)) != nil else { throw GamePlayerError.badArguments("--token isn't a connect token (hex)") }
+                    options.token = text
                 case "--scene": options.scene = try value(argument)
                 case "--backend":
                     let name = try value(argument)
@@ -192,6 +200,9 @@ public enum GamePlayer {
             let client = NetPlayerGame(module: module, assets: assets, server: server, scene: options.scene)
             client.bot = options.bot
             client.verifyCertificate = !options.insecure
+            if let text = options.token ?? ProcessInfo.processInfo.environment["ACRO_CONNECT_TOKEN"], !text.isEmpty {
+                client.token = try NetConnectToken(hex: text)
+            }
             game = client
         } else {
             game = try makeGame(module: module, assets: assets, scene: options.scene)

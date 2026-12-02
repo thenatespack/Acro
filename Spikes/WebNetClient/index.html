@@ -16,7 +16,7 @@
   // Served from the PackageToJS output folder (index.js is its loader).
   import { init } from "./index.js";
   const params = new URLSearchParams(location.search);
-  globalThis.acro = { netURL: params.get("server") ?? `ws://${location.hostname}:7778/`, netLabel: params.get("label") ?? "web" };
+  globalThis.acro = { netURL: params.get("server") ?? `ws://${location.hostname}:7778/`, netLabel: params.get("label") ?? "web", netToken: params.get("token") ?? undefined };
   const out = document.getElementById("out");
   setInterval(() => { if (globalThis.acroNet) out.textContent = JSON.stringify(JSON.parse(globalThis.acroNet), null, 2); }, 250);
   init().catch((e) => console.error("[acro] start failed", e));

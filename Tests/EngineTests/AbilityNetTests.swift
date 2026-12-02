@@ -33,8 +33,8 @@ import Testing
             world.addSystem("abilities") { $0.updateAbilities() }
         }
         let serverEnd = network.makeEndpoint(), clientEnd = network.makeEndpoint()
-        let server = NetServer(world: serverWorld, transport: serverEnd, secret: 9)
-        let client = NetClient(world: clientWorld, transport: clientEnd, server: serverEnd.id, salt: 3)
+        let server = NetServer(world: serverWorld, transport: serverEnd, security: .insecureDevelopment, secret: 9)
+        let client = NetClient(world: clientWorld, transport: clientEnd, server: serverEnd.id, security: .insecureDevelopment, salt: 3)
         let serverMessages = NetServerMessages(server: server, protocolVersion: 1)
         let clientMessages = NetClientMessages(client: client, protocolVersion: 1)
         let abilityServer = NetAbilityServer(messages: serverMessages, world: serverWorld)

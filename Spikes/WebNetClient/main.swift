@@ -3,7 +3,10 @@
 // JavaScriptKit), walking its player in a circle and logging what it sees of the others, one
 // JSON object per console line prefixed "[acro]", also kept in `globalThis.acroNet`. The
 // server URL and label come from the page (`globalThis.acro.netURL`, `.netLabel`: index.html
-// takes them from ?server= and ?label=). check.mjs runs it in Playwright's Chromium next to a
+// takes them from ?server= and ?label=). With ?token= (hex, from `NetZone token`; a real client
+// gets it from a login service) it connects to a server that requires connect tokens, over wss://
+// (WebAssembly builds have no packet encryption, so TLS protects the packets); without it,
+// insecure development mode. check.mjs runs it in Playwright's Chromium next to a
 // native NetZone server and a native UDP client.
 //
 //   ENGINE_WASM=1 ~/.swiftly/bin/swift package --swift-sdk swift-6.4.2-RELEASE_wasm \
@@ -25,9 +28,10 @@ final class WebClient {
     var lastTime: Double?
     var nextReport = 0.5
 
-    init(url: String, label: String) throws {
+    init(url: String, label: String, token: NetConnectToken?) throws {
         transport = try WebSocketClientTransport(url: url)
-        zone = NetZone.Client(transport: transport, server: transport.server, label: label)
+        let security: NetClientSecurity = token.map { .connectToken($0) } ?? .insecureDevelopment
+        zone = NetZone.Client(transport: transport, server: transport.server, label: label, security: security)
     }
 
     func tick(now: Double) {
@@ -46,10 +50,11 @@ final class WebClient {
 let page = JSObject.global.acro.object
 let url = page?.netURL.string ?? "ws://localhost:\(NetZone.defaultWebSocketPort)/"
 let label = page?.netLabel.string ?? "web"
+let token = page?.netToken.string.flatMap { try? NetConnectToken(hex: $0) }
 var client: WebClient?
 do {
-    client = try WebClient(url: url, label: label)
-    log("{\"t\":\"start\",\"url\":\"\(url)\",\"label\":\"\(label)\"}")
+    client = try WebClient(url: url, label: label, token: token)
+    log("{\"t\":\"start\",\"url\":\"\(url)\",\"label\":\"\(label)\",\"token\":\(token != nil)}")
 } catch {
     log("{\"t\":\"error\",\"error\":\"\(error)\"}")
 }

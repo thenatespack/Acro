@@ -28,6 +28,8 @@ public final class WebSocketClientTransport: NetTransport {
     /// The server's peer id (pass it to `NetClient`).
     public let server = PeerID(1)
     public let url: WebSocketURL
+    /// wss:// is TLS (see `NetTransport.isChannelSecure`).
+    public func isChannelSecure(_ peer: PeerID) -> Bool { url.secure }
     public private(set) var state: State = .connecting
     /// Close the connection (code 4000, "timed out") when nothing arrived for this long once
     /// open; nil: never. (The browser has its own connect timeout.)

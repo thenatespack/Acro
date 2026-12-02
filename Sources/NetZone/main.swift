@@ -12,11 +12,23 @@ import NetZoneKit
 //       WebSocket over IPv4 and IPv6 loopback, each of which has to see the three others walk.
 //       Exits non-zero on a failure. Windows CI runs it.
 //   NetZone server [--udp 7777] [--ws 7778] [--host ::] [--cert chain.pem --key key.pem] [--duration s]
+//                  [--token-key hex | --insecure-dev]
 //       a zone server taking UDP clients and WebSocket clients (wss:// with --cert / --key).
+//       Clients need a connect token sealed with the 64-hex-digit --token-key (a random one is
+//       made and printed without it); --insecure-dev turns tokens and encryption off.
 //   NetZone client <udp://host:port | ws://host:port/ | wss://host:port/> [--label name]
-//                  [--duration s] [--expect n] [--insecure]
+//                  [--duration s] [--expect n] [--insecure] [--token-key hex | --insecure-dev]
 //       walks a player in a circle and prints what it sees once a second (one JSON line);
 //       with --expect, exits 0 once n other players were seen walking (1 after --duration).
+//       --token-key mints its own connect token (a development shortcut: real clients get one
+//       from a login service); --insecure turns off TLS certificate checks (wss://).
+//   NetZone token --token-key hex [--server url]
+//       prints a connect token (hex) for the server's key: what a login service would hand a
+//       client, for clients that can't mint one (the browser's has no cryptography).
+//   NetZone fuzz [--seconds s | --packets n] [--seed n]
+//       throws random and mutated packets at secure and insecure servers and clients
+//       (docs/Networking.md, "Fuzzing"); prints counts every 10 s, exits non-zero if a
+//       connection didn't survive. A crash is the failure it looks for.
 
 func log(_ line: String) {
     FileHandle.standardOutput.write(Data((line + "\n").utf8))
@@ -60,6 +72,17 @@ func run(duration: Double?, _ body: (_ time: Double, _ dt: Double) -> Bool) {
     }
 }
 
+/// --token-key hex, --insecure-dev, or (servers) a fresh random key.
+@MainActor func securityKey(server: Bool) -> NetKey? {
+    if flag("--insecure-dev") { return nil }
+    if let hex = option("--token-key") {
+        guard let key = NetKey(hex: hex) else { fail("--token-key needs 64 hex digits") }
+        return key
+    }
+    if server { return NetKey.random() }
+    fail("the client needs --token-key hex (the server's) or --insecure-dev")
+}
+
 @MainActor
 func makeClientTransport(_ url: String, insecure: Bool) throws -> (any NetTransport, PeerID) {
     if url.hasPrefix("udp://") {
@@ -79,6 +102,7 @@ func serve() throws {
     let wsPort = UInt16(option("--ws") ?? "\(NetZone.defaultWebSocketPort)") ?? NetZone.defaultWebSocketPort
     let cert = option("--cert"), key = option("--key")
     let duration = option("--duration").flatMap(Double.init)
+    let tokenKey = securityKey(server: true)
     let certificate: NetTLSCertificate?
     switch (cert, key) {
     case let (cert?, key?): certificate = NetTLSCertificate(certificateChainPath: cert, privateKeyPath: key)
@@ -87,8 +111,13 @@ func serve() throws {
     }
     let udp = try UDPTransport(host: host, port: udpPort)
     let web = try WebSocketServerTransport(host: host, port: wsPort, certificate: certificate)
-    let zone = NetZone.Server(transport: MultiTransport([udp, web]))
+    let zone = NetZone.Server(transport: MultiTransport([udp, web]), security: NetZone.serverSecurity(key: tokenKey))
     zone.log = { log("[server] \($0)") }
+    if let tokenKey {
+        log("NetZone server: connect tokens required, --token-key \(tokenKey.hex)")
+    } else {
+        log("NetZone server: INSECURE development mode (no connect tokens, no encryption)")
+    }
     log("NetZone server: UDP \(udp.localAddress), WebSocket \(web.isSecure ? "wss" : "ws")://\(web.localAddress)/")
     var nextReport = 1.0
     var failuresShown = 0
@@ -114,10 +143,13 @@ func client() throws {
     let label = option("--label") ?? "native"
     let duration = option("--duration").flatMap(Double.init) ?? 30
     let expect = option("--expect").flatMap(Int.init)
+    let tokenKey = securityKey(server: false)
     let insecure = flag("--insecure")
     guard let url = arguments.first else { fail("client needs a server URL (udp://host:port, ws://host:port/ or wss://...)") }
     let (transport, server) = try makeClientTransport(url, insecure: insecure)
-    let zone = NetZone.Client(transport: transport, server: server, label: label)
+    let security: NetClientSecurity = try tokenKey.map { .connectToken(try NetZone.developmentToken(key: $0, serverAddress: url)) }
+        ?? .insecureDevelopment
+    let zone = NetZone.Client(transport: transport, server: server, label: label, security: security)
     var nextReport = 1.0
     var passed = false
     run(duration: duration) { time, dt in
@@ -159,17 +191,21 @@ func check() throws -> Bool {
     let udp = try UDPTransport.dualStack()
     let web = try WebSocketServerTransport(host: udp.isIPv6 ? "::" : "0.0.0.0", port: 0)
     expect(udp.isIPv6, "UDP server socket is dual-stack (bound to \(udp.localAddress))")
-    let zone = NetZone.Server(transport: MultiTransport([udp, web]))
+    // With connect tokens: every packet after the handshake is encrypted, on both transports.
+    let tokenKey = NetKey.random()
+    let zone = NetZone.Server(transport: MultiTransport([udp, web]), security: NetZone.serverSecurity(key: tokenKey))
     zone.log = { log("  [server] \($0)") }
 
     var clients: [NetZone.Client] = []
     func addUDP(_ host: String, _ label: String) throws {
         let transport = try UDPTransport(host: host.contains(":") ? "::1" : "127.0.0.1")
-        clients.append(NetZone.Client(transport: transport, server: try transport.peer(host: host, port: udp.port), label: label))
+        clients.append(NetZone.Client(transport: transport, server: try transport.peer(host: host, port: udp.port), label: label,
+                                      security: .connectToken(try NetZone.developmentToken(key: tokenKey, serverAddress: "udp://\(host)"))))
     }
     func addWeb(_ url: String, _ label: String) throws {
         let transport = try WebSocketClientTransport(url: url)
-        clients.append(NetZone.Client(transport: transport, server: transport.server, label: label))
+        clients.append(NetZone.Client(transport: transport, server: transport.server, label: label,
+                                      security: .connectToken(try NetZone.developmentToken(key: tokenKey, serverAddress: url))))
     }
     try addUDP("127.0.0.1", "udp-ipv4")
     try addWeb("ws://127.0.0.1:\(web.port)/", "ws-ipv4")
@@ -190,6 +226,7 @@ func check() throws -> Bool {
         expect(client.movingOthers().count >= others, "\(client.label) saw \(client.movingOthers().count) of \(others) others walk")
     }
     expect(web.stats.upgraded >= 2, "WebSocket server upgraded \(web.stats.upgraded) connections")
+    expect(zone.server.clients.allSatisfy { zone.server.connectToken(of: $0) != nil }, "every client connected with a connect token (encrypted)")
     log("(\(String(format: "%.1f", seconds)) s)")
     return ok
 }
@@ -198,12 +235,28 @@ do {
     switch command {
     case "server": try MainActor.assumeIsolated { try serve() }
     case "client": try MainActor.assumeIsolated { try client() }
+    case "token":
+        guard let key = option("--token-key").flatMap({ NetKey(hex: $0) }) else { fail("token needs --token-key hex") }
+        let server = option("--server") ?? "any"
+        log(try NetZone.developmentToken(key: key, serverAddress: server).hex)
+    case "fuzz":
+        let seconds = option("--seconds").flatMap(Double.init)
+        let packets = option("--packets").flatMap(Int.init)
+        let seed = option("--seed").flatMap(UInt64.init) ?? UInt64(Date().timeIntervalSince1970)
+        let report = MainActor.assumeIsolated {
+            let fuzzer = NetDecoderFuzzer(seed: seed)
+            log("NetZone fuzz: seed \(seed)")
+            return fuzzer.run(packets: packets ?? (seconds == nil ? 1_000_000 : nil), seconds: seconds, reportEvery: 10) { log($0.summary) }
+        }
+        log("final: " + report.summary)
+        exit(report.healthy ? 0 : 1)
     case "check":
         let ok = try MainActor.assumeIsolated { try check() }
         log(ok ? "NetZone check passed" : "NetZone check FAILED")
         exit(ok ? 0 : 1)
     default:
-        log("usage: NetZone check | server [--udp port] [--ws port] [--host ::] [--cert pem --key pem] | client <url> [--label name] [--expect n]")
+        log("usage: NetZone check | server [--udp port] [--ws port] [--host ::] [--cert pem --key pem] [--token-key hex | --insecure-dev]"
+            + " | client <url> [--label name] [--expect n] [--token-key hex | --insecure-dev] | token --token-key hex [--server url] | fuzz [--seconds s | --packets n] [--seed n]")
     }
 } catch {
     fail("\(error)")

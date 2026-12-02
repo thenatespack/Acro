@@ -2020,10 +2020,8 @@ Verified: macOS (unit tests, `NetZone check`, the browser check with Playwright 
 - No permessage-deflate, no text messages.
 - New: the web client can't send pings (browsers don't expose them), so a half-open connection on the
   browser side is only found by its data idle timeout (45 s) or NetClient's own 5 s timeout.
-- New: a client the server denies (`serverFull`) closes its own WebSocket (NetClient gives up); the
-  server doesn't close it from its side (the deny is in the handshake code, left alone for the
-  encryption work), so a misbehaving client that never closes is only dropped by the 45 s idle
-  timeout if it also stops answering pings.
+- ~~A denied client (`serverFull`) isn't closed from the server's side~~ Fixed with the encryption
+  work: the server sends the denial, then a close frame (1013) (`droppedClientsGetACloseFrame`).
 - New: the stock web client (`NetPlayerGame`) is an avatar viewer: no camera follow, no client-side
   prediction, no reconnect, no in-game server picker or lobby; the project setting isn't in the
   editor's Settings window yet (Project.json or MCP `settings.setProject`).
@@ -2031,6 +2029,52 @@ Verified: macOS (unit tests, `NetZone check`, the browser check with Playwright 
   differ from the system keychain.
 - Safari / Firefox weren't run against the WebSocket server (Chromium only); the WebNetClient wasm
   builds release only (the debug link needs Foundation.Bundle, the known WebInputSmoke issue).
+
+### Encrypted, authenticated connections (ACRO_NEEDS item 3)
+
+Not a content builder (engine code: no asset, importer, MCP tool or editor tab), so the builder
+rule doesn't apply. EngineNet: `NetConnectToken`, `NetConnectTokenIssuer`, `NetConnectTokenValidator`,
+`NetKey`, `NetServerSecurity` / `NetClientSecurity` (`.insecureDevelopment` for local work),
+`NetSecurityStats`, `NetServer.handshakeRateLimit` / `connectToken(of:)`; NetZoneKit:
+`NetDecoderFuzzer`; `NetZone fuzz`, `Scripts/net-fuzz.sh`. Cryptography from swift-crypto. See
+docs/Networking.md, "Encrypted, authenticated connections" and "Fuzzing".
+
+Verified: macOS (`NetSecurityTests`, the existing net suites, `NetZone check` with tokens over UDP and
+WebSocket, two 30-minute release fuzz runs), Linux arm64 in Docker (`swift:6.4-noble`: builds with BoringSSL, `NetZone check`, 300k-packet fuzz), Chromium (the WebNetClient wasm over wss:// with a token from `NetZone token`; WasmPlayer 31.5 MB stripped, within budget). Gaps:
+- **No login service yet** (item 15): tokens come from `NetConnectTokenIssuer` in tests and
+  `NetZone`'s `--token-key` shortcut, where the client holds the servers' key, which a real client
+  must never do. Key distribution and rotation (several valid keys at once) aren't built: one
+  `NetKey` per validator.
+- **Tokens are opt-in on dedicated servers**: `DedicatedServer` (GameRunner `--server`, exported
+  servers) requires them only when a key is configured (`ACRO_TOKEN_KEY` / `--token-key`); without one
+  it runs insecure with a `server.insecure` warning (no login service yet). Clients take `--token` /
+  `ACRO_CONNECT_TOKEN` / `?token=`. The demo scenes and editor network play stay `.insecureDevelopment`
+  (in-process loopback).
+- **Windows not compiled here**: swift-crypto supports Windows (BoringSSL), but the first build is
+  Windows CI after push; it adds a BoringSSL compile (C, a few minutes cold) to Linux, Windows and
+  wasm builds and to their caches. The repo keeps no Package.resolved, so swift-crypto floats within
+  3.0..<6.0 (5.2.0 today).
+- **No packet encryption in WebAssembly**: swift-crypto builds for wasm but its resource bundles'
+  accessors import Foundation, which relinks ICU (WasmPlayer 73.4 MB stripped instead of ~30), so wasm
+  builds leave it out; browsers reach secure servers only over wss:// (TLS + token) and can't issue or
+  validate tokens. A WebCrypto-backed path (async) or an upstream swift-crypto change (no resources
+  on WASI) would lift that.
+- Token checks use the server's wall clock (unix seconds): servers need NTP; expiry is checked
+  only at connect (a connected client stays after its token expires, as in netcode.io).
+- One connection per token client id per server, but not across servers (no shared state), and a
+  token can be used again until it expires (a stolen token connects until then; tokens are short
+  lived, 45 s by default, and sent only over HTTPS).
+- Rate limiting is per `PeerID` (IP and port for UDP, per connection for WebSocket), not per IP or
+  subnet, and there is no global cap on token decryptions per second (each is one ChaCha20-Poly1305
+  over 640 bytes); the transports' own tables (the UDP address table, WebSocket connections) are
+  still unbounded / capped separately.
+- No re-keying: a session's 64-bit sequence never wraps in practice, but very long sessions use one
+  key. The 256-packet replay window drops packets reordered by more than that.
+- Fuzzing covers the packet decoders through live endpoints and the token decoder; it is
+  mutation-based (no coverage guidance like libFuzzer), and the snapshot decoder is reached only
+  through insecure pairs (packets behind the encryption can't be reached by mutation).
+- The encrypted-transport alternatives in the research notes (QUIC / MsQuic, DTLS) and WebTransport
+  are still not built; browsers use WebSocket over TLS.
 
 ### Stats, attributes and modifiers (`Attributes`, ACRO_NEEDS item 7)
 
