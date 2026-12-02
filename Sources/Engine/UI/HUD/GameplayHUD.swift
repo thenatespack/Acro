@@ -66,6 +66,8 @@ public final class GameplayHUD {
     /// pressing it casts the slot. The game UI layer hands over its `keybinds`; nil: no labels
     /// from bindings (a layout's `keybinds` text shows) and only clicks cast.
     public var keybinds: Keybinds?
+    /// The minimap and world map values, pings and the live top-down view (GameplayHUD+Map.swift).
+    public let map = GameplayHUDMap()
     /// The screen size in points nameplates are projected to (the attached layer's size when it has one).
     public var screenSize = Vec2(1280, 720)
 
@@ -84,6 +86,15 @@ public final class GameplayHUD {
     /// Layout files the window buttons open, by window ("bags", "character", "questLog",
     /// "vendor", "loot", "combatLog", "spellbook"); missing ones use the built-in presets.
     public var windowLayouts: [String: String] = [:]
+    /// Chat lines kept for the chat box (ACRO_NEEDS 28).
+    public var chatLines = 500
+    /// The client-side profanity filter for chat (a display option, off by default: nil).
+    public var profanityFilter: ChatProfanityFilter? { didSet { chatRows.removeAll(); lastChatID = 0 } }
+
+    // Chat (GameplayHUDChat.swift).
+    var chatRows: [JSONValue] = []
+    var lastChatID: UInt64 = 0
+    var chatRequests: [UInt32] = []
 
     /// Action bars 1…5, 12 slots each.
     public private(set) var actionBars: [[GameplayHUDSlot]] = Array(repeating: Array(repeating: GameplayHUDSlot(), count: 12),
@@ -134,6 +145,8 @@ public final class GameplayHUD {
     public static func register(_ client: NetGameplayClient?, for world: World) {
         registered = registered.filter { $0.value.world != nil }
         registered[ObjectIdentifier(world)] = WeakClient(world: world, client: client)
+        // A client's world reads its player's discovered map areas from the server (owner-only).
+        if client != nil { world.maps.isAuthority = false }
     }
 
     // MARK: Attaching
@@ -164,7 +177,7 @@ public final class GameplayHUD {
     }
 
     /// Every layout the HUD writes to.
-    private var targets: [UIBuildView] {
+    var targets: [UIBuildView] {
         (layer?.views ?? []) + views.compactMap(\.view)
     }
 
@@ -192,7 +205,7 @@ public final class GameplayHUD {
         return found
     }
 
-    private var owner: String { resolvedPlayer.flatMap { world.get(Inventory.self, for: $0)?.owner } ?? "" }
+    var owner: String { resolvedPlayer.flatMap { world.get(Inventory.self, for: $0)?.owner } ?? "" }
 
     // MARK: Update
 
@@ -286,7 +299,11 @@ public final class GameplayHUD {
             }
         }
         if wants("nameplates") { out["nameplates"] = nameplates(player: player) } else { nameplateStats = (0, 0) }
+        if wants("minimap") || wants("worldMap") {
+            map.write(into: &out, hud: self, player: player, minimap: wants("minimap"), worldMap: wants("worldMap"), time: clock)
+        }
         if wants("combatLog") { out["combatLog"] = .array(logRows) }
+        if wants("chat") || wants("chatNames") || wants("chatChannels") { chatValues(&out, player: player) }
         if wants("combatText") {
             combatTextRows.removeAll { clock - $0.time > HUDCombatText.lifetime * 1.5 }
             out["combatText"] = .array(combatTextRows.map(\.row))
@@ -425,7 +442,7 @@ public final class GameplayHUD {
         return .object(fields)
     }
 
-    private func groupMembers(_ player: Entity) -> [Entity] {
+    func groupMembers(_ player: Entity) -> [Entity] {
         guard let owner = world.get(Inventory.self, for: player)?.owner, !owner.isEmpty, let group = world.lootGroup(of: owner) else { return [] }
         var byOwner: [String: Entity] = [:]
         world.query(Inventory.self) { entity, inventory in
@@ -451,8 +468,10 @@ public final class GameplayHUD {
             default: "other"
             }
             let mine = player != nil && (entry.source == player || entry.target == player)
-            logRows.append(.object(["sequence": .int(Int64(entry.sequence)), "text": .string(world.combatLogText(entry)),
-                                    "kind": .string(entry.kind.rawValue), "category": .string(category), "mine": .bool(mine)]))
+            let logText = world.combatLogText(entry)
+            logRows.append(.object(["sequence": .int(Int64(entry.sequence)), "text": .string(logText),
+                                    "kind": .string(entry.kind.rawValue), "category": .string(category), "mine": .bool(mine),
+                                    "spans": combatLogSpans(entry, text: logText, category: category, player: player)]))
             // Cast bar feedback.
             if let source = entry.source {
                 switch entry.kind {
@@ -622,7 +641,10 @@ public final class GameplayHUD {
 
     /// Casts the slots whose keybind actions were pressed this frame (`keybinds` updates first).
     private func handleKeys() {
-        guard let keybinds, resolvedPlayer != nil else { return }
+        checkChatReplies()
+        guard let keybinds else { return }
+        handleChatKeys(keybinds)
+        guard resolvedPlayer != nil else { return }
         for id in keybinds.actionsPressed.sorted() {
             guard let (bar, slot) = Self.actionBarSlot(id) else { continue }
             pressSlot(bar: bar, slot - 1)
@@ -1072,6 +1094,8 @@ public final class GameplayHUD {
         case "toggleQuestLog": toggleWindow("questLog")
         case "toggleSpellbook": toggleWindow("spellbook")
         case "toggleCombatLog": toggleWindow("combatLog")
+        case "toggleMap": toggleWindow("map")
+        case "closeMap": closeWindow("map")
         case "closeBags": closeWindow("bags")
         case "closeCharacter": closeWindow("character")
         case "closeQuestLog": closeWindow("questLog")
@@ -1120,11 +1144,15 @@ public final class GameplayHUD {
 
     private func handleHUD(action: String, value: JSONValue) -> Bool {
         let type = value.text("type"), bind = value.text("bind")
+        if type == "chatBox" { return handleChat(action: action, value: value) }
+        if value.flag("shift"), action == UIBuildHUD.use, linkInChat(value) { return true }
         guard let player = resolvedPlayer else { return false }
         switch (type, action) {
         case ("actionBar", UIBuildHUD.use), ("actionBar", UIBuildHUD.alternate):
             guard let bar = Int(bind.dropFirst("actionBar".count)) else { return false }
             pressSlot(bar: bar, Int(value.number("index") ?? -1))
+        case ("minimap", _), ("worldMap", _):
+            return map.handle(action: action, value: value, hud: self, player: player)
         case ("unitFrame", _), ("unitGrid", _), ("nameplates", _):
             guard let unit = entity(value["entity"]) else { return true }
             if world.get(Health.self, for: unit)?.dead == true, world.get(Loot.self, for: unit) != nil, action == UIBuildHUD.alternate || type == "nameplates" {

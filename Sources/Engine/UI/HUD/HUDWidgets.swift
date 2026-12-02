@@ -31,6 +31,9 @@ enum HUDWidgets {
         case .dialog: HUDDialog(spec: spec, owner: owner)
         case .rollFrame: HUDRollFrame(spec: spec, owner: owner)
         case .keybindList: HUDKeybindList(spec: spec, owner: owner)
+        case .minimap: HUDMinimap(spec: spec, owner: owner)
+        case .worldMap: HUDWorldMap(spec: spec, owner: owner)
+        case .chatBox: HUDChatBox(spec: spec, owner: owner)
         default: HUDWidget(spec: spec, owner: owner)
         }
     }

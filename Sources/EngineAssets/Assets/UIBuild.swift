@@ -87,6 +87,20 @@ public enum UIBuildWidgetType: String, Codable, CaseIterable, Sendable {
     /// their two bindings, conflicts marked; focusable, so mouse, keyboard and gamepad all work.
     /// `KeybindSettings` (Engine) fills it and answers its events.
     case keybindList
+    /// The minimap (ACRO_NEEDS 30, an object: `minimap`): baked zone tiles (or a live top-down
+    /// view) around the player, rotating or north up, zoomable, with the player's arrow and
+    /// markers (party, quest givers and turn-ins by quest state, quest areas, vendors, flight
+    /// masters, gathering nodes, mobs), tracked markers clamped to the rim, tooltips, click to ping.
+    case minimap
+    /// The world map (ACRO_NEEDS 30, an object: `worldMap`): the zone map or the continent made of
+    /// zone maps, pannable and zoomable, with fog of war, quest areas, flight routes, place names,
+    /// the player and the party.
+    case worldMap
+    /// The chat window (ACRO_NEEDS 28): tabs with channel filters (`tableColumns`: title, key =
+    /// channels), colored lines with clickable names and item / quest / ability links, idle fade,
+    /// and the edit box (slash commands, history, name completion, links, IME). `variant`
+    /// "timestamps" shows times; "log" is a read-only log (the combat log window).
+    case chatBox
 
     /// Whether the player changes its value (slider, toggle, text field): it writes its bound key and sends its event.
     public var isInput: Bool { self == .slider || self == .toggle || self == .textField }
@@ -98,7 +112,7 @@ public enum UIBuildWidgetType: String, Codable, CaseIterable, Sendable {
     public var isHUD: Bool { Self.hudTypes.contains(self) }
     /// The MMO HUD widget types.
     public static let hudTypes: [UIBuildWidgetType] = [.actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list,
-                                                       .combatText, .nameplates, .dialog, .rollFrame]
+                                                       .combatText, .nameplates, .dialog, .rollFrame, .minimap, .worldMap, .chatBox]
 
     /// Whether children can hang from it.
     public var isContainer: Bool { self == .panel || self == .vstack || self == .hstack }
@@ -412,6 +426,8 @@ public struct UIBuildWidget: Codable, Equatable, Sendable {
     public var keybinds: String
     /// A list keeps its newest (last) row in view while scrolled to the end (a combat log).
     public var follow: Bool
+    /// A minimap's view: meters from its middle to its edge (0: 90); the world map's starting zoom (0: the whole zone).
+    public var mapRadius: Float
 
     // Bindings.
     /// The value key this widget shows: a bar's fill, a label's / button's text (unless the text has `{…}` placeholders), an image's path.
@@ -432,7 +448,8 @@ public struct UIBuildWidget: Codable, Equatable, Sendable {
                 show: UIBuildTransition? = nil, hide: UIBuildTransition? = nil, tween: Float = 0, navUp: String = "",
                 navDown: String = "", navLeft: String = "", navRight: String = "", slots: Int = 0, columns: Int = 0, cellSize: Float = 0,
                 filter: String = "", variant: String = "", maxBind: String = "", tableColumns: [UIBuildColumn] = [], keybinds: String = "",
-                follow: Bool = false) {
+                follow: Bool = false, mapRadius: Float = 0) {
+        self.mapRadius = mapRadius
         self.slots = slots
         self.columns = columns
         self.cellSize = cellSize
@@ -495,7 +512,7 @@ public struct UIBuildWidget: Codable, Equatable, Sendable {
         case id, type, parent, anchor, offset, width, height, grow, padding, spacing, align, justify, background, borderColor,
              cornerRadius, opacity, hidden, text, fontSize, color, textAlign, wrap, shadow, image, fit, value, max, kind, segments,
              trail, primary, event, bind, visibleWhen, min, step, on, toggleStyle, placeholder, maxLength, show, hide, tween,
-             navUp, navDown, navLeft, navRight, slots, columns, cellSize, filter, variant, maxBind, tableColumns, keybinds, follow
+             navUp, navDown, navLeft, navRight, slots, columns, cellSize, filter, variant, maxBind, tableColumns, keybinds, follow, mapRadius
     }
 
     /// Every key is optional.
@@ -524,7 +541,7 @@ public struct UIBuildWidget: Codable, Equatable, Sendable {
         try read(.navUp, &w.navUp); try read(.navDown, &w.navDown); try read(.navLeft, &w.navLeft); try read(.navRight, &w.navRight)
         try read(.slots, &w.slots); try read(.columns, &w.columns); try read(.cellSize, &w.cellSize); try read(.filter, &w.filter)
         try read(.variant, &w.variant); try read(.maxBind, &w.maxBind); try read(.tableColumns, &w.tableColumns)
-        try read(.keybinds, &w.keybinds); try read(.follow, &w.follow)
+        try read(.keybinds, &w.keybinds); try read(.follow, &w.follow); try read(.mapRadius, &w.mapRadius)
         self = w
     }
 
@@ -557,6 +574,7 @@ public struct UIBuildWidget: Codable, Equatable, Sendable {
         try write(.slots, slots, d.slots); try write(.columns, columns, d.columns); try write(.cellSize, cellSize, d.cellSize)
         try write(.filter, filter, d.filter); try write(.variant, variant, d.variant); try write(.maxBind, maxBind, d.maxBind)
         try write(.tableColumns, tableColumns, d.tableColumns); try write(.keybinds, keybinds, d.keybinds); try write(.follow, follow, d.follow)
+        try write(.mapRadius, mapRadius, d.mapRadius)
     }
 
     /// The event a press of this button (or a change of this input) sends.
@@ -570,6 +588,15 @@ public struct UIBuildWidget: Codable, Equatable, Sendable {
         let visible = visibleWhen.hasPrefix("!") ? String(visibleWhen.dropFirst()) : visibleWhen
         if !visible.isEmpty { keys.append(visible) }
         for key in UIBuild.placeholders(in: text) + UIBuild.placeholders(in: filter) where !keys.contains(key) { keys.append(key) }
+        if type == .chatBox, !variant.split(separator: " ").contains("log") {
+            // Name completion, numbered channels and the combat log tab.
+            var extra = ["chatNames", "chatChannels"]
+            let tabs = tableColumns.isEmpty ? UIBuildHUD.chatTabs : tableColumns
+            if tabs.contains(where: { $0.key.split(separator: ",").contains { $0.trimmingCharacters(in: .whitespaces) == "combat" } }) {
+                extra.append("combatLog")
+            }
+            for key in extra where !keys.contains(key) { keys.append(key) }
+        }
         return keys
     }
 }

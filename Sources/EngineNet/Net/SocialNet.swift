@@ -241,6 +241,13 @@ public final class NetSocialServer {
                 finish(context.client, request.request, .refused(.notAllowed, "not a client request"))
                 return
             }
+            if request.op == .roll {
+                // The node adds who is in range (the hub doesn't know positions).
+                let parts = request.text.split(separator: "-").compactMap { Int($0) }
+                let low = parts.count == 2 ? parts[0] : 1, high = parts.count == 2 ? parts[1] : parts.first ?? (request.value > 0 ? request.value : 100)
+                answer(node.roll(as: owner, low: low, high: high), request.request, context.client)
+                return
+            }
             let nodeRequest = node.request(request.op, as: owner, target: request.target, text: request.text, value: request.value, flag: request.flag,
                                            rank: request.rank)
             answer(nodeRequest, request.request, context.client)

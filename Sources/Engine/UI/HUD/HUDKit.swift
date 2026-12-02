@@ -216,7 +216,9 @@ class HUDWidget: Widget {
                 return true
             }
             if let cell = cell(at: e.position), cell.index == press.cell.index, cell.action == press.cell.action {
-                send(cell.action ?? (press.button == .right ? UIBuildHUD.alternate : UIBuildHUD.use), cell: cell)
+                // Shift: the HUD links the item, quest or ability in chat instead (ACRO_NEEDS 28).
+                send(cell.action ?? (press.button == .right ? UIBuildHUD.alternate : UIBuildHUD.use), cell: cell,
+                     extra: e.modifiers.contains(.shift) ? ["shift": .bool(true)] : [:])
             }
             return true
         default:

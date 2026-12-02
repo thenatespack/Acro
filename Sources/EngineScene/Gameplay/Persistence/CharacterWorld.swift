@@ -108,12 +108,16 @@ extension World {
         for (ability, left) in abilities.timers[entity]?.cooldowns ?? [:] where left >= state.persistentCooldown {
             record.cooldowns[ability] = now + Double(left)
         }
+        // Discovered map areas (fog of war, ACRO_NEEDS 30).
+        if let discovery = get(MapDiscovery.self, for: entity), discovery.zones.values.contains(where: { !$0.isEmpty }) {
+            record.values[MapDiscovery.recordKey] = discovery.recordText
+        }
         record.revision = state.tracked[entity]?.revision ?? 0
         record.savedAt = now
         return record
     }
 
-    /// Puts `record` on `entity`: position, base stats and reputation, pools, health, cooldowns.
+    /// Puts `record` on `entity`: position, base stats and reputation, pools, health, cooldowns, discovered map areas.
     public func applyCharacter(_ record: CharacterRecord, to entity: Entity) {
         guard isAlive(entity) else { return }
         if var t = get(Transform.self, for: entity) {
@@ -136,6 +140,10 @@ extension World {
         if let current = record.health, var health = get(Health.self, for: entity) {
             health.current = Swift.min(current, health.max)
             add(health, to: entity)
+        }
+        if let text = record.values[MapDiscovery.recordKey], var discovery = MapDiscovery(recordText: text) {
+            discovery.radius = get(MapDiscovery.self, for: entity)?.radius ?? 0
+            add(discovery, to: entity)
         }
         let now = characters.clock()
         for (ability, ready) in record.cooldowns where ready > now {
