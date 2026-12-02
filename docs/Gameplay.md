@@ -1068,6 +1068,31 @@ the area, or the boss leaving combat alive) resets it: boss reset home, adds rev
 spawners inside respawned, doors opened as they were. The boss dying **wins** it (doors open,
 `encounterWon`). `world.encounterStatus(_:)`, `resetEncounter(_:)`.
 
+### At server scale: the unit grid and sleep zones (ACRO_NEEDS 6)
+
+Nothing in the gameplay systems scans every unit any more. `World.unitGrid` (EngineScene,
+UnitGrid.swift) puts every entity with `Health` on a 16 m grid on the XZ plane, built at most
+once per stage run (on the first query: one build per server tick for every system below; a
+system called outside `world.update` builds it once per call), and `world.unitsNear(point,
+radius:, playersOnly:)` returns the units within reach, sorted by entity index. It is a superset
+(positions as built, `slack` 2 m further: units move during the stage), so callers check exact
+distances on live positions; a unit spawned or teleported during the stage is found from the
+next one. Its users: a mob's aggro check (`aggroCandidate`: players within the largest radius
+its aggro can have, or all units with `aggroOnNPCs`), social aggro by radius (`callForHelp`;
+a pack by `group` still walks every mob, once per pull), tab-targeting candidates, area abilities
+(`abilityTargets`: unit radius, ground, cone and line reach), a staying pet's target, a
+spawner's dynamic respawn (`playersNear`), encounter areas' players and the audience of say, yell
+and emote (`SocialNode.chat`). Group quest credit and loot were already walks over the group's members.
+
+**Behavior tree LOD** (`World.behaviorLOD`, `BehaviorLODSettings`): trees within `fullRadius`
+(60 m) of a player, or whose mob is fighting, fleeing, evading or has a threat table, tick at
+their own rate; up to `sleepRadius` (150 m) at `reducedRate` (2 Hz, still moving every frame);
+beyond, they sleep: no tick, no movement, out of crowd avoidance, until a player comes within
+`sleepRadius` or something pulls them. `world.behaviorLODStats` counts each level on the last run.
+Exported dedicated servers (`GameServer`) turn it on, and set `World.animationPoses = .gameplay`:
+animators advance (time, transitions, animation events) but only those with a `Hitbox` or
+`Hurtbox` on a bone are sampled and posed. The editor and games keep both off (`nil`, `.all`).
+
 ### Visual Script
 
 "On Mob Event" (config `kind`; outputs `kind`, `other`, `value`, `text`) on a mob, spawner or

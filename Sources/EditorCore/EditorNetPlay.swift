@@ -94,6 +94,8 @@ public final class EditorNetPlay {
     public var showsOverlay = true
     /// Seconds of network time (play time since `net.start`).
     public private(set) var time: Double = 0
+    /// Per-system and per-phase time per tick of the server (MCP `server.profile`).
+    public let profiler: ServerProfiler
     /// Clients whose interest-management viewpoint `net.relevance` set (the others follow the scene's camera).
     private var fixedViewpoints: Set<Int> = []
 
@@ -136,6 +138,7 @@ public final class EditorNetPlay {
         gameplay = configuration.services.isEmpty ? nil
             : NetGameplayServer(messages: messages, world: session.world, stores: .memory(), configuration: configuration)
         let world = session.world
+        profiler = ServerProfiler(world: world)
         replicatesAll = replication == .all || (replication == .auto && world.count(of: Replicated.self) == 0)
         if replicatesAll { Self.markReplicated(world) }
         for _ in 0..<count { addClient(conditions: conditions) }
@@ -249,6 +252,7 @@ public final class EditorNetPlay {
         if replicatesAll { Self.markReplicated(session.world) }
         followCamera()
         server.update(time: time)
+        profiler.record(net: server.lastTimings)
         for event in messages.update(time: time) {
             switch event {
             case .connected(let id): assignPlayer(to: id)
@@ -396,6 +400,7 @@ extension EditorSession {
     func endNetPlay(reason: String?) {
         guard let net = netPlay else { return }
         for client in net.clients { client.net.disconnect() }
+        world.systemTimer = nil  // the server profiler's
         netPlay = nil
         log.info("Network play ended" + (reason.map { " (\($0))" } ?? ""))
         changed()

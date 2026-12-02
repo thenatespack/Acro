@@ -995,8 +995,17 @@ final class BehaviorTicker {
         let age = state.clock - state.navPlannedAt
         let moved = state.navGoal.map { flatDistance($0, target) } ?? .infinity
         let stale = state.navPath.isEmpty || state.navAway != steering.away || (moved > max(nav.resolution, 0.5) && age >= 0.2) || age > 3
-        if stale {
-            guard let path = nav.navigationPath(from: here, to: target, partial: true), path.points.count >= 2 else { return nil }
+        // Time-sliced: replanning a path that still leads somewhere waits for a frame with
+        // requests left (`BehaviorLODSettings.pathRequestsPerFrame`); a first path never waits.
+        if stale, !state.navPath.isEmpty, state.navAway == steering.away, world.behaviorLODStats.pathRequestsLeft <= 0 {
+            world.behaviorLODStats.pathsDeferred += 1
+        } else if stale {
+            world.behaviorLODStats.pathRequestsLeft -= 1
+            let started = monotonicNanoseconds()
+            let found = nav.navigationPath(from: here, to: target, partial: true)
+            world.behaviorLODStats.pathQueries += 1
+            world.behaviorLODStats.pathMilliseconds += Double(monotonicNanoseconds() &- started) / 1e6
+            guard let path = found, path.points.count >= 2 else { return nil }
             state.navPath = path.points
             state.navSegments = path.segments
             state.navIndex = 1
@@ -1140,8 +1149,26 @@ extension World {
                 var obstacles: [CrowdAgent] = []
                 var obstacleEntities: [Entity] = []
                 var surface: (any NavigationSurface)?
+                // LOD (BehaviorLOD.swift): trees far from every player tick less or sleep.
+                let lod = world.behaviorLOD
+                let nearPlayers = lod.map { PlayerProximity(players: world.playerUnitPositions(), cellSize: max($0.sleepRadius, $0.fullRadius)) }
+                // Counts, and the path requests this run may make (BehaviorLODSettings.pathRequestsPerFrame).
+                world.behaviorLODStats = BehaviorLODStats()
+                world.behaviorLODStats.pathRequestsLeft = lod.map { $0.pathRequestsPerFrame > 0 ? $0.pathRequestsPerFrame : .max } ?? .max
                 for (entity, runner) in runners {
                     guard world.isAlive(entity) else { continue }
+                    var level = BehaviorLODLevel.full
+                    if let lod, let nearPlayers {
+                        let c = world.worldMatrix(of: entity).c3
+                        level = lod.level(distance: nearPlayers.nearestDistance(to: Vec3(c.x, c.y, c.z)), inFight: world.isInFightForLOD(entity))
+                        switch level {
+                        case .full: world.behaviorLODStats.full += 1
+                        case .reduced: world.behaviorLODStats.reduced += 1
+                        case .asleep: world.behaviorLODStats.asleep += 1
+                        }
+                        // Asleep: no tick, no movement, out of the crowd.
+                        if level == .asleep { continue }
+                    }
                     guard runner.isRunning, let tree = compiled(runner.tree) else {
                         if !runner.isRunning { world.modify(CharacterController.self, for: entity) { $0.moveVelocity = .zero } }
                         else if missing.insert(runner.tree).inserted {
@@ -1166,8 +1193,10 @@ extension World {
                     state.clock += Double(frameDt)
                     let ticker = BehaviorTicker(world: world, entity: entity, compiled: tree.compiled, runner: runner, state: state,
                                                 physics: physics(), names: lookup)
-                    let rate = tree.compiled.tree.tickRate
+                    var rate = tree.compiled.tree.tickRate
+                    if level == .reduced, let lod, lod.reducedRate > 0 { rate = rate > 0 ? min(rate, lod.reducedRate) : lod.reducedRate }
                     if state.lastTick < 0 || rate <= 0 || state.clock - state.lastTick >= 1 / rate - 1e-9 {
+                        world.behaviorLODStats.ticked += 1
                         ticker.dt = state.lastTick < 0 ? Double(frameDt) : state.clock - state.lastTick
                         ticker.state.lastTick = state.clock
                         if let status = ticker.tickRoot(), status != .running, let root = tree.compiled.root {

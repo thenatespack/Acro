@@ -173,8 +173,11 @@ public final class NetAbilityServer {
         if result.succeeded { accepted += 1 } else { refused += 1 }
         context.reply(CastReply(request: request.request, accepted: result.succeeded, failure: result.failure?.rawValue ?? "", message: result.message,
                                 castID: UInt32(clamping: result.castID), castTime: result.castTime, gcd: result.gcd, gcdCategory: result.gcdCategory))
-        // Send the events of this cast now, so a cast bar's start isn't a frame late.
-        update()
+        // Send the events of a cast with a cast bar now, so its start isn't a frame late. An
+        // instant cast's lines wait for `update()` (the same tick): flushing per request cost
+        // every client a relevance check per line per cast, 50 ms when 100 casts landed in
+        // one tick (ACRO_NEEDS 6).
+        if result.succeeded, result.castTime > 0 { update() }
     }
 
     private func id(_ entity: Entity?) -> EntityID? {

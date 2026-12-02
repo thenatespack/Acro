@@ -320,15 +320,9 @@ extension World {
 
     /// The living players within `radius` of `point`.
     public func playersNear(_ point: Vec3, radius: Float) -> Int {
-        var n = 0
-        query(Health.self) { entity, health in
-            guard !health.dead, length(abilityPosition(entity) - point) <= radius else { return }
-            n += 1
-        }
-        guard n > 0 else { return 0 }
         var players = 0
-        query(Health.self) { entity, health in
-            guard !health.dead, length(abilityPosition(entity) - point) <= radius else { return }
+        for entity in unitsNear(point, radius: radius) {
+            guard let health = get(Health.self, for: entity), !health.dead, length(abilityPosition(entity) - point) <= radius else { continue }
             if isPlayerUnit(entity) { players += 1 }
         }
         return players

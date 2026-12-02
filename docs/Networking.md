@@ -665,7 +665,53 @@ The bandwidth is the budget's: a hub client has ~350 entities in view, far more 
 wait for a later snapshot, nearest and longest-waiting first. Server time is the whole `NetServer.update` (receive, capture, interest management,
 300 deltas, encoding) on one core, over the 50 ms of a 20 Hz tick: the per-client work (about
 1.3 µs per client-entity pair, mostly dictionary hashing of `EntityID`s) is independent per
-client and is the place for item 6's job system.
+client. Item 6 put it on the job system (below).
+
+### On the job system (ACRO_NEEDS item 6)
+
+`NetServer.sendSnapshot` now runs in four phases (`NetServer.lastTimings`, `NetServerTimings`;
+the server profiler reports them, docs/Server.md "Profiling"):
+
+1. **capture** (main thread): the replicated state, once for everyone, as before.
+2. **relevance**: each client's viewpoint and `relevantTo` entities are looked up on the main
+   thread, the grid and radius view of every client is found on the job system
+   (`NetServer.jobs`, `JobSystem.shared` by default: `ENGINE_JOB_THREADS` sizes it), then the
+   game's hooks (phasing, `isVisible`) run on the main thread.
+3. **encode** (job system, one client per job): own entities and parents, spawns and despawns,
+   owner-only filtering, distance bands, the delta, the priority accumulator under the budget,
+   encoding and compression. Each job touches only its client's state.
+4. **send** (main thread, in client order): fragments to the transport, statistics, relevance
+   observers.
+
+So the bytes every client gets don't depend on the thread count
+(`ServerScaleTests.snapshotsAreTheSameForAnyThreadCount` compares 1 and 4 threads;
+`NetRelevanceBenchmark` now gives its entities ids from its seed, so a run is repeatable: with
+random ids, ties sorted differently and runs differed by a few tenths of a kbit/s).
+
+The per-pair cost went down too: `EntityID` hashes through a 64-bit mixer instead of SipHash
+(`_rawHashValue(seed:)`; every `[EntityID: …]` in the engine benefits) and the budget's size
+estimates measure Transform deltas without building them (`transformDeltaSize`; the quantized
+transform no longer allocates its position).
+
+Measured (`NetZone relevance`, 300 clients and 2,000 NPCs, 15 s, M5 Mac, load 3-4 from other
+agents' builds; bytes per client identical in every run: 45.6 kbit/s mean, 52.9 max):
+
+| `NetServer.update` per tick | mean | p95 | capture | relevance | encode |
+|---|---|---|---|---|---|
+| Before (one thread) | 63.8 ms | 70.5 ms | | | |
+| 1 thread (`ENGINE_JOB_THREADS=1`) | 43.3 ms | 48.7 ms | 5.9 | 1.3 | 35.6 |
+| 2 threads | 29.1 ms | 31.4 ms | 5.7 | 1.0 | 21.8 |
+| 10 threads (all) | 14.8 ms | 15.7 ms | 6.0 | 0.6 | 7.7 |
+| Linux container, `docker run --cpus=2`, 2 threads | 41.7 ms | 53.8 ms | 8.3 | 1.3 | 31.3 |
+| Linux container pinned to 2 CPUs (`--cpuset-cpus=0,1`), 2 threads | 42.9 ms | 63.6 ms | 8.7 | 1.5 | 31.8 |
+
+The container runs the 300 client worlds in the same process and on the same two CPUs (they
+decode and apply every snapshot between server ticks), so its numbers are pessimistic for the
+server; still, its p95 is over the 50 ms tick, so 300 clients and 2,000 NPCs on 2 vCPUs is
+borderline (the zone target, 150 / 800, has room: docs/Server.md "Zone scale"). Two
+threads don't halve the encode phase (21.8 of 35.6 ms): the main thread drains its share of the
+loop and waits for the slowest batch, and hub clients cost far more than the rest. The serial
+capture (6 ms) is now the next target.
 
 Tests (`NetRelevanceTests`): spawn and despawn by distance under 10% loss with hysteresis;
 owner-only components with and without relevance, a pet's owner moving; always-relevant entities,
@@ -677,7 +723,7 @@ owner-only leak. The full run: `ACRO_NET_BENCH_FULL=1 swift test -c release --fi
 NetRelevanceTests/fullBenchmark` or `swift run -c release NetZone relevance`.
 
 Not done: relevance is by distance only (no line of sight, no frustum, no per-team visibility);
-the grid is rebuilt every snapshot and is 2D (tall dungeons stack in one cell); the per-client work runs on one thread; per-field filtering is per component
+the grid is rebuilt every snapshot and is 2D (tall dungeons stack in one cell); the capture is still serial (a third to a half of the tick on two threads, see "On the job system"); per-field filtering is per component
 (split a component to hide some of its fields, as `Attributes` / `VisibleStats` do); the update
 bands are global (no per-entity rate); clients with a copy of the scene despawn the scene
 entities the server doesn't send them and get them back as plain replicated entities (only the

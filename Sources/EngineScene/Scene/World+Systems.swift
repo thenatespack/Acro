@@ -129,7 +129,7 @@ extension World {
     /// dt is multiplied by `scale` (0: frozen) on top of `timeScale` until then. A longer stop
     /// already running wins; the slower scale wins.
     public func hitStop(_ seconds: Double, scale: Double = 0) {
-        guard seconds > 0, seconds.isFinite else { return }
+        guard allowsHitStop, seconds > 0, seconds.isFinite else { return }
         hitStopScale = hitStopRemaining > 0 ? min(hitStopScale, max(scale, 0)) : max(scale, 0)
         hitStopRemaining = max(hitStopRemaining, seconds)
     }
@@ -146,11 +146,58 @@ extension World {
         // Iterate a snapshot: systems may add or remove systems.
         let profiling = Profiler.isEnabled
         if profiling { Profiler.begin("stage \(stage)") }
+        let timer = systemTimer
+        let outer = stageRun
+        stageRuns &+= 1
+        stageRun = stageRuns
+        defer { stageRun = outer }
         for system in systems[stage.rawValue] {
             if profiling { Profiler.begin(system.name) }
-            system.run(self)
+            if let timer {
+                let started = monotonicNanoseconds()
+                system.run(self)
+                timer.record(system.name, nanoseconds: monotonicNanoseconds() &- started)
+            } else {
+                system.run(self)
+            }
             if profiling { Profiler.end() }
         }
         if profiling { Profiler.end() }
+    }
+}
+
+/// Adds up the time each system took (`World.systemTimer`); a reader (the server profiler)
+/// takes the totals once per tick with `take()`. Fixed steps that run more than once in a
+/// frame add up.
+public final class WorldSystemTimer {
+    private var names: [String] = []
+    private var nanoseconds: [UInt64] = []
+    private var runs: [Int] = []
+    private var index: [String: Int] = [:]
+
+    public init() {}
+
+    public func record(_ name: String, nanoseconds ns: UInt64) {
+        if let i = index[name] {
+            nanoseconds[i] &+= ns
+            runs[i] += 1
+        } else {
+            index[name] = names.count
+            names.append(name)
+            nanoseconds.append(ns)
+            runs.append(1)
+        }
+    }
+
+    /// The systems that ran since the last call (name, total nanoseconds), in first-run order,
+    /// and starts over.
+    public func take() -> [(name: String, nanoseconds: UInt64)] {
+        var out: [(name: String, nanoseconds: UInt64)] = []
+        for i in names.indices where runs[i] > 0 {
+            out.append((names[i], nanoseconds[i]))
+            nanoseconds[i] = 0
+            runs[i] = 0
+        }
+        return out
     }
 }
