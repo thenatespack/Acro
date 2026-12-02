@@ -2657,6 +2657,33 @@ Not done:
   the system's trust roots only (no private CA, no client certificates). The audit table grows
   forever. No Editor UI for the database (the commands are GameRunner's and the exported server's).
 
+### Accounts, login and character select (`AcroAuth`, `AcroLoginClient`, ACRO_NEEDS item 15)
+
+docs/Accounts.md. `AcroLoginServer` (a separate process: AcroAuth + EngineDB + swift-crypto + NIO) serves
+an HTTPS JSON API over `AccountService`: Argon2id passwords (vendored reference C, `CArgon2`), hashed
+opaque session tokens with rotating refresh tokens (reuse revokes), optional verification
+(`AccountMailer`, log-only default), address rate limits and account lockouts, bans (account, address,
+network; expiry, reason), realms (polled `/healthz` or signed heartbeats), characters (per-realm unique
+names), and connect tokens on select carrying `NetTokenIdentity`; DedicatedServer uses its owner key.
+Clients: `AcroLoginClient` (URLSession / sockets + NetTLS / fetch), `AcroLoginGame` screens,
+`--login` / `?login=`, the refresh token remembered per device. Tests: `AcroAuthTests` (needs
+`ACRO_TEST_DATABASE_URL`), including the two-device end-to-end with a DedicatedServer restart between
+the devices; checked by hand with processes (AcroLoginServer, GameRunner server, two headless
+`--login` clients) and screenshots of the screens.
+
+Not done:
+- The web login screen wasn't run in a browser (Playwright): the wasm build compiles the screens and
+  the fetch transport, but no exported web build was driven against a service.
+- Rate limits are in memory per service process; lockouts and bans are shared through the database.
+- No password reset, email change, session list / log out everywhere, account deletion, 2FA, CAPTCHA
+  or breached-password check. Registration says when an email is taken (enumeration trade-off).
+- Realms are one address list each (no gateway, item 16), no login queue when full; game servers don't
+  send heartbeats themselves (the service polls `/healthz`, which must be reachable from it).
+- Deleting a character leaves its game rows (inventory, quests, record) under the old owner key.
+- No key rotation for the token key; `AcroLoginGame` has no character preview or realm screen of its
+  own, and the GameRunner debug overlay shows over it.
+- Native clients on Linux / Windows need the system's OpenSSL for https:// (NetTLS, as for wss://).
+
 ## Follow-ups
 
 Connections between builders: all of the 0.15.0 list is done in 0.16.0 (`.sprite` tile sets,

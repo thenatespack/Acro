@@ -150,6 +150,7 @@ engineSwiftSettings += wasmFoundationSettings
 // (SourcePackages/checkouts) put dependencies in a folder named "checkouts". See README "Building".
 let isDependencyCheckout = URL(fileURLWithPath: Context.packageDirectory).deletingLastPathComponent().lastPathComponent == "checkouts"
 let textureCodecCFlags: [CSetting] = isDependencyCheckout ? [] : [.unsafeFlags(["-O2"], .when(configuration: .debug))]
+let argon2CFlags: [CSetting] = isDependencyCheckout ? [] : [.unsafeFlags(["-O2"], .when(configuration: .debug))]
 let textureCodecCXXFlags: [CXXSetting] = isDependencyCheckout ? [] : [.unsafeFlags(["-O2"], .when(configuration: .debug))]
     // Newer MSVC STLs (14.52+) refuse any clang older than 22 with error STL1000; the clang in
     // Swift's Windows toolchain lags behind, and the STL headers astc-encoder uses work with it.
@@ -206,14 +207,34 @@ let databaseEnabled = false
 #else
 let databaseEnabled = !wasmBuild
 #endif
-let databasePackages: [Package.Dependency] = databaseEnabled ? [.package(url: "https://github.com/vapor/postgres-nio.git", from: "1.21.0")] : []
+let databasePackages: [Package.Dependency] = databaseEnabled ? [
+    .package(url: "https://github.com/vapor/postgres-nio.git", from: "1.21.0"),
+    // Already in the graph through postgres-nio; named here for the account service's HTTP server.
+    .package(url: "https://github.com/apple/swift-nio.git", from: "2.65.0"),
+    .package(url: "https://github.com/apple/swift-nio-ssl.git", from: "2.27.0"),
+] : []
 let databaseDependencies: [Target.Dependency] = databaseEnabled ? ["EngineDB"] : []
-let databaseProducts: [Product] = databaseEnabled ? [.library(name: "EngineDB", targets: ["EngineDB"])] : []
+let databaseProducts: [Product] = databaseEnabled ? [.library(name: "EngineDB", targets: ["EngineDB"]), .library(name: "AcroAuth", targets: ["AcroAuth"]),
+                                                      .executable(name: "AcroLoginServer", targets: ["AcroLoginServer"])] : []
 let databaseTargets: [Target] = databaseEnabled ? [
     .target(name: "EngineDB", dependencies: ["Engine", .product(name: "PostgresNIO", package: "postgres-nio")]),
     // The kill -9 chaos harness for the database stores (Scripts/db-chaos.sh).
     .executableTarget(name: "DBChaos", dependencies: ["EngineDB", "Engine"]),
     .testTarget(name: "EngineDBTests", dependencies: ["EngineDB", "Engine"]),
+    // The account service (docs/Accounts.md, ACRO_NEEDS 15): accounts, sessions, characters, bans,
+    // realms and connect tokens over an HTTPS JSON API. A separate server process
+    // (AcroLoginServer); never linked into the engine, game clients or web builds.
+    // Argon2id password hashing: the reference implementation (P-H-C/phc-winner-argon2 20190702,
+    // CC0 / Apache-2.0), vendored, portable C (ref.c, no SIMD), optimized in debug builds too.
+    .target(name: "CArgon2", exclude: ["LICENSE"], cSettings: [.headerSearchPath("src")] + argon2CFlags),
+    .target(name: "AcroAuth", dependencies: [
+        "EngineDB", "Engine", "CArgon2",
+        .product(name: "PostgresNIO", package: "postgres-nio"),
+        .product(name: "NIOCore", package: "swift-nio"), .product(name: "NIOPosix", package: "swift-nio"),
+        .product(name: "NIOHTTP1", package: "swift-nio"), .product(name: "NIOSSL", package: "swift-nio-ssl"),
+    ] + cryptoDependencies),
+    .executableTarget(name: "AcroLoginServer", dependencies: ["AcroAuth"]),
+    .testTarget(name: "AcroAuthTests", dependencies: ["AcroAuth", "EngineDB", "Engine", .product(name: "PostgresNIO", package: "postgres-nio")]),
 ] : []
 // CQuic: QUIC for the WebTransport server and native client (docs/Networking.md "WebTransport"),
 // a small C layer over ngtcp2 + ngtcp2_crypto_ossl loaded at run time (vendored headers only), so
