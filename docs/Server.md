@@ -16,6 +16,7 @@ What there is:
 | Server export (Linux x86_64 / arm64 in Docker, or macOS) with a Dockerfile | `Editor --build-server`, MCP `game.buildServer`, `GameServerExport` |
 | Running a module as a server without exporting | `GameRunner <module> [scene] --server` |
 | Test clients | `GameRunner <module> [scene] --connect host:port \| ws://host:7778 \| https://host:7779 --headless --bot` |
+| Bot clients by the hundred and load tests with a report | `AcroBots load \| swarm \| run`, `Scripts/load-test.sh` (see "Load testing") |
 | Game clients: exported players and web builds | `--connect`, the web page's `?server=wss://host:7778` or `?server=https://host:7779` (WebTransport), or the project's `runtime.network.serverURL` (`NetPlayerGame`) |
 
 ## Running one
@@ -847,8 +848,194 @@ that dies mid-handoff; the world service's locate, reconnect and dev token answe
 geometry; the transfer state round trip), `PostgresZoneTests` (the compare-and-set races and a
 rolled-back transaction in PostgreSQL, the bus with a spilled envelope).
 
+## Load testing (ACRO_NEEDS 34)
+
+Headless network bots, run by the hundred from one machine, against a dedicated server or a
+multi-zone world, with a report of the servers' tick time, bandwidth and errors.
+
+| Piece | Where |
+|---|---|
+| The bot: a real client without rendering (an empty client `World`, `NetZoneClient`, `NetGameplayClient`) | `Bot` (Sources/AcroBotKit/Bot.swift) |
+| How a bot gets in | `DirectAuthority` (tokens minted with the server's key, or insecure), `WorldServiceAuthority` (`/v1/dev/token`, `/v1/reconnect`), `LoginAuthority` (the account service: register, create, select) |
+| What it does, as data | `BotProfile` (JSON), `BotProfileMix` ("fighter:3,social:1") |
+| A playtest played over the network | `BotScript` (a profile's `script`) |
+| Many bots in one process | `BotSwarm`, `SwarmMetrics`, `SwarmSample` |
+| The runner and the report | `LoadTestRunner`, `LoadReport` (report.json / .md / .html) |
+| The server side: content made in code | `LoadTestWorld`, `LoadTestContent`; `GameRunner none --server --avatars --load-world` |
+| The executable | `AcroBots load \| swarm \| run \| profile` |
+| The script | `Scripts/load-test.sh` (PostgreSQL in Docker, a two-zone world or one server, 300 bots) |
+
+### Running one
+
+```sh
+# Everything on this machine (release build, Docker for PostgreSQL): 300 bots against a two-zone world.
+Scripts/load-test.sh                                    # BOTS=300 RAMP=60 HOLD=120; MODE=single for one server
+# By hand: a server with the load-test world, then the bots.
+swift build -c release --product GameRunner && swift build -c release --product AcroBots
+.build/release/GameRunner none --server --avatars --load-world --max-clients 400 --relevance 100 --bandwidth 6000
+.build/release/AcroBots load --bots 300 --ramp 60 --hold 120 --server 127.0.0.1:7777 --out loadtest/
+.build/release/AcroBots run --bots 20 --ramp 5 --hold 30 --server 127.0.0.1:7777     # one process, a summary at the end
+.build/release/AcroBots profile fighter                                               # a built-in profile as JSON
+```
+
+Targets: `--server host:7777` (with `--token-key` or `ACRO_TOKEN_KEY` the bots mint their own
+connect tokens with a `NetTokenIdentity`, as the login service would: development and load tests
+only), `--world-service http://host:9090` (a multi-zone world started with `--dev-tokens`: each bot
+asks for a token, connects to the zone owning its character and follows handoffs), `--login
+https://login.example.com [--password p]` (registers `<name>@bots.invalid`, makes the character,
+selects it; the login service must not require e-mail verification for them). `--protocol-version`
+is the game's typed-message protocol (1 for `GameRunner none`). Bots are `Botaaa`, `Botaab`, … with
+owner keys `character-100000`, … (`BotIdentity`).
+
+### The bots
+
+Each `Bot` holds an empty client `World` the server's replicated entities are applied to (no scene,
+no systems; `MeshRenderer`, `CharacterController`, `Skin` and `Animator` aren't decoded:
+`Bot.ignoredComponents`), keeps 24 snapshots of history instead of 64, and talks through the
+stock gameplay clients, so every request is the typed request a game client sends. It plays
+**activities** picked by weight when the last one ends:
+
+- `wander` (random points around where it logged in), `patrol` (the profile's points), `idle`;
+- `fight`: walk to a camp, select the nearest mob (`TargetRequest`), cast the profile's abilities
+  on their own timers and the global cooldown (`CastRequest`), then **loot** the kill (walk to the
+  corpse, `LootRequest.open`, take each item with `InventoryRequest.loot`, the money, close) and
+  **equip** gear from the bags (`InventoryRequest.equip`), destroying junk when the backpack fills;
+- `quest`: walk to the nearest giver, accept (`QuestRequest`), fight until it is ready, turn it in;
+- `crossZone`: walk across `crossZoneX` (the border of a two-zone world: handoffs).
+
+Beside them, **chat** at the profile's rates (say, whisper to another online bot, party, guild;
+each line carries its send time so receivers measure delivery), **groups** (invite a bot in view,
+accept or decline invites, leave now and then) and **guilds** (the first bot of each 25 founds one
+and invites the others, who accept). Dead players get up after 3 s in the load-test world.
+
+```json
+{
+  "name": "mixed",
+  "weights": {"wander": 1, "patrol": 0.5, "fight": 4, "quest": 2, "crossZone": 1, "idle": 0.5},
+  "chat": {"sayPerMinute": 1, "whisperPerMinute": 0.5, "groupPerMinute": 1, "guildPerMinute": 0.5},
+  "groupChance": 0.3, "acceptGroupChance": 0.9, "guildChance": 0.5, "lootChance": 0.9, "equipChance": 1,
+  "abilities": [{"key": "LoadTest/Bolt.ability", "every": 1.75}, {"key": "LoadTest/Nova.ability", "every": 8.25, "area": true}],
+  "questID": "ltWolfCull", "questGiver": "Warden", "mobName": "Wolf", "gear": ["ltSword", "ltRing"], "junk": ["ltPelt"],
+  "speed": 6, "wanderRadius": 40, "patrol": [[-40, 0], [40, 0]], "crossZoneX": [-150, 150],
+  "thinkInterval": 0.25, "activityTimeout": 60
+}
+```
+
+Missing keys keep these defaults (the load-test world's names); a game's own world needs its
+ability keys, quest, giver and mob names. Built-ins: `mixed`, `fighter`, `social`, `explorer`, `idle`.
+
+**Playtests as bot scripts**: a profile with `"script": "walk.playtest.json"` (relative to the
+profile; `scriptRepeat`) plays the playtest's steps over the network instead of the activities:
+`frames` wait, `action` forward / back / left / right / jump (and w a s d, the arrows) and the
+gamepad's left stick move the avatar, `tool` steps that act as a network client in editor network
+play (`ability.cast`, `target.set`, `quest.state`, `inventory.equip`, `inventory.move`, `chat.send`,
+`group.state`) send the bot's typed requests, with `expect: {ok}` checked against the server's
+reply, `assert` checks entity existence and positions in the bot's client world. Editor-only
+`net.*` steps are skipped; other assertions are counted as skipped (`scriptFailures`).
+
+### Many per machine
+
+The networking clients are main-actor objects, so a swarm process runs its bots on its main thread
+in one 20 Hz loop (`--tick-rate`), and the runner starts one swarm per 40 bots, at most the cores
+less two (`--processes`). Per bot there is only its client world and connection state: histograms
+live once per process (`SwarmMetrics`), chat keeps 16 lines, components bots don't read are skipped
+before decoding (`NetClient.ignoredComponents`; that halved the bots' CPU). Each bot sends its
+frame's inputs and requests at once (`NetClient.flush()`), so a reply takes the server's tick plus
+one bot frame (~110-125 ms p50 at 20 Hz on both sides).
+
+### The runner and the report
+
+`AcroBots load` starts the swarms with one start time; bot i of n connects at `ramp × i / n`
+seconds, everyone stays `hold` seconds after the ramp, then logs off. Every `--sample` seconds (2)
+it polls each server's `/healthz` (the zone servers found through the world service's `/healthz`,
+or `--health` URLs; `--server host:port` polls `http://host:8080`) and, while loaded, `GET /profile`,
+and reads each swarm's sample line. `<out>/report.json` has everything (each server's samples:
+clients, players, tick mean / p95 / max of the last 200 ticks, tick rate, overruns, CPU, memory,
+bytes in and out, handoffs; the clients' samples: bots playing, bandwidth and snapshots per bot,
+RTT and cast-reply p95, errors, disconnects, refusals, the swarms' CPU and memory, their loop time);
+`report.md` the summary over the steady part (after the ramp): per server, then per bot, request
+latency per message type (cast, target, loot, inventory, quest, chat, social, connect: count,
+mean, p50, p95, p99, max, refused), chat delivery per channel, refusals by reason, gameplay counts,
+and **what limited it** (ticks over the 50 ms budget, overruns, bots that never played, a swarm
+loop falling behind, disconnects, errors); `report.html` the same with charts over time (inline
+SVG: tick p95 / max / mean per zone, clients, bandwidth, CPU, latency, errors, the load machine).
+
+### Measured: 300 bots on one Mac (2026-12-02)
+
+`Scripts/load-test.sh` (release build, M5 MacBook Air: 10 cores, 24 GB, load average 10-20 from
+other agents' builds at the time), two zones (west x < 0, east x ≥ 0, 1,000 m square), 24 camps of
+10 wolves, PostgreSQL 16 in Docker, 300 `mixed` bots in 8 processes, 60 s ramp, 120 s hold. Servers,
+bots and the database all on the one machine.
+
+| Zone | Peak players / connections | Tick mean | p95 mean / worst | max | Tick rate | CPU (one core = 100%) | Memory | Out | In | Handoffs out / in |
+|---|---|---|---|---|---|---|---|---|---|---|
+| east | 172 / 238 | 23.5 ms | 34.5 / 52.5 ms | 112.6 ms | 19.3 | 95% (max 119%) | 265 MB | 14.2 Mbit/s | 1.8 Mbit/s | 264 / 428 |
+| west | 179 / 246 | 28.4 ms | 44.0 / 68.9 ms | 113.3 ms | 19.6 | 117% (max 142%) | 294 MB | 13.1 Mbit/s | 2.2 Mbit/s | 428 / 264 |
+
+Phases (east, mean / p95 ms): simulation 2.5 / 3.7, receive 2.0 / 3.0, capture 2.5 / 3.7, relevance
+1.5 / 2.1, encode 4.9 / 7.1, send 3.8 / 5.3, other (typed messages, handoffs, the database, the bus)
+7.2 / 17.6. Connections include standby connections near the border and the neighbor's link.
+
+| Clients | |
+|---|---|
+| Bots playing | 300 of 300; 301 connects, 1 reconnect, 687 zone switches, 2 redirects |
+| Errors / disconnects | 0 errors; 1 disconnect (kicked by a zone server; the bot reconnected through the world service's `/v1/reconnect`) |
+| Per bot | 77.5 kbit/s down, 11.5 kbit/s up, 22.3 snapshots/s; RTT mean 65 ms, p95 82 ms |
+| Request latency p50 / p95 / max | cast 125 / 190 / 590 ms (3,724), target 125 / 190 / 594 (2,542), loot 125 / 190 / 594 (2,140), inventory 125 / 190 / 586, quest 125 / 190 / 259, chat 190 / 218 / 598, connect 288 / 381 / 704 |
+| Chat delivery mean / p95 | say 172 / 251 ms (733 sent, 15,176 heard), whisper 161 / 218 (400 / 364), party 168 / 240, guild 154 / 174 |
+| Gameplay | 1,908 kills, 780 loot windows, 182 items looted, 29 equipped, 193 quests accepted, 18 turned in, 146 groups joined, 58 deaths |
+| The load machine | the 8 swarms used 1.3 cores in all (0.44% of a core per bot) and 591 MB (1.9 MB per bot); loop p95 41 ms worst, 1 frame over 50 ms |
+
+The same with one dedicated server (`MODE=single`: all 300 on it, the database, 90 s hold): 300 of
+300 playing, 0 errors, 0 disconnects; tick mean 26.1 ms, p95 38.3 ms (worst 80.6 ms at the end of
+the ramp, 3 overruns), 19.4 ticks/s, CPU 132% of a core (max 169%), 392 MB, 19.2 Mbit/s out; per
+bot 63.7 kbit/s down, RTT p95 82 ms, every request p50 125 ms / p95 190 ms; the swarms 0.9 cores
+and 471 MB (0.30% and 1.5 MB per bot). Phases (mean / p95): simulation 6.6 / 15.4, capture 7.4 /
+17.4, encode 9.4 / 14.3, send 7.0 / 14.6, other 7.3 / 18.3 ms.
+
+Reports of both runs: docs/reports/load-test-2026-12-02/ (`world-300.*`, `single-300.md`).
+
+What limited it: **the zone servers' tick**, not the bots. Both zones held 20 Hz on average
+(19.3-19.6 measured) but their p95 crossed the 50 ms budget at the end of the ramp, when ~180
+players, their standbys and ~700 handoffs landed on each (east 52 ms, west 69 ms worst; 4 and 6
+overruns), and settled at 25-40 ms during the hold. Each zone server runs one main thread plus the
+job system for replication, on a machine where 600 bots' worth of the other zone, the bots, the
+database and other agents' compiles competed for the cores; "other" (typed messages, handoffs,
+store commits on the tick) is the biggest phase. The bots had headroom: by CPU and memory one load
+machine like this could run 1,500-2,000 bots (0.44% of a core and 1.9 MB each) if the servers were
+elsewhere.
+
+### The VPS run (the "done when")
+
+On the load machine (a Mac or Linux box), against zone servers and a world service on the VPS
+(`--dev-tokens` on the world service, its port 9090 and the zones' health ports reachable from the
+load machine; or a single server):
+
+```sh
+# On the VPS: the world (see "Multi-zone worlds"); serverCommand ends with
+#   "--max-clients", "350", "--bandwidth", "6000", "--load-world", "--load-camps", "24", "--load-map", "800"
+GameRunner world run --world world.json --dev-tokens --log-dir logs
+# On the load machine:
+swift build -c release --product AcroBots
+.build/release/AcroBots load --bots 300 --ramp 60 --hold 300 --world-service http://<vps>:9090 --out vps-300/ --label "300 bots, VPS"
+# Or one dedicated server on the VPS (ACRO_TOKEN_KEY shared with the load machine):
+#   VPS:  GameRunner none --server --avatars --load-world --max-clients 350 --relevance 100 --bandwidth 6000 --health-port 8080
+#   here: ACRO_TOKEN_KEY=<key> .build/release/AcroBots load --bots 300 --ramp 60 --hold 300 --server <vps>:7777 --health http://<vps>:8080 --out vps-300/
+```
+
+The zone addresses in the world file must be the VPS's public address (bots connect to what the
+world service hands out). `vps-300/report.html` has the tick time, bandwidth and errors.
+
 ## Not done yet
 
+- Load testing (see "Load testing"): bots of one process share one thread (the networking clients
+  are main-actor objects; the runner uses processes for cores, not the job system), and snapshot
+  decoding isn't shared between bots (each connection's deltas differ); bots don't predict, run no
+  physics, and walk straight lines (no navmesh); the standby connection's traffic near a border
+  isn't counted in the bots' bandwidth; the quest and social clients keep every reply by request
+  number (grows over very long runs); the login path (`--login`) needs accounts without e-mail
+  verification and wasn't run at 300; only UDP (no WebSocket / WebTransport bots); the 300-bot run
+  was on one Mac with the servers, not against a VPS.
 - Lobbies, matchmaking, invites, host migration, NAT punch-through and relays (the rest of 8B).
 - Multi-zone worlds: casts at a unit across the border aren't forwarded to its server (refused with
   `otherZone`); NPCs don't hand off (a mob stays its spawn zone's); the partner's cast bars and auras

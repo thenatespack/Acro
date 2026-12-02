@@ -236,6 +236,17 @@ let databaseTargets: [Target] = databaseEnabled ? [
     .executableTarget(name: "AcroLoginServer", dependencies: ["AcroAuth"]),
     .testTarget(name: "AcroAuthTests", dependencies: ["AcroAuth", "EngineDB", "Engine", .product(name: "PostgresNIO", package: "postgres-nio")]),
 ] : []
+// Bot clients and load testing (docs/Server.md "Load testing", ACRO_NEEDS 34): AcroBotKit (headless
+// network bots, the swarm, the load-test runner and its report, the server-side load-test world)
+// and the AcroBots executable. POSIX only (processes, sockets, the dedicated server), like EngineDB.
+let botsEnabled = databaseEnabled
+let botProducts: [Product] = botsEnabled ? [.executable(name: "AcroBots", targets: ["AcroBots"])] : []
+let botDependencies: [Target.Dependency] = botsEnabled ? ["AcroBotKit"] : []
+let botTargets: [Target] = botsEnabled ? [
+    .target(name: "AcroBotKit", dependencies: ["Engine", "EngineMCP"]),
+    .executableTarget(name: "AcroBots", dependencies: ["AcroBotKit", "Engine"]),
+    .testTarget(name: "AcroBotTests", dependencies: ["AcroBotKit", "Engine", "EngineMCP"]),
+] : []
 // CQuic: QUIC for the WebTransport server and native client (docs/Networking.md "WebTransport"),
 // a small C layer over ngtcp2 + ngtcp2_crypto_ossl loaded at run time (vendored headers only), so
 // nothing links them. Not in WebAssembly builds (browsers have WebTransport built in).
@@ -280,10 +291,10 @@ let package = Package(
         .executable(name: "Demo", targets: ["Demo"]),
         .executable(name: "Editor", targets: ["Editor"]),
         .executable(name: "GameRunner", targets: ["GameRunner"]),
-    ] + databaseProducts,
+    ] + databaseProducts + botProducts,
     dependencies: webPackages + cryptoPackages + databasePackages,
     // `as [Target]`: without it Swift 6.0's type checker gives up on this expression.
-    targets: vulkanTargets + databaseTargets + wasmSpikeTargets + wasmCheckTargets + netZoneTargets + wasiFoundationTargets + quicTargets + ([
+    targets: vulkanTargets + databaseTargets + botTargets + wasmSpikeTargets + wasmCheckTargets + netZoneTargets + wasiFoundationTargets + quicTargets + ([
         zlibModule,
         // Vendored stb_truetype (public domain): font parsing, kerning and SDF glyph rasterization.
         .target(name: "CStbTrueType"),
@@ -382,7 +393,7 @@ let package = Package(
         .target(name: "NetZoneKit", dependencies: ["EngineNet"] + wasiFoundationDependency, swiftSettings: wasmFoundationSettings,
                 linkerSettings: windowsLinkerSettings),
         // Runs a game module standalone: `swift run GameRunner SampleGame [scene.json]`.
-        .executableTarget(name: "GameRunner", dependencies: ["Engine"] + databaseDependencies, linkerSettings: windowsLinkerSettings + exportsSymbols),
+        .executableTarget(name: "GameRunner", dependencies: ["Engine"] + databaseDependencies + botDependencies, linkerSettings: windowsLinkerSettings + exportsSymbols),
         // A changed version of SampleGame for GameModuleTests' reload test (linked like it).
         .target(name: "GameModuleTestFixture", dependencies: ["Engine"], path: "Tests/GameModuleTestFixture"),
         // A game made of two targets for GameModuleReloadTests: the game target and a library target it uses.
