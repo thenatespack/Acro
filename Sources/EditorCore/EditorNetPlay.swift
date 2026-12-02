@@ -155,6 +155,7 @@ public final class EditorNetPlay {
         module?.registerClientMessages?(messages)
         let configuration = module?.gameplayClientConfiguration() ?? NetGameplayClient.Configuration()
         let gameplay = configuration.services.isEmpty ? nil : NetGameplayClient(messages: messages, world: world, configuration: configuration)
+        GameplayHUD.register(gameplay, for: world)
         let client = EditorNetClient(index: index, world: world, net: net, messages: messages, gameplay: gameplay, transport: endpoint,
                                      conditions: conditions)
         clients.append(client)
@@ -266,6 +267,20 @@ public final class EditorNetPlay {
             client.gameplay?.update()
             client.world.propagateTransforms()
         }
+        followHUD()
+    }
+
+    /// Points the game UI layer's gameplay HUD at the world the Game view shows: a client's
+    /// (its mirrors, acting through its `NetGameplayClient`) or the server's.
+    private func followHUD() {
+        guard let layer = session.world.gameUI, let hud = layer.gameplayHUD else { return }
+        let viewed = viewedClient.flatMap { client($0) }
+        let world = viewed?.world ?? session.world
+        guard hud.world !== world else { return }
+        let next = GameplayHUD(world: world, client: viewed?.gameplay)
+        next.input = hud.input
+        next.uiScale = hud.uiScale
+        layer.gameplayHUD = next
     }
 
     /// Gives every entity with a Transform and no `Replicated` one.

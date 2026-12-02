@@ -142,6 +142,12 @@ Lane: text and UI. Touches `EngineUI`, post-FX filters, input actions, and the U
   effects from Sound Builder tags, with options for size, background and speaker colors.
 - **Colorblind and contrast modes:** colorblind correction filters in post-FX, a high-contrast UI
   theme, and an editor check that simulates colorblindness in the Scene view.
+- **MMO HUD kit (ACRO_NEEDS 27): done.** Action bars, cast bars, unit frames, party and raid grids,
+  aura rows, item grids, virtualized lists and tables, floating combat text, nameplates, rich
+  tooltips, drag and drop between windows, dialogs and roll popups as `.ui` widget types bound by
+  the gameplay HUD (`GameplayHUD`, offline and through `NetGameplayClient`), a `uiScale` value, the
+  `mmoHud` default layout and its window presets. Still for this wave: the menu and settings kit,
+  remapping (item 29) and the rest above. See docs/Builders.md "MMO HUD kit" and Tools.md.
 
 ## Wave 6: cloth, combat depth and performance tools
 

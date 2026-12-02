@@ -169,6 +169,25 @@ public enum EditorIcons {
         "reflection-probe": #"<rect x="2" y="2" width="20" height="20" rx="2" stroke-dasharray="3 2"/><circle cx="12" cy="12" r="5.5"/><path d="M9.5 10a3 3 0 0 1 3-2.5"/>"#,
         // A box with a grid of probe points: IrradianceVolume.
         "irradiance-volume": #"<rect x="2" y="2" width="20" height="20" rx="2"/><circle cx="7" cy="7" r="1.5"/><circle cx="17" cy="7" r="1.5"/><circle cx="7" cy="17" r="1.5"/><circle cx="17" cy="17" r="1.5"/><circle cx="12" cy="12" r="1.5"/>"#,
+        // MMO HUD widgets of the UI Builder (UIBuildHUD.swift).
+        // Three square slots in a row, the middle one half swept: an action bar.
+        "hud-action-bar": #"<rect x="1.5" y="8" width="6" height="8" rx="1"/><rect x="9" y="8" width="6" height="8" rx="1"/><rect x="16.5" y="8" width="6" height="8" rx="1"/><path d="M12 8v4l3 0"/>"#,
+        // A long bar two-thirds full with a tick: a cast bar.
+        "hud-cast-bar": #"<rect x="2" y="8" width="20" height="8" rx="2"/><path d="M4 12h11"/><path d="M15 6v12"/>"#,
+        // A portrait circle beside two bars: a unit frame.
+        "hud-unit-frame": #"<circle cx="6" cy="12" r="4"/><rect x="12" y="8" width="10" height="4" rx="1"/><path d="M12 16h7"/>"#,
+        // A 2x3 grid of small frames each with a bar: party and raid frames.
+        "hud-unit-grid": #"<rect x="2" y="3" width="9" height="5" rx="1"/><rect x="13" y="3" width="9" height="5" rx="1"/><rect x="2" y="10" width="9" height="5" rx="1"/><rect x="13" y="10" width="9" height="5" rx="1"/><rect x="2" y="17" width="9" height="5" rx="1"/><rect x="13" y="17" width="9" height="5" rx="1"/>"#,
+        // Three small squares, one with a stack number dot, with timers under them: buffs and debuffs.
+        "hud-auras": #"<rect x="2" y="5" width="5.5" height="5.5" rx="1"/><rect x="9.25" y="5" width="5.5" height="5.5" rx="1"/><rect x="16.5" y="5" width="5.5" height="5.5" rx="1"/><path d="M3 15h3.5"/><path d="M10.25 15h3.5"/><path d="M17.5 15h3.5"/>"#,
+        // A table: a header row and three rows with two columns.
+        "hud-table": #"<rect x="2" y="3" width="20" height="18" rx="2"/><path d="M2 8h20"/><path d="M2 13h20"/><path d="M2 17h20"/><path d="M15 8v13"/>"#,
+        // A number rising with motion lines: floating combat text.
+        "hud-combat-text": #"<path d="M7 10V4"/><path d="m4.5 6.5 2.5-2.5 2.5 2.5"/><path d="M12 6h5l-3 4a3 3 0 1 1-2.5 4.5"/><path d="M4 20h16"/>"#,
+        // A name line over a bar over a head: a nameplate.
+        "hud-nameplate": #"<path d="M7 3h10"/><rect x="4" y="6" width="16" height="4" rx="1"/><circle cx="12" cy="16" r="3"/><path d="M7 22a5 5 0 0 1 10 0"/>"#,
+        // A window with a title bar and two buttons: a dialog.
+        "hud-dialog": #"<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20"/><rect x="11" y="14" width="4" height="3" rx="0.5"/><rect x="16" y="14" width="4" height="3" rx="0.5"/>"#,
         // A subdivided triangle: any other mesh (imported models, meshes games register).
         "mesh-custom": #"<path d="M12 3.5 21 19.5H3Z"/><path d="M7.5 11.5h9"/><path d="m7.5 11.5 4.5 8"/><path d="m16.5 11.5-4.5 8"/>"#,
     ]
