@@ -125,6 +125,9 @@ public enum EditorComponentCatalog {
         // Stats, modifiers and resource pools (Attributes.swift); VisibleStats is kept up to date by the system.
         register(Attributes.self) { Attributes(pools: [ResourcePool(name: "mana", regen: [ResourceRegen(amount: 5, when: .outOfCombat)])]) }
         register(VisibleStats.self) { VisibleStats() }
+        // Abilities (Gameplay/Abilities): a caster's spellbook, a summoned pet.
+        register(Caster.self) { Caster() }
+        register(Pet.self) { Pet() }
         ComponentRegistry.register(VisualScript.self)
         register(VisualScript.self) { VisualScript() }
         // Visual scripts list component fields from the same defaults Add Component uses.

@@ -139,9 +139,12 @@ tabs.
 - **Weapons and projectiles:** a `.weapon` builder with fire modes, rate, recoil and spread
   patterns, hitscan or physics projectiles (using continuous collision), ammo, and
   VFX/sound/IK-aim hooks. Weapons are inventory items.
-- **Abilities and status effects:** abilities stored as data with costs, cooldowns, targeting and
-  effects, and buffs/debuffs with stacking rules and durations. Uses an `.ability` file and
-  tools, and works with replication.
+- **Abilities and status effects (done, ACRO_NEEDS 8):** `.ability` / `.aura` files with costs,
+  cooldowns, charges, GCD categories, cast times, channels, targeting, requirements, effects,
+  ranks and auras (stacking, refresh, dispel types, stat modifiers, crowd control with diminishing
+  returns); casting with cast bars, pushback, interrupts and movement cancelling; pets; a combat
+  log; server-authoritative with client prediction of the cast start and GCD; the Ability tab,
+  `ability.*` / `aura.*` tools and Visual Script nodes. See docs/Gameplay.md.
 - **Stats and resources (done, ACRO_NEEDS 7):** `Attributes` with stats from a stat table,
   modifiers by source (add, percent, multiply, override), derived stats by formula, resource pools
   with regen and spend / gain, `Health` from stats, replicated server-authoritatively (owner-only

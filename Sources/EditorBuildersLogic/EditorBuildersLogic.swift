@@ -5,7 +5,7 @@ import Foundation
 /// The builder tabs of this module: the Visual Script, Behavior Tree and Dialogue tabs (see EditorCore/EditorBuilders.swift).
 @MainActor
 package enum EditorBuildersLogic {
-    package static var modules: [EditorBuilderModule] { [visualScript, behaviorTree, dialogue] }
+    package static var modules: [EditorBuilderModule] { [visualScript, behaviorTree, dialogue, ability] }
 
     static let visualScriptAsset = EditorBuilderAsset(isFile: { $0.isVisualScriptFile($1) }, newTitle: "New Visual Script", newCommand: VScriptNewCommand.id,
                                              create: { $0.run(VScriptNewCommand.self, .init(folder: $1))?.asset },
@@ -99,8 +99,48 @@ package enum EditorBuildersLogic {
             })
         }
     }
-}
+    static let abilityAsset = EditorBuilderAsset(isFile: { $0.isAbilityFile($1) || $0.isAuraFile($1) }, newTitle: "New Ability",
+                                                 newCommand: AbilityNewCommand.id,
+                                                 create: { $0.run(AbilityNewCommand.self, .init(folder: $1))?.asset },
+                                                 open: { session, id in
+        if session.isAuraFile(id) {
+            session.run(AuraOpenCommand.self, .init(asset: AssetReference(id)))
+        } else {
+            session.run(AbilityOpenCommand.self, .init(asset: AssetReference(id)))
+        }
+    }, openCommand: AbilityOpenCommand.id)
 
+    static var ability: EditorBuilderModule {
+        EditorBuilderModule(panelID: EditorLayout.abilityBuilder, title: "Ability", minSize: Vec2(420, 240), commands: EditorAbilityCommands.all,
+                            asset: abilityAsset, inspector: { context in
+            let session = context.session, id = context.asset
+            guard session.isAbilityFile(id) || session.isAuraFile(id) else { return nil }
+            let open = Button("Open in Ability Builder", role: .primary, name: "openAbilityBuilder") { [unowned session] in
+                abilityAsset.open(session, id)
+            }
+            open.command = AbilityOpenCommand.id.rawValue
+            open.tooltip = "Edit this file in the Ability tab (or double-click it in the Assets panel)"
+            let text: String
+            if let ability = session.assets?.abilityContents(of: id) {
+                text = "\(ability.name.isEmpty ? "An ability" : ability.name): \(ability.summaryLine). Units cast it with world.cast(path, by:target:), ability.cast in play mode or the Cast Ability node."
+            } else if let aura = session.assets?.auraContents(of: id) {
+                text = "An aura: \(aura.summaryLine). Abilities apply it with an applyAura effect naming this file."
+            } else {
+                text = "This file doesn't import (see the Console)."
+            }
+            return [HStack(spacing: 6, [open, Spacer()]), context.note(text)]
+        }) { app in
+            let workspace = AbilityWorkspace(session: app.session)
+            return EditorBuilderTab(workspace: workspace, view: workspace.view, update: { [unowned workspace] _, _ in workspace.update() },
+                                    connect: { [unowned app, unowned workspace] in
+                app.session.onOpenAbility = { [unowned app, unowned workspace] id in
+                    guard workspace.open(id) else { return }
+                    app.showBuilderPanel(EditorLayout.abilityBuilder)
+                }
+            })
+        }
+    }
+}
 
 extension EditorApp {
     /// The Visual Script tab (VisualScriptWorkspace.swift).
@@ -109,6 +149,8 @@ extension EditorApp {
     public var behaviorWorkspace: BehaviorTreeWorkspace! { builderWorkspace(BehaviorTreeWorkspace.self) }
     /// The Dialogue tab (DialogueWorkspace.swift).
     public var dialogueWorkspace: DialogueWorkspace! { builderWorkspace(DialogueWorkspace.self) }
+    /// The Ability tab (AbilityWorkspace.swift).
+    public var abilityWorkspace: AbilityWorkspace! { builderWorkspace(AbilityWorkspace.self) }
 }
 
 extension AssetBrowserModel {
@@ -123,4 +165,8 @@ extension AssetBrowserModel {
     /// Creates a dialogue in the current folder (`dialogue.new`) and selects it.
     @discardableResult
     public func newDialogue() -> AssetID? { newBuilderAsset(EditorBuildersLogic.dialogueAsset) }
+
+    /// Creates an ability in the current folder (`ability.new`) and selects it.
+    @discardableResult
+    public func newAbility() -> AssetID? { newBuilderAsset(EditorBuildersLogic.abilityAsset) }
 }
