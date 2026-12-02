@@ -26,4 +26,13 @@ public protocol SceneRenderHost: AnyObject {
     var postProcessor: PostProcessor? { get }
     /// `projection` with this frame's sub-pixel jitter when a temporal upscaler is active.
     func jittered(_ projection: Mat4) -> Mat4
+    /// A frame counter while a temporal filter (TAAU, FSR 3) accumulates the scene, nil
+    /// without one. `SceneRenderer` turns its shadow filter's and contact shadows' per-pixel
+    /// noise with it, so the temporal filter averages the dither away; without one the noise
+    /// stays fixed to the screen, so still frames don't crawl.
+    var temporalNoiseFrame: Int? { get }
+}
+
+extension SceneRenderHost {
+    public var temporalNoiseFrame: Int? { nil }
 }

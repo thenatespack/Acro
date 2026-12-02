@@ -160,7 +160,9 @@ public struct DirectionalLight: Component, Codable, Equatable, Sendable {
         ["cascadeCount": FieldHints(range: 1...4, step: 1, tooltip: "Shadow cascades (nil: the render quality's)"),
          "cascadeSplitLambda": FieldHints(range: 0...1, step: 0.01, tooltip: "0: uniform cascade splits, 1: logarithmic"),
          "cascadeBlend": FieldHints(range: 0...0.5, step: 0.01, tooltip: "Fraction of each cascade blended into the next"),
-         "shadowNormalOffset": FieldHints(range: 0...8, step: 0.1, tooltip: "Receiver offset along the normal, in shadow-map texels")]
+         "shadowNormalOffset": FieldHints(range: 0...8, step: 0.1, tooltip: "Receiver offset along the normal, in shadow-map texels"),
+         "contactShadowLength": FieldHints(range: 0...0.5, step: 0.005,
+                                           tooltip: "Screen-space contact shadow ray length in meters (0: off; medium quality and up)")]
     }
     /// Linear RGB.
     public var color: Vec3
@@ -194,11 +196,21 @@ public struct DirectionalLight: Component, Codable, Equatable, Sendable {
     /// How far receivers are pushed along their normal before the shadow lookup, in
     /// shadow-map texels of their cascade (against acne at grazing angles).
     public var shadowNormalOffset: Float
+    /// Length, in world units (meters), of the sun's screen-space contact shadow rays: each
+    /// pixel marches this far toward the light through the camera's depth prepass and is
+    /// shadowed where nearer geometry crosses the ray (an occluder counts as about this thick,
+    /// so rays passing in front of a distant background don't shadow it). This adds the small,
+    /// sharp shadows a shadow map's texels can't resolve: under a nose, inside an ear, between
+    /// lips, under fingers, collars and props standing on tables. Longer rays reach further
+    /// but sample more sparsely. 0 turns contact shadows off for this light; they also need
+    /// `castsShadows` and a quality with `RenderQuality.contactShadowSteps` (medium and up),
+    /// and run on the main camera only (not on WebGL 2).
+    public var contactShadowLength: Float
 
     public init(color: Vec3 = Vec3(1, 1, 1), intensity: Float = 1.3, direction: Vec3? = nil, castsShadows: Bool = true,
                 shadowExtent: Float = 30, shadowCenter: Vec3? = nil, shadowDistance: Float = 60, shadowBias: Float = 0.0005,
                 cascadeCount: Int? = nil, shadowMaxDistance: Float? = nil, cascadeSplitLambda: Float = 0.9,
-                cascadeBlend: Float = 0.1, shadowNormalOffset: Float = 1) {
+                cascadeBlend: Float = 0.1, shadowNormalOffset: Float = 1, contactShadowLength: Float = 0.05) {
         self.color = color
         self.intensity = intensity
         self.direction = direction
@@ -212,6 +224,7 @@ public struct DirectionalLight: Component, Codable, Equatable, Sendable {
         self.cascadeSplitLambda = cascadeSplitLambda
         self.cascadeBlend = cascadeBlend
         self.shadowNormalOffset = shadowNormalOffset
+        self.contactShadowLength = contactShadowLength
     }
 
     /// Missing fields (scene files written before cascades) take their defaults.
@@ -231,7 +244,8 @@ public struct DirectionalLight: Component, Codable, Equatable, Sendable {
             shadowMaxDistance: try c.decodeIfPresent(Float.self, forKey: .shadowMaxDistance),
             cascadeSplitLambda: try c.decodeIfPresent(Float.self, forKey: .cascadeSplitLambda) ?? d.cascadeSplitLambda,
             cascadeBlend: try c.decodeIfPresent(Float.self, forKey: .cascadeBlend) ?? d.cascadeBlend,
-            shadowNormalOffset: try c.decodeIfPresent(Float.self, forKey: .shadowNormalOffset) ?? d.shadowNormalOffset)
+            shadowNormalOffset: try c.decodeIfPresent(Float.self, forKey: .shadowNormalOffset) ?? d.shadowNormalOffset,
+            contactShadowLength: try c.decodeIfPresent(Float.self, forKey: .contactShadowLength) ?? d.contactShadowLength)
     }
 
     /// The normalized direction the light travels in, for an entity with world matrix `world`.

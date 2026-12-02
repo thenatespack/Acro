@@ -794,6 +794,74 @@ occlusion is still per vertex, so sparse meshes (decimated sculpts' flat faces, 
 the tessellation budget) interpolate it across long triangles; no bent normals; ray count and reach
 aren't settable per file; the luminance-ratio images show 8-bit contour banding that is quantization,
 not the bake.
+Sun contact shadows and temporal shadow noise (2026-12-02; the first two gaps above). Existing pieces reused:
+the camera depth prepass (`renderDepthPrepass`, already shared by particles, volumetric fog, depth of field and
+the subsurface pass; now also by contact shadows, and DoF / subsurface reuse theirs), compute passes and the
+probes' storage-buffer-in-fragment pattern. There is no SSAO or plain TAA in the engine (TAAU and FSR 3 are the
+temporal filters). Binding: the lit mesh shaders use all seven texture slots (material 1-5, environment 6,
+BRDF table 7), so instead of a new texture binding on every backend the mask is a storage buffer (slot 2,
+binding 26), one uint per pixel: the view depth the ray started from (float, low 8 bits cleared) | visibility
+(8 bits); an empty buffer is bound when there is none. WebGL 2 has neither compute nor storage buffers, so its
+GLSL ES variants compile with `-DNO_CONTACT_SHADOWS` (every mesh_surface.glsl includer's `compile-shaders: gles`
+line) and `contactShadowsAvailable` is false there. Pass (contact_shadows.comp, after Bend's sample code): from
+each pixel's world position a ray `DirectionalLight.contactShadowLength` (default 5 cm) toward the sun, sampled
+evenly in screen space with perspective-correct depth (depth/w and 1/w linear), `RenderQuality.contactShadowSteps`
+samples (low 0 / 8 / 12 / 16) shifted by IGN; a sample occludes if the depth buffer is in front of the ray by more
+than a bias (0.07% of depth plus the surface's own depth step to the neighbor across the ray, as Bend's code
+pushes its shadowing depth back; no step at edges over 2%) and by less than the thickness (the ray length: the
+usual "every pixel is this thick" heuristic, so a ray passing in front of a far background, e.g. behind an ear,
+doesn't shadow it: no halos). As in Bend's code the first samples shadow fully on their own and the rest are
+dealt to four interleaved sets whose occlusions are averaged (partial shadows instead of hit/miss pixel
+patterns); the last quarter of the ray fades. Half resolution (one ray per 2x2) below ultra. Then a separable
+bilateral Gaussian over the words (contact_shadows_blur.comp, rows into a second buffer and columns back; only
+words within 0.5% + 1 mm of the center's depth), radius 4 words without a temporal filter, 2 with one. Lit shaders
+(contact_shadows.glsl) take a 1.5-word tent over the 3x3 words around the pixel, counting only words whose depth
+is within 0.5% + 1 mm of the fragment's (depth-aware upsampling; edge fragments of the surface behind a
+silhouette find their own surface's words; a sliver too thin to own a word takes the nearest word within 10%
+in depth), fade it out where the shading N.L < 0.05 and multiply it into the sun's shadow. Temporal: `SceneRenderHost.temporalNoiseFrame`
+(Engine: `frameCount` while a temporal upscaler runs, else nil) goes into `shadowParams.w` mod 64 and shifts the
+IGN of both the disk PCF and the march by 5.588238 px per frame (Jimenez); without TAAU / FSR 3 it is 0, so
+stills are unchanged frame to frame. Results (shadowface, Realistic Human, 3x crops in the session scratchpad):
+the nose now casts a sharp shadow onto the upper lip that the shadow map's depth bias (about 3 cm with the
+default light) erased entirely, the upper eyelid shadows the eyeball, the brow ridge darkens the upper lid;
+no acne on cheeks, no halos around the head, ears or props (pbr, shadows2, skinning checked). Cost (M5,
+2560x1440, per-pass GPU times, median of 3 alternating 200-frame runs with `ENGINE_CONTACT_SHADOWS=0/1`, two
+other agents building, so +-0.2 ms): shadowface medium +0.36 ms (march 0.35, prepass replaces the skin-only one
++0.01, scene pass +0.0), high +1.00 (march 0.57, prepass +0.06, scene +0.37: the 3x3 mask read), ultra +2.32
+(full-resolution march 1.92, scene +0.38); shadows2 high +2.12 (the full prepass of the city 0.94 is most of it,
+march 0.62, scene +0.56); pbr high +1.19 (prepass 0.30, march 0.44, scene +0.45). Scenes that already have a
+prepass (particles, volumetric fog, depth of field) don't pay it again. Before tuning, a full-resolution march
+with per-sample clip-space lerps and a dynamically indexed vec4 cost 1.5-2 ms at high; screen-space stepping,
+depth linearized from z alone, half resolution and skipping the mask read where the shadow map is already
+black or the surface faces away brought it down. Low quality (no contact shadows) is unchanged.
+Review fix pass (same day): the first version showed a blocky checker on the sclera and a mottled upper lid
+(the half-resolution march's per-word noise, which a 3x3 tent couldn't hide, with lid and eyeball words mixed
+by the loose 1% depth tolerance), coarse stair-stepped dither on the nose shadow's edges without TAA, and a thin
+light line along the nose's underside. Fixes: the bilateral blur above and the tighter tolerance (sclera smooth,
+softly shadowed by the lid; shadow edges soft at 1x without TAA); the line was the N.L fade, not the march (a
+debug view of the mask showed the shadow reaching the crease): the fade used the geometric normal over 0..0.1,
+which switched the contact shadow off in the crease where the shading still had light; it now uses the shading
+normal over 0..0.05. Tried and dropped: treating samples at the ray's depth but in front of the receiver's
+extrapolated plane as occluders (it shadowed the shadow-side cheek), and a 2%-of-depth thickness (it holed the
+nose's shadow). Cost after the fix pass (min of 3 runs, the machine at load 15-22, so rough): shadowface medium
++0.76 ms (march and blur 0.62), high +1.39 (0.87), ultra +3.16 (2.94: full resolution march plus blur; ultra
+could go to half resolution too if that's too much).
+Sources: Bend Studio, "Inside Bend: Screen Space Shadows" (bendstudio.com/blog/inside-bend-screen-space-shadows;
+the page itself is an intro, the details are in its SIGGRAPH 2023 talk and the Apache-2.0 sample code
+bend_sss_gpu.h in code_final_candidate.zip: hard samples, four averaged sample sets, fade-out samples, surface
+thickness as a fraction of depth, the neighbor-depth push-back against self-shadowing, edge detection at 2%);
+Unreal Engine docs, "Contact Shadows in Unreal Engine" (per-light length, screen or world units; constant sample
+count, so longer rays are noisier); Jimenez 2014 (IGN and its per-frame 5.588238 offset).
+Not done: contact shadows only on the `prepare` camera (not `renderView` views such as the Mesh Builder
+preview, reflections or probe bakes), and only for the sun (not point / spot lights); decals, fur and lit
+particles don't read the mask; a crease where occluder and receiver meet at nearly the same depth (the nose's
+underside against the lip) can still leave a faint one-pixel seam at 3x; occluders off screen or
+hidden behind nearer geometry cast nothing (screen-space limit); rays are world-length, so on close-ups 16
+samples spread over ~200 px and thin occluders can be missed between samples (TAAU fills them in); the
+`ENGINE_VULKAN_VALIDATION=1` run failed to create an instance on this machine (layer present but
+vkCreateInstance -6), so Vulkan was checked without validation; WebGPU only checked by compiling (naga), not run
+in a browser; local-light transmission still uses its biased lookups; the low-quality grain on the shirt in
+shadowface is receiver acne in the 1024 map, not the disk dither (it doesn't change with the noise frame).
 
 ### VFX Builder (`.vfx`)
 
