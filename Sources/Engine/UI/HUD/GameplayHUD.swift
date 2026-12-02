@@ -233,12 +233,29 @@ public final class GameplayHUD {
             if wants("focus") { out["focus"] = world.focusTarget(of: player).map { unit($0, player: player) } ?? .object(["exists": .bool(false)]) }
             if wants("pet") { out["pet"] = world.pets(of: player).first.map { unit($0, player: player) } ?? .object(["exists": .bool(false)]) }
             out["inCombat"] = .bool(world.isInCombat(player))
-            let group = groupMembers(player)
-            let raid = group.count > 5
-            out["inParty"] = .bool(group.count > 1 && !raid)
-            out["inRaid"] = .bool(raid)
-            if wants("party") { out["party"] = .array(raid ? [] : group.dropFirst().map { unit($0, player: player) }) }
-            if wants("raid") { out["raid"] = .array(raid ? group.prefix(40).map { unit($0, player: player) } : []) }
+            if let owner = world.get(Inventory.self, for: player)?.owner, !owner.isEmpty, let social = world.social.groupView(for: owner) {
+                // The social group (ACRO_NEEDS 18): members' frames from their zone servers, the
+                // replicated entity when this world has it.
+                let raid = social.group.raid || social.group.members.count > 5
+                out["inParty"] = .bool(!raid)
+                out["inRaid"] = .bool(raid)
+                let members = zip(social.group.members, social.statuses).map { member, status in
+                    groupUnit(member, status, leader: social.group.leader == member.owner, player: player, isPlayer: member.owner == owner)
+                }
+                let others = zip(social.group.members, members).filter { $0.0.owner != owner }.map(\.1)
+                if wants("party") { out["party"] = .array(raid ? [] : others) }
+                if wants("raid") {
+                    let order = zip(social.group.members, members).sorted { ($0.0.subgroup, $0.0.name) < ($1.0.subgroup, $1.0.name) }.map(\.1)
+                    out["raid"] = .array(raid ? Array(order.prefix(40)) : [])
+                }
+            } else {
+                let group = groupMembers(player)
+                let raid = group.count > 5
+                out["inParty"] = .bool(group.count > 1 && !raid)
+                out["inRaid"] = .bool(raid)
+                if wants("party") { out["party"] = .array(raid ? [] : group.dropFirst().map { unit($0, player: player) }) }
+                if wants("raid") { out["raid"] = .array(raid ? group.prefix(40).map { unit($0, player: player) } : []) }
+            }
             for bar in 1...UIBuildHUD.actionBarCount where wants(UIBuildHUD.actionBar(bar)) {
                 out[UIBuildHUD.actionBar(bar)] = .array(actionBars[bar - 1].map { slot($0, player: player) })
             }
@@ -366,6 +383,38 @@ public final class GameplayHUD {
         }
         lastCasts = seen.mapValues { (id: $0.0, elapsed: $0.1) }
         castEnds = castEnds.filter { clock < $0.value.until }
+    }
+
+    /// A group member's frame: the entity's unit when this world has it (on the member's zone
+    /// server, replicated), else the frame its zone server sent (`GroupMemberStatus`).
+    private func groupUnit(_ member: SocialGroupMember, _ status: GroupMemberStatus, leader: Bool, player: Entity, isPlayer: Bool) -> JSONValue {
+        var value: JSONValue
+        if isPlayer {
+            value = unit(player, player: player)
+        } else if status.node == world.social.localNode, let id = status.entity, let entity = world.entity(for: id),
+                  world.get(Name.self, for: entity)?.value ?? status.name == status.name {
+            value = unit(entity, player: player)
+        } else {
+            var fields: [String: JSONValue] = ["exists": .bool(true), "name": .string(status.name.isEmpty ? member.name : status.name),
+                                               "health": .double(Double(status.health)), "healthMax": .double(Double(status.healthMax)),
+                                               "dead": .bool(status.dead), "isPlayer": .bool(true), "reaction": .string("friendly"),
+                                               "inCombat": .bool(false), "targeted": .bool(false), "threat": .int(0), "auras": .array([])]
+            if status.level > 0 { fields["level"] = .int(Int64(status.level)) }
+            if status.powerMax > 0 {
+                fields["power"] = .double(Double(status.power))
+                fields["powerMax"] = .double(Double(status.powerMax))
+                fields["powerType"] = .string(status.powerType)
+            }
+            value = .object(fields)
+        }
+        guard case .object(var fields) = value else { return value }
+        fields["isPlayer"] = .bool(true)
+        fields["online"] = .bool(member.online)
+        fields["subgroup"] = .int(Int64(member.subgroup))
+        fields["leader"] = .bool(leader)
+        fields["assistant"] = .bool(member.assistant)
+        fields["zone"] = .string(status.zone)
+        return .object(fields)
     }
 
     private func groupMembers(_ player: Entity) -> [Entity] {
