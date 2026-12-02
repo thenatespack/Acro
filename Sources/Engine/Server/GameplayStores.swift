@@ -13,7 +13,7 @@ import EngineScene
 
 /// The gameplay stores' state for `/healthz` and logs.
 public struct GameplayStoreHealth: Codable, Equatable, Sendable {
-    /// "postgres", "savegame".
+    /// "postgres", "savegame", "memory".
     public var backend: String
     /// "ok", or "down" when the last database operation failed (requests that need it are refused).
     public var status: String
@@ -102,6 +102,12 @@ public final class GameplayStores {
         let characters = try SaveGameCharacterStore(saves: saves, slot: "\(slot).characters")
         return GameplayStores(backend: "savegame", inventory: try SaveGameInventoryStore(saves: saves, slot: "\(slot).inventories"),
                               quests: try SaveGameQuestStore(saves: saves, slot: "\(slot).quests"), characters: characters, records: characters)
+    }
+
+    /// Every store in memory (`MemoryGameStore`: one transaction across them; nothing survives the process).
+    public static func memory() -> GameplayStores {
+        let store = MemoryGameStore()
+        return GameplayStores(backend: "memory", inventory: store, quests: store, characters: store, records: store)
     }
 
     /// Hides the password in a database URL (for logs).

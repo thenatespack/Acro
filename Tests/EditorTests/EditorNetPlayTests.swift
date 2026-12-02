@@ -156,6 +156,42 @@ import Testing
         try session.commands.run(PlayStopCommand.self)
     }
 
+    /// Interest management in network play (ACRO_NEEDS item 2): net.start {relevanceRadius},
+    /// net.relevance lists what a client gets and moves its viewpoint, net.stats carries the
+    /// network debugger's numbers.
+    @Test func relevanceToolShowsWhatAClientGets() throws {
+        let session = makeSession()
+        let world = session.world
+        let components = [Transform.componentName, Name.componentName]
+        let near = world.spawn(Transform(position: Vec3(3, 0, 0)), Name("Near"), Replicated(components: components))
+        let far = world.spawn(Transform(position: Vec3(300, 0, 0)), Name("Far"), Replicated(components: components))
+        let nearID = world.id(of: near)!, farID = world.id(of: far)!
+        try session.commands.run(NetStartCommand.self, .init(clients: 1, relevanceRadius: 50, bandwidth: 20_000))
+        #expect(throws: (any Error).self) { try session.commands.run(NetStartCommand.self, .init(clients: 1, relevanceRadius: -1)) }
+        try session.commands.run(PlayStepCommand.self, .init(frames: 10))
+        var result = try session.commands.run(NetRelevanceCommand.self, .init(client: 1, viewpoint: [0, 0, 0]))
+        try session.commands.run(PlayStepCommand.self, .init(frames: 60))
+        result = try session.commands.run(NetRelevanceCommand.self, .init(client: 1))
+        #expect(result.relevance && result.radius == 50 && result.viewpoint == [0, 0, 0])
+        let listed = try #require(result.entities.first { $0.id == nearID.description })
+        #expect(listed.name == "Near" && listed.reason == "radius" && listed.distance == 3 && listed.acknowledged)
+        #expect(listed.components == [Name.componentName, Transform.componentName] && listed.updateInterval == 0.05)
+        #expect(!result.entities.contains { $0.id == farID.description })
+        let client = session.netPlay!.clients[0]
+        #expect(client.world.entity(for: farID) == nil, "the client's copy of the far entity went: the server doesn't send it")
+        // The viewpoint moves to the far entity.
+        try session.commands.run(NetRelevanceCommand.self, .init(client: 1, viewpoint: [300, 0, 10]))
+        try session.commands.run(PlayStepCommand.self, .init(frames: 60))
+        result = try session.commands.run(NetRelevanceCommand.self, .init(client: 1))
+        #expect(result.entities.contains { $0.id == farID.description } && !result.entities.contains { $0.id == nearID.description })
+        #expect(client.world.entity(for: farID) != nil && client.world.entity(for: nearID) == nil)
+        #expect(result.stats.entered >= 2 && result.stats.left >= 1 && result.stats.relevantEntities == result.entities.count)
+        let stats = try session.commands.run(NetStatsCommand.self)
+        #expect(stats.server[0].relevantEntities == result.entities.count)
+        #expect(stats.server[0].bytesPerSecondByComponent?.keys.contains(Transform.componentName) == true)
+        try session.commands.run(PlayStopCommand.self)
+    }
+
     /// The toolbar's Network button opens a menu whose entries run net commands.
     @Test func networkMenu() throws {
         let app = EditorApp(options: EditorOptions(deterministic: true))
@@ -181,5 +217,100 @@ import Testing
         ui.dismissOverlay(menu)
         #expect(app.session.netPlay?.viewedClient == 2)
         app.session.stop()
+    }
+
+    /// Network play makes typed messages and the gameplay services on both sides: client 1 gets
+    /// the scene's character with an Inventory as its player, and quest.state / inventory.equip /
+    /// target.set with `client: 1` go as that client's typed requests, which the server runs.
+    @Test func toolsActAsAClientThroughTypedGameplayRequests() throws {
+        let session = makeSession()
+        let world = session.world
+        world.items.register(ItemDefinition(id: "sword", name: "Sword", slot: .oneHand))
+        world.quests.register(QuestDefinition(id: "errand", title: "Errand", giver: "Ranger", objectives: [.kill("Wolf")]))
+        let hero = world.spawn(Transform(), Name("Hero"), MeshRenderer(mesh: .cube), Inventory(owner: "hero", backpackSize: 8, bagSlotCount: 0))
+        let ranger = world.spawn(Transform(position: Vec3(0, 0, 2)), Name("Ranger"), MeshRenderer(mesh: .cube))
+        let wolf = world.spawn(Transform(position: Vec3(0, 0, -4)), Name("Wolf"), MeshRenderer(mesh: .cube), Health(max: 20, team: "wolves"))
+        let heroID = world.ensureID(of: hero)!, rangerID = world.ensureID(of: ranger)!, wolfID = world.ensureID(of: wolf)!
+
+        let state = try session.commands.run(NetStartCommand.self, .init(clients: 1))
+        #expect(state.clients.first?.services == ["abilities", "targeting", "inventory", "loot", "vendors", "quests"])
+        let net = try #require(session.netPlay)
+        let gameplay = try #require(net.gameplay)
+
+        // A typed quest request from client 1.
+        let accepted = try session.commands.run(QuestStateCommand.self, .init(entity: heroID, op: "accept", quest: "errand", npc: rangerID, client: 1))
+        #expect(accepted.ok && accepted.log.map(\.quest) == ["errand"], "\(accepted.message)")
+        #expect(net.player(of: 1) == hero && net.messages.players.values.contains(hero))
+        #expect(gameplay.quests?.stats.accepted == 1, "the server's NetQuestServer handled it")
+        let client = try #require(net.client(1)?.gameplay)
+        #expect(client.player.flatMap { client.world.id(of: $0) } == heroID)
+        session.step(frames: 5)
+        #expect(client.quests?.progress(of: "errand")?.status == .active, "the client's log mirrors it")
+        #expect(throws: CommandError.self) {
+            try session.commands.run(QuestStateCommand.self, .init(entity: rangerID, op: "accept", quest: "errand", client: 1))
+        }
+        #expect(throws: CommandError.self) {
+            try session.commands.run(QuestStateCommand.self, .init(entity: heroID, op: "flag", name: "x", client: 1))
+        }
+
+        // A typed inventory request: give (server side), then equip as the client.
+        try session.commands.run(InventoryGiveCommand.self, .init(entity: heroID, items: [ItemGrant("sword")]))
+        let equipped = try session.commands.run(InventoryEquipCommand.self, .init(entity: heroID, from: "0:0", client: 1))
+        #expect(equipped.ok, "\(equipped.message)")
+        #expect(world.get(Inventory.self, for: hero)?.equipment["mainHand"]?.item == "sword")
+        #expect(gameplay.inventory?.stats.accepted == 1)
+        session.step(frames: 5)
+        #expect(client.inventory?.inventory?.equipment["mainHand"]?.item == "sword")
+        let refused = try session.commands.run(InventoryEquipCommand.self, .init(entity: heroID, from: "0:3", client: 1))
+        #expect(!refused.ok && refused.failure != nil)
+
+        // Targeting as the client.
+        let target = try session.commands.run(TargetSetCommand.self, .init(entity: heroID, target: wolfID, client: 1))
+        #expect(target.target == wolfID && world.target(of: hero) == wolf)
+        try session.commands.run(PlayStopCommand.self)
+    }
+
+    /// A playtest drives network play: `tool` steps start it and send a quest request as client
+    /// 1, checks read the tool's result and the server's world. The JSON is what a playtest file holds.
+    @Test func aPlaytestDrivesNetworkPlayWithToolSteps() throws {
+        let session = makeSession()
+        let world = session.world
+        world.quests.register(QuestDefinition(id: "errand", title: "Errand", giver: "Ranger", objectives: [.kill("Wolf")]))
+        let hero = world.spawn(Transform(), Name("Hero"), MeshRenderer(mesh: .cube), Inventory(owner: "hero", backpackSize: 8, bagSlotCount: 0))
+        let ranger = world.spawn(Transform(position: Vec3(0, 0, 2)), Name("Ranger"), MeshRenderer(mesh: .cube))
+        let heroID = world.ensureID(of: hero)!, rangerID = world.ensureID(of: ranger)!
+        let text = """
+            {"format": "Acro.Playtest", "version": 1, "name": "quest over the network", "steps": [
+              {"tool": "net.start", "arguments": {"clients": 1}, "expect": {"active": true}},
+              {"frames": 30},
+              {"tool": "quest.state", "label": "client 1 accepts the errand",
+               "arguments": {"entity": "\(heroID)", "op": "accept", "quest": "errand", "npc": "\(rangerID)", "client": 1},
+               "expect": {"ok": true, "log.0.quest": "errand", "log.0.status": "active"}},
+              {"frames": 10},
+              {"tool": "net.stats"},
+              {"assert": {"entity": "Hero", "component": "Target", "exists": true}},
+              {"tool": "quest.state", "arguments": {"entity": "\(heroID)", "op": "accept", "quest": "errand", "client": 1},
+               "expect": {"ok": false, "failure": "alreadyInLog"}}
+            ]}
+            """
+        let playtest = try JSONDecoder().decode(Playtest.self, from: Data(text.utf8))
+        #expect(playtest.steps.first?.tool == "net.start")
+        session.play(paused: true)
+        let driver = session.makePlaytestDriver(name: nil, record: false)
+        let result = driver.run(playtest)
+        #expect(result.errors.isEmpty, "\(result.errors)")
+        #expect(result.passed && result.checks.count == 4, "\(result.checks.map { "\($0.label): \($0.message)" })")
+        #expect(result.checks.contains { $0.label == "client 1 accepts the errand" && $0.passed })
+        #expect(session.netPlay?.gameplay?.quests?.stats.accepted == 1)
+
+        // Tool calls an agent makes while recording become such steps.
+        #expect(EditorSession.recordsAsPlaytestTool(NetStartCommand.id, ["clients": 1]))
+        #expect(EditorSession.recordsAsPlaytestTool(QuestStateCommand.id, ["entity": "x", "client": 1]))
+        #expect(!EditorSession.recordsAsPlaytestTool(QuestStateCommand.id, ["entity": "x"]))
+        // Hosts without tools (GameRunner --playtest) report tool steps as errors.
+        let headless = PlaytestDriver(target: PlaytestTarget(world: { World() }, input: { Input() }, inputPlayer: { InputPlayer() }, frame: { 0 },
+                                                             time: { 0 }, fixedStep: { 1 / 60 }, runFrames: { _, _ in }), name: nil, scene: nil)
+        #expect(!headless.run(Playtest(steps: [.tool("net.start")])).errors.isEmpty)
+        session.stop()
     }
 }

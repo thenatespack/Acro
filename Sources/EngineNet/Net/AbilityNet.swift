@@ -62,7 +62,7 @@ public struct CastReply: NetMessage, Equatable {
     public var gcdCategory: String
 }
 
-/// Server → everyone: a cast bar started or stopped.
+/// Server → the clients the caster is relevant to: a cast bar started or stopped.
 public struct CastBarEvent: NetMessage, Equatable {
     public enum Kind: UInt8, Codable, Sendable { case start, success, failed, interrupted, cancelled }
     public var kind: Kind
@@ -79,7 +79,7 @@ public struct CastBarEvent: NetMessage, Equatable {
     public var reason: String
 }
 
-/// Server → everyone: an aura landed, changed or went.
+/// Server → the clients the unit is relevant to: an aura landed, changed or went.
 public struct AuraEvent: NetMessage, Equatable {
     public enum Kind: UInt8, Codable, Sendable { case applied, refreshed, removed }
     public var kind: Kind
@@ -130,7 +130,7 @@ public struct NetCombatLogLine: Codable, Equatable, Sendable {
     public var killed: Bool
 }
 
-/// Server → everyone: the combat log lines of one update.
+/// Server → each client: the combat log lines of one update about entities relevant to it.
 public struct CombatLogEvent: NetMessage, Equatable {
     public var lines: [NetCombatLogLine]
 }
@@ -156,6 +156,7 @@ public final class NetAbilityServer {
         messages.on(CastRequest.self, rateLimit: rateLimit) { [unowned self] request, context in
             try handle(request, context)
         }
+        messages.server.addRelevanceObserver { [weak self] change in self?.catchUp(change) }
         messages.on(CastCancelRequest.self, rateLimit: rateLimit) { [unowned self] _, context in
             guard let caster = context.player, world.isAlive(caster) else { throw NetMessageRejected("no player entity") }
             world.cancelCast(of: caster, reason: "cancelled")
@@ -193,29 +194,26 @@ public final class NetAbilityServer {
                 guard let caster = id(entry.source) else { break }
                 castsWithBars.insert(entry.castID)
                 let channeled = world.castState(of: entry.source!)?.channeled ?? false
-                messages.broadcast(CastBarEvent(kind: .start, caster: caster, castID: UInt32(clamping: entry.castID), ability: entry.ability,
+                messages.send(CastBarEvent(kind: .start, caster: caster, castID: UInt32(clamping: entry.castID), ability: entry.ability,
                                                 name: entry.name, target: id(entry.target), duration: entry.duration, channeled: channeled,
-                                                school: entry.school, lockout: 0, reason: ""))
+                                                school: entry.school, lockout: 0, reason: ""), toClientsRelevantTo: caster)
             case .castSuccess, .castFailed, .castInterrupted, .castCancelled:
                 guard castsWithBars.remove(entry.castID) != nil, let caster = id(entry.source) else { break }
                 let kind: CastBarEvent.Kind = entry.kind == .castSuccess ? .success : entry.kind == .castFailed ? .failed
                     : entry.kind == .castInterrupted ? .interrupted : .cancelled
-                messages.broadcast(CastBarEvent(kind: kind, caster: caster, castID: UInt32(clamping: entry.castID), ability: entry.ability,
+                messages.send(CastBarEvent(kind: kind, caster: caster, castID: UInt32(clamping: entry.castID), ability: entry.ability,
                                                 name: entry.name, target: id(entry.target), duration: entry.duration, channeled: false,
-                                                school: entry.school, lockout: entry.kind == .castInterrupted ? entry.duration : 0, reason: entry.reason))
+                                                school: entry.school, lockout: entry.kind == .castInterrupted ? entry.duration : 0, reason: entry.reason),
+                              toClientsRelevantTo: caster)
             case .auraApplied, .auraRefreshed:
                 guard let unit = entry.target, let target = id(unit),
                       let aura = world.auras(on: unit).first(where: { $0.id == entry.auraID }) else { break }
-                messages.broadcast(AuraEvent(kind: entry.kind == .auraApplied ? .applied : .refreshed, target: target, auraID: UInt32(clamping: aura.id),
-                                             key: aura.key, name: aura.name, caster: id(aura.caster), ability: aura.ability,
-                                             stacks: UInt8(clamping: aura.stacks), duration: aura.duration, remaining: aura.remaining,
-                                             harmful: aura.harmful, dispelType: aura.definition.dispelType,
-                                             crowdControl: aura.crowdControl?.rawValue ?? "", icon: aura.definition.icon))
+                messages.send(auraEvent(entry.kind == .auraApplied ? .applied : .refreshed, aura, on: target), toClientsRelevantTo: target)
             case .auraRemoved, .auraExpired, .auraDispelled:
                 guard let target = id(entry.target) else { break }
-                messages.broadcast(AuraEvent(kind: .removed, target: target, auraID: UInt32(clamping: entry.auraID), key: entry.aura,
-                                             name: entry.auraName, caster: nil, ability: entry.ability, stacks: 0, duration: 0, remaining: 0,
-                                             harmful: false, dispelType: "", crowdControl: "", icon: ""))
+                messages.send(AuraEvent(kind: .removed, target: target, auraID: UInt32(clamping: entry.auraID), key: entry.aura,
+                                        name: entry.auraName, caster: nil, ability: entry.ability, stacks: 0, duration: 0, remaining: 0,
+                                        harmful: false, dispelType: "", crowdControl: "", icon: ""), toClientsRelevantTo: target)
             case .cooldown:
                 guard let source = entry.source, let caster = id(source) else { break }
                 if let client = messages.players.first(where: { $0.value == source })?.key {
@@ -234,7 +232,35 @@ public final class NetAbilityServer {
                                           stacks: UInt16(clamping: entry.stacks), duration: entry.duration, castID: UInt32(clamping: entry.castID),
                                           reason: entry.reason, killed: entry.killed))
         }
-        if !lines.isEmpty { messages.broadcast(CombatLogEvent(lines: lines)) }
+        // Each client gets the lines about entities relevant to it (all without interest management).
+        let server = messages.server
+        messages.send(lines, relevant: { line, client in
+            (line.source.map { server.isRelevant($0, to: client) } ?? false) || (line.target.map { server.isRelevant($0, to: client) } ?? false)
+        }, CombatLogEvent.init(lines:))
+    }
+
+    private func auraEvent(_ kind: AuraEvent.Kind, _ aura: AuraInstance, on target: EntityID) -> AuraEvent {
+        AuraEvent(kind: kind, target: target, auraID: UInt32(clamping: aura.id), key: aura.key, name: aura.name, caster: id(aura.caster),
+                  ability: aura.ability, stacks: UInt8(clamping: aura.stacks), duration: aura.duration, remaining: aura.remaining,
+                  harmful: aura.harmful, dispelType: aura.definition.dispelType, crowdControl: aura.crowdControl?.rawValue ?? "",
+                  icon: aura.definition.icon)
+    }
+
+    /// A client that just got entities (they came into its relevance) learns their auras and
+    /// cast bars, which went out before it had them.
+    private func catchUp(_ change: NetRelevanceChange) {
+        guard messages.isVerified(change.client) else { return }
+        for unitID in change.entered {
+            guard let unit = world.entity(for: unitID), world.isAlive(unit) else { continue }
+            for aura in world.auras(on: unit) {
+                messages.send(auraEvent(.applied, aura, on: unitID), to: change.client)
+            }
+            if let cast = world.castState(of: unit), cast.duration > 0, castsWithBars.contains(cast.id) {
+                messages.send(CastBarEvent(kind: .start, caster: unitID, castID: UInt32(clamping: cast.id), ability: cast.ability, name: cast.name,
+                                           target: id(cast.target), duration: max(cast.duration - cast.elapsed, 0), channeled: cast.channeled,
+                                           school: cast.school, lockout: 0, reason: ""), to: change.client)
+            }
+        }
     }
 }
 
