@@ -3103,8 +3103,8 @@ docs/Accounts.md. Tests `CharacterAppearanceTests` (8, one with a server and two
 `characters` (`CHARACTERS_MODE=lineup|armor|weapons|closeup|faces|creator`, `CHARACTERS_TIMING=1`).
 
 Timing (release Demo, Apple M5, 240 slider changes each, `CHARACTERS_TIMING=1`): an unarmored
-character rebuilds (assembly + entity updates, 154k triangles) in a median 7.0 ms (p95 7.9, max 8.5);
-in the full plate set (five shells with trim bands) 43 ms (p95 47, max 50); the creator's whole update
+character rebuilds (assembly + entity updates, 154k triangles) in a median 7–10 ms (p95 under 12; it varied with load from other builds on the machine);
+in the full plate set (five shells with trim bands) 43–55 ms (p95 up to 57, max 60): at the 50 ms target, not safely under it; the creator's whole update
 after a slider change 4.3 ms median. The GPU upload of the new meshes happens in the next frame's
 render prep and isn't in those numbers. The base body takes 0.9–1.7 s once per process; debug builds
 take about 0.2–0.7 s per change. Screenshots (Metal, 2560x1440): docs/images/characters-lineup.png,

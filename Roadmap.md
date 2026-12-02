@@ -530,7 +530,7 @@ Lane: animation. Touches the Character Builder runtime and a default `.ui` layou
   multiplayer.
 - **Status (2026-12-02, ACRO_NEEDS 31):** done on the item 31 branch: `CharacterAppearance`
   (replicated) built at run time by the "appearance" system from `.race` data (8 built-in races x 2
-  body types), body and face sliders as deformations of one cached body (about 7 ms a change, 43 ms in full plate,
+  body types), body and face sliders as deformations of one cached body (about 7–10 ms a change, 43–55 ms in full plate,
   release), region-covering equipment with skinned shells, helmets hiding hair, sheathed weapons, dye;
   the `CharacterCreator` on the account create screen; `race.*` / `appearance.*` tools. Saved as the
   account character's appearance and sent in the connect token (not `SaveGame`). Open: authored blend

@@ -86,6 +86,9 @@ final class CharacterBaseBody: @unchecked Sendable {
     /// The scalp (realistic style) in the head bone's space.
     let scalp: MeshGeometry?
     let seconds: Double
+    /// Per skin part (by index): for each vertex, the garment part lying over it within 2 cm
+    /// (facing the same way), or -1.
+    let underGarment: [[Int8]?]
 
     init(style: CharacterStyle) {
         let start = Date()
@@ -111,6 +114,27 @@ final class CharacterBaseBody: @unchecked Sendable {
                         regions: regions)
         }
         scalp = rig.humanScalp
+        var under = [[Int8]?](repeating: nil, count: parts.count)
+        let cellSize: Float = 0.02
+        func cellOf(_ q: Vec3) -> SIMD3<Int32> {
+            SIMD3<Int32>(Int32((q.x / cellSize).rounded(.down)), Int32((q.y / cellSize).rounded(.down)), Int32((q.z / cellSize).rounded(.down)))
+        }
+        var grid: [SIMD3<Int32>: [(Vec3, Vec3, Int8)]] = [:]
+        for (p, part) in parts.enumerated() where part.region == .body || part.region == .legs || part.region == .accent {
+            for v in part.vertices { grid[cellOf(v.position), default: []].append((v.position, v.normal, Int8(p))) }
+        }
+        for (p, part) in parts.enumerated() where part.region == .skin {
+            under[p] = part.vertices.map { v in
+                let c = cellOf(v.position)
+                for dx in Int32(-1)...1 { for dy in Int32(-1)...1 { for dz in Int32(-1)...1 {
+                    for (q, n, g) in grid[c &+ SIMD3<Int32>(dx, dy, dz)] ?? [] where length(q - v.position) < cellSize && dot(n, v.normal) > 0.5 {
+                        return g
+                    }
+                } } }
+                return -1
+            }
+        }
+        underGarment = under
         seconds = Date().timeIntervalSince(start)
     }
 
@@ -292,6 +316,20 @@ public enum CharacterAssembler {
         var shellTriangles: [Int: [(part: Int, triangle: Int)]] = [:]
         var deformed: [[MeshVertex]] = []
         let markings = appearance.markings.compactMap { race.marking($0) }
+        // A garment mostly under armor goes entirely (no collar or cuff left poking out), its
+        // rest under the shell that took most of it.
+        var wholeParts = [Int??](repeating: nil, count: base.parts.count)
+        for (p, part) in base.parts.enumerated() where part.region != .skin && part.region != .eyes && !hidden.isEmpty {
+            var counts: [Int: Int] = [:]
+            var hiddenCount = 0
+            for region in part.regions where hidden.contains(region) {
+                hiddenCount += 1
+                if let owner = shellOwner[region] { counts[owner, default: 0] += 1 }
+            }
+            if hiddenCount * 5 >= part.regions.count * 4 {
+                wholeParts[p] = .some(counts.max { a, b in a.value != b.value ? a.value < b.value : a.key > b.key }?.key)
+            }
+        }
         for (p, part) in base.parts.enumerated() {
             let isEye = part.name == "eyes" || part.name.hasPrefix("eye.")
             var vertices = part.vertices
@@ -325,23 +363,17 @@ public enum CharacterAssembler {
             var kept: [UInt32] = [], marked: [UInt32] = []
             kept.reserveCapacity(part.indices.count)
             let paintable = markings.filter { $0.parts.contains(part.name) }
-            // A garment mostly under armor goes entirely (no collar or cuff left poking out), its
-            // rest under the shell that took most of it.
-            var wholePart: Int?? = nil
-            if part.region != .skin, part.region != .eyes, !hidden.isEmpty {
-                var counts: [Int: Int] = [:]
-                var hiddenCount = 0
-                for region in part.regions where hidden.contains(region) {
-                    hiddenCount += 1
-                    if let owner = shellOwner[region] { counts[owner, default: 0] += 1 }
-                }
-                if hiddenCount * 5 >= part.regions.count * 4 {
-                    wholePart = .some(counts.max { a, b in a.value != b.value ? a.value < b.value : a.key > b.key }?.key)
-                }
-            }
+            let wholePart = wholeParts[p]
+            let under = base.underGarment[p]
             for t in 0..<part.regions.count {
                 let region = part.regions[t]
                 let i0 = part.indices[t * 3], i1 = part.indices[t * 3 + 1], i2 = part.indices[t * 3 + 2]
+                // Skin that a dropped garment covered (it showed through the shirt's collar) goes
+                // too: the garment's shell would lie on it.
+                if let under, under[Int(i0)] >= 0 || under[Int(i1)] >= 0 || under[Int(i2)] >= 0,
+                   [under[Int(i0)], under[Int(i1)], under[Int(i2)]].contains(where: { $0 >= 0 && wholeParts[Int($0)] != nil }) {
+                    continue
+                }
                 if hidden.contains(region) || wholePart != nil {
                     // Skin under the shirt (the torso) gets no shell of its own: the shirt's shell covers it,
                     // and a second layer would lie on the neck's skin where they meet.
