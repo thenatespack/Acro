@@ -4,6 +4,13 @@ Notable changes to Acro are listed here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+- Network transports for Windows, the Web and IPv6 (docs/Networking.md, "Transports: Windows, Web, IPv6"). `UDPTransport` runs on Winsock as well as BSD sockets and does IPv6: bind `::` for a dual-stack socket (`UDPTransport.dualStack`), `::1` for IPv6 loopback; `peer(host:port:)` takes IPv6 literals and host names, `peer(_:)` / `address(of:)` / `localAddress` / `isIPv6`. `NetAddress` (parsing, RFC 5952 printing, IPv4-mapped addresses, `sockaddr` bytes for the BSD, Linux and Windows layouts, `resolve`). `WebSocketServerTransport`: a WebSocket listener in the server's process (ws://, and wss:// with a `NetTLSCertificate`, through the system's OpenSSL loaded at run time), each binary message one datagram. `WebSocketClientTransport`: the browser's WebSocket in WebAssembly builds (JavaScriptKit), a native TCP / TLS client elsewhere. `MultiTransport` puts several transports behind one `NetServer`, so UDP and browser clients share a world. `WebSocketProtocol`, `WebSocketURL`.
+- `NetZone` tool (`check`, `server`, `client`) and `NetZoneKit`: a shared zone for checking transports end to end; Windows CI runs `NetZone check`. `Spikes/WebNetClient`: the browser client and its Playwright check.
+
+### Changed
+- `GameRunner --server` binds `::` (IPv6 and IPv4) by default; `--connect` takes `[::1]:7777` and host names.
+
 ## [0.45.1] - 2026-12-01
 
 ### Added

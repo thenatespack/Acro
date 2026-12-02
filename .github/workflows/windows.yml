@@ -2,7 +2,8 @@ name: Windows
 
 # Builds everything in debug (the Release workflow builds the optimized editor: whole-module
 # optimization of the big modules took this job 24 minutes); there is no GPU on the hosted
-# runner, so the only things run are a game
+# runner, so the only things run are the network transport check (NetZone check: Winsock UDP and
+# WebSocket over IPv4 and IPv6 loopback), a game
 # module load check (GameRunner --check: build, link against GameRunner.lib, LoadLibraryW)
 # and an exported game started without Swift on Path (its DLLs must all be in its folder).
 # Exporting compiles the whole engine a second time (the player links it statically, in its
@@ -108,6 +109,15 @@ jobs:
             !.build/debug
             !.build/release
           key: ${{ steps.build-cache.outputs.cache-primary-key }}
+
+      # Network transports over Winsock (docs/Networking.md, "Transports"): a server on UDP and
+      # WebSocket and four clients (UDP and WebSocket, IPv4 and IPv6 loopback) in one process, each
+      # of which must see the others move. No GPU needed.
+      - name: Network transport check
+        shell: cmd
+        run: |
+          for /f "delims=" %%b in ('swift build --show-bin-path') do set BIN=%%b
+          "%BIN%\NetZone.exe" check
 
       - name: Load a game module
         shell: cmd
