@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 325 tools.
+named by its id (see README › Use the editor › AI control). 326 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -29,7 +29,7 @@ optional arguments.
 | `entity` | [`entity.create`](#entitycreate), [`entity.delete`](#entitydelete), [`entity.duplicate`](#entityduplicate), [`entity.find`](#entityfind), [`entity.get`](#entityget), [`entity.rename`](#entityrename), [`entity.reparent`](#entityreparent) |
 | `file` | [`file.openInCodeEditor`](#fileopenincodeeditor), [`file.reveal`](#filereveal) |
 | `files` | [`files.list`](#fileslist), [`files.newScene`](#filesnewscene), [`files.open`](#filesopen) |
-| `game` | [`game.build`](#gamebuild), [`game.info`](#gameinfo), [`game.load`](#gameload), [`game.reload`](#gamereload), [`game.unload`](#gameunload) |
+| `game` | [`game.build`](#gamebuild), [`game.buildServer`](#gamebuildserver), [`game.info`](#gameinfo), [`game.load`](#gameload), [`game.reload`](#gamereload), [`game.unload`](#gameunload) |
 | `gridMap` | [`gridMap.edit`](#gridmapedit), [`gridMap.erase`](#gridmaperase), [`gridMap.fill`](#gridmapfill), [`gridMap.get`](#gridmapget), [`gridMap.new`](#gridmapnew), [`gridMap.open`](#gridmapopen), [`gridMap.paint`](#gridmappaint), [`gridMap.set`](#gridmapset) |
 | `groom` | [`groom.apply`](#groomapply), [`groom.edit`](#groomedit), [`groom.examples`](#groomexamples), [`groom.get`](#groomget), [`groom.new`](#groomnew), [`groom.open`](#groomopen), [`groom.presets`](#groompresets), [`groom.preview`](#groompreview), [`groom.set`](#groomset) |
 | `input` | [`input.action`](#inputaction), [`input.actions`](#inputactions), [`input.clear`](#inputclear), [`input.gamepad`](#inputgamepad), [`input.inject`](#inputinject), [`input.state`](#inputstate) |
@@ -1768,8 +1768,37 @@ Result:
 - `executablePath?`: string
 - `outputPath`: string
 - `packPath`: string
+- `servers?`: [{architecture: "x86_64" \| "arm64", executableBytes: integer, executablePath: string, image?: string, outputPath: string}]
 - `summary`: string
 - `totalSeconds`: number
+- `warnings?`: [string]
+
+### `game.buildServer`
+
+**Build Server** · _deferred_
+
+Exports the project's dedicated server (docs/Server.md): the game module and Engine built headless (no window, GPU, audio, Vulkan or X11: runs on a GPU-less Linux machine), linked into one executable that loads the cooked start scene with the module's systems and serves it over UDP at a fixed tick (20 Hz by default), with GET /healthz, JSON logs and a graceful shutdown on SIGTERM. One folder per architecture, <output>/<platform>-<arch>[-debug]-server/<Name>Server/, with the executable, the pack (textures as imported: the server never samples them), run.sh, README.txt and, for Linux, a Dockerfile; `image: true` also runs docker build (tag <name>-server:<amd64|arm64>). Linux is built in a Docker container unless this is a Linux machine of that architecture (Docker must be running; the first build compiles Engine: many minutes, more for the emulated architecture). `architectures` defaults to this machine's; pass ["x86_64", "arm64"] for both. Runs in the background; progress goes to the console. Returns each folder, the pack's contents and `warnings` (scenes with nothing marked Replicated send every entity; scenes without colliders leave --avatars characters floating; a project without game code runs only the engine's play systems).
+
+Arguments:
+
+- `architectures?`: ["x86_64" \| "arm64"]
+- `configuration?`: "release" \| "debug"
+- `image?`: boolean
+- `output?`: string
+- `platform?`: "macos" \| "linux" \| "windows" \| "web"
+- `scenes?`: [string]
+
+Result:
+
+- `buildSeconds?`: number
+- `cook`: {assetCount: integer, fileBytes: integer, files: integer, fromCookCache: integer, fromLibrary: integer, imported: [string], manifestPath?: string, meshBytes: integer, packBytes: integer, packPath: string, scenes: [string], seconds: number, storedFileBytes: integer, storedMeshBytes: integer, storedTextureBytes: integer, textureBytes: integer, warnings: [string]}
+- `executablePath?`: string
+- `outputPath`: string
+- `packPath`: string
+- `servers?`: [{architecture: "x86_64" \| "arm64", executableBytes: integer, executablePath: string, image?: string, outputPath: string}]
+- `summary`: string
+- `totalSeconds`: number
+- `warnings?`: [string]
 
 ### `game.info`
 
@@ -4860,7 +4889,7 @@ Arguments:
 - `clear?`: [string]
 - `game?`: {buildCommand?: [string], library?: string, package?: string, target?: string, watch?: boolean}
 - `name?`: string
-- `runtime?`: {physics?: {fixedTimestep?: number, gravity?: number[3], gravity2D?: number[2]}, window?: {allowLargerThanScreen?: boolean, backend?: "metal" \| "vulkan" \| "webgpu" \| "webgl2", height?: integer, minHeight?: integer, minWidth?: integer, msaa?: integer, quality?: "low" \| "medium" \| "high" \| "ultra", renderResolution?: string, showDebugOverlay?: boolean, title?: string, upscaler?: string, upscalerSharpness?: number, vsync?: boolean, width?: integer}}
+- `runtime?`: {physics?: {fixedTimestep?: number, gravity?: number[3], gravity2D?: number[2]}, window?: {allowLargerThanScreen?: boolean, backend?: "metal" \| "vulkan" \| "webgpu" \| "webgl2" \| "null", height?: integer, minHeight?: integer, minWidth?: integer, msaa?: integer, quality?: "low" \| "medium" \| "high" \| "ultra", renderResolution?: string, showDebugOverlay?: boolean, title?: string, upscaler?: string, upscalerSharpness?: number, vsync?: boolean, width?: integer}}
 
 Result:
 

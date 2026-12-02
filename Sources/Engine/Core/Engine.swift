@@ -265,7 +265,8 @@ public final class Engine {
     /// `run` calls `audio.update(dt:)` after `Game.update` each frame and shuts it down at exit.
     public var audio: AudioSystem {
         if let audioSystem { return audioSystem }
-        let system = AudioSystem.makeDefault(headless: automatedScreenshot != nil)
+        // The null backend has no device to show frames on, and no speakers to play to either.
+        let system = AudioSystem.makeDefault(headless: automatedScreenshot != nil || device.backend == .null)
         audioSystem = system
         return system
     }
@@ -489,6 +490,11 @@ public final class Engine {
             #else
             throw GraphicsError("The \(backend.rawValue) backend is only available in WebAssembly builds")
             #endif
+        case .null:
+            // No GPU, no window (NullRenderDevice.swift): servers and pixel-free checks.
+            let size = config.openingWindowSize
+            window = HeadlessWindow(title: config.title, width: size.width, height: size.height)
+            device = NullRenderDevice(sampleCount: sampleCount)
         }
         if let icon = config.icon { window.setIcon(icon) }
         if let error = validate(resolution) { throw GraphicsError("Render resolution \(resolution): \(error)") }

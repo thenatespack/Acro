@@ -1,0 +1,252 @@
+# Dedicated servers
+
+A dedicated server runs a game's world with no window, GPU or audio, on a Linux machine (a
+$20 VPS, a container) or a Mac, and serves it to clients over UDP with the engine's networking
+(docs/Networking.md). ACRO_NEEDS item 1, Roadmap 8B (the dedicated-server part; lobbies and
+matchmaking are still open).
+
+What there is:
+
+| Piece | Where |
+|---|---|
+| Null graphics backend: a `RenderDevice` and window that need no GPU or display | `GraphicsBackend.null`, `NullRenderDevice`, `HeadlessWindow` (Sources/EngineBackends) |
+| Headless engine builds: no Vulkan, GLFW or X11 linked | `ENGINE_HEADLESS=1 swift build` (Package.swift) |
+| The server loop: fixed tick, typed messages, avatars, health endpoint, JSON logs, graceful shutdown, saves | `DedicatedServer`, `DedicatedServerOptions` (Sources/Engine/Server) |
+| The exported server's `main` | `GameServer.main` |
+| Server export (Linux x86_64 / arm64 in Docker, or macOS) with a Dockerfile | `Editor --build-server`, MCP `game.buildServer`, `GameServerExport` |
+| Running a module as a server without exporting | `GameRunner <module> [scene] --server` |
+| Test clients | `GameRunner <module> [scene] --connect host:port --headless --bot` |
+
+## Running one
+
+From source, on this machine:
+
+```sh
+swift run GameRunner SampleGame --server --avatars              # UDP 7777, http://0.0.0.0:8080/healthz
+swift run GameRunner SampleGame --connect 127.0.0.1:7777          # a client with a window
+swift run GameRunner SampleGame --connect 127.0.0.1:7777 --headless --bot --duration 30
+```
+
+Exported (see "Building the server" below), in its folder:
+
+```sh
+./run.sh [--port 7777] [--tick-rate 20] [--max-clients 16] [--health-port 8080 | --no-health]
+         [--log json|text] [--avatars] [--save-slot world] [--autosave 300]
+./SampleGameServer --check-health          # exit 0 when the local /healthz answers 200
+```
+
+Flags (`DedicatedServerOptions`, the same for GameRunner `--server` and an exported server):
+
+| Flag | Default | |
+|---|---|---|
+| `--host`, `--port` | 0.0.0.0, 7777 | The UDP address clients connect to |
+| `--tick-rate` | 20 | Simulation ticks per second (1-240). Each tick runs `world.update` with the tick's dt (the module's systems, physics in its fixed steps), the network, the health endpoint |
+| `--snapshot-rate` | the tick rate | Snapshots per second to each client |
+| `--max-clients` | 16 | Clients beyond it are denied (`serverFull`) |
+| `--health-port` / `--no-health`, `--health-host` | 8080, 0.0.0.0 | The HTTP health endpoint |
+| `--log` | json (exported), text (GameRunner) | One line per event |
+| `--avatars` | off | A character for every client (see below) |
+| `--replicate` | auto | `auto`: the marked `Replicated` entities, or every entity with a Transform when none is marked; `all`; `marked` |
+| `--save-slot`, `--autosave` | none, 300 s | Restore `Saveable` entities from the slot at start, save every interval and on shutdown |
+| `--bandwidth` | none | `NetServer.bandwidthLimit` (snapshot bytes per second per client) |
+| `--stats-interval` | 60 s | How often `server.stats` is logged |
+| `--duration` | none | Stop after that many seconds (scripts, tests) |
+
+Environment: `ENGINE_PACK` (the pack), `ENGINE_USER_DATA_DIR` (where saves go; `/data` in the
+Docker image), `ENGINE_LOG` (the engine's own log filter; its messages arrive as `engine.log`
+events).
+
+### The tick
+
+The loop ticks against the monotonic clock and sleeps between ticks (`usleep`), so an idle
+server costs almost nothing (measured below). Simulation time is ticks / tick rate. When a tick
+falls more than five ticks behind (the machine stalled), the loop skips ahead instead of
+bursting, logs `server.overrun` and counts it in `/healthz`. Rendering is not involved: the
+server never makes an `Engine`. A game whose `Game` needs an `Engine` (GPU resources in
+`setup`) can still run headless on the null backend (`--backend null`), but the server path
+runs scenes and module systems directly.
+
+### Health endpoint
+
+`GET /healthz` (also `/health` and `/`) answers JSON (`DedicatedServerHealth`):
+
+```json
+{"bytesInPerSecond":1452,"bytesOutPerSecond":4792,"clients":1,"cpuPercent":2.18,"entities":10,
+ "maxClients":16,"measuredTickRate":20.04,"memoryMB":16.6,"name":"SampleGame","overruns":0,"port":7790,
+ "replicatedEntities":7,"status":"ok","tickMsMax":1.093,"tickMsMean":0.946,"tickRate":20,"ticks":204,
+ "uptimeSeconds":10.153,"version":"0.45.4"}
+```
+
+HTTP 200 while running, 503 with `"status":"stopping"` during a shutdown (so a load balancer
+drains). `cpuPercent` is the process's user + system CPU over the last stats window, in percent of
+one core; `memoryMB` is the current resident size on Linux (/proc/self/statm) and the peak on
+macOS. It is served from the tick (non-blocking accept and reads, at most 32 waiting connections,
+4 KB requests, 2 s to send one), so it needs no thread; a check is answered within one tick.
+
+### Logs
+
+One JSON object per line on standard output:
+
+```json
+{"time":"2026-12-02T08:22:35.728Z","level":"info","event":"server.started","name":"SampleGame","version":"0.51.0","host":"0.0.0.0","port":7777,"tickRate":20.000,...}
+{"time":"...","level":"info","event":"client.connected","client":1,"peer":"peer1","clients":1}
+{"time":"...","level":"info","event":"server.stats","uptimeSeconds":60.0,"measuredTickRate":20.0,"tickMsMean":0.3,"cpuPercent":0.6,"memoryMB":21.4,...}
+{"time":"...","level":"info","event":"client.stats","client":1,"rttMs":50.0,"lossPercent":0.0,"kbitOut":40.9,"kbitIn":11.6,"lastSnapshotBytes":224}
+{"time":"...","level":"info","event":"client.disconnected","client":1,"reason":"requested","seconds":5.95,"clients":0}
+{"time":"...","level":"info","event":"server.stopping","reason":"SIGTERM","clients":0,"tick":1200}
+{"time":"...","level":"info","event":"server.stopped","reason":"SIGTERM","ticks":1200,"uptimeSeconds":60.1,"snapshots":1197}
+```
+
+Other events: `server.overrun`, `save.restored` / `save.written` / `save.failed`, `game.log` (the
+module's `ScenePlayback` log lines), `game.systems` (system warnings), `engine.log` (`EngineLog`
+messages), `server.failed` (startup errors, exit 1). `--log text` prints the same as
+`time level event key=value…`.
+
+### Shutdown
+
+SIGTERM (`docker stop`) or SIGINT (Ctrl-C) ends the loop after the current tick, then:
+
+1. New clients are refused (`NetServer.maxClients = 0`: they are told the server is full) and
+   `/healthz` answers 503.
+2. `DedicatedServer.onShutdown` hooks run (game code flushes its own state).
+3. With `--save-slot`, the `Saveable` entities are saved.
+4. Every client is disconnected (the disconnect is sent three times) and logged.
+5. The health endpoint closes; `server.stopped` is logged; the process exits 0.
+
+A second SIGINT exits at once (status 130). Docker's default stop timeout (10 s) is plenty.
+
+### Game code on the server
+
+- The module's systems run as in play mode: the exported server loads the start scene from the
+  pack through `ScenePlayback` (physics when it has colliders, behavior trees, visual scripts,
+  gameplay, timelines, the module's systems; no audio, UI or rendering). Without cooked scenes
+  it runs `GameModule.networkedWorld`.
+- **Typed messages** (docs/Networking.md "Typed gameplay messages"): a module declares its
+  protocol version and handlers once, and both the server and GameRunner clients use them:
+
+  ```swift
+  game.netMessages(protocolVersion: 2, server: { messages in
+      messages.register(CastRequest.self)                       // a NetRequest handles itself
+      messages.on(Emote.self) { emote, context in … }
+  }, client: { messages in
+      messages.on(CombatLog.self) { line in … }
+  })
+  ```
+
+  (GameModule ABI 1.6.) The server makes one `NetServerMessages` with that version
+  (`DedicatedServer.messages`); a client with another version is told to update and never
+  shows as connected. Handlers get the sender's avatar as `context.player`.
+- `DedicatedServer.current` is the running server: `onClientConnected`, `onClientDisconnected`,
+  `onMessage` (raw byte messages), `onShutdown`, `net` (the `NetServer`), `messages`, `world`.
+- **Avatars** (`--avatars`): each client gets an entity with Transform, CharacterController,
+  Name ("Player N") and MeshRenderer (a cube), replicated with an exact Transform, at the entity
+  named `PlayerSpawn` / `SpawnPoint` / `Spawn` (else the origin), 1.5 m apart. Its client learns
+  the entity's `EntityID` from a 16-byte reliable message (high then low half, little-endian, as
+  in the `netcharacter` demo) and moves it by sending `NetCharacterInput`s
+  (`NetClient.sendInput`); the newest input each tick sets the controller, the world's fixed
+  steps move it, and it stops when its client is silent for half a second. A scene without
+  colliders gets characters with gravity off (they would fall forever). The avatar is despawned
+  when its client leaves. Games with their own player logic leave `--avatars` off and spawn
+  players in `onClientConnected` or a message handler.
+
+## Building the server
+
+```sh
+swift run Editor --build-server Projects/SampleGame --arch arm64 --image     # or --arch x86_64, --arch all
+```
+
+or the MCP tool `game.buildServer` (`architectures`, `platform`, `configuration`, `scenes`,
+`output`, `image`). For each architecture it cooks the project's scenes (textures as imported:
+the server never samples them), writes a player package that calls `GameServer.main`, builds it
+with `ENGINE_HEADLESS=1` (Engine without Vulkan, GLFW or a window system: the binary needs only
+libc, libstdc++, zlib and libcurl, which static Foundation calls) and `--static-swift-stdlib`, in Docker unless this is a Linux machine
+of that architecture, and lays out:
+
+```
+<project>/Build/linux-arm64-server/SampleGameServer/
+    SampleGameServer          the server (Engine + game module, static Swift runtime)
+    SampleGameServer.pack     the cooked scenes and what they use
+    Acro_EngineCore.resources/
+    run.sh  README.txt  Dockerfile
+```
+
+`--image` then runs `docker build` there, tagged `samplegame-server:arm64` / `:amd64`. The
+Dockerfile is `ubuntu:24.04` plus libstdc++, zlib and libcurl, an unprivileged `game` user, saves in a
+`/data` volume, `EXPOSE 7777/udp 8080/tcp`, a `HEALTHCHECK` through `--check-health` and
+`STOPSIGNAL SIGTERM`. The build warns about scenes where nothing is marked `Replicated` (every
+entity with a Transform goes to every client), scenes without colliders (avatars float) and
+projects without game code.
+
+The first build of an architecture compiles Engine in release in the container (many minutes;
+the architecture that isn't the machine's runs emulated, slower: 10 min for x86_64 on an M5 with
+a partly warm cache). Later builds reuse the container's `.build` volume (73 s for arm64).
+
+## Measured (local equivalent of the VPS run)
+
+ACRO_NEEDS item 1's "done when" is a 24-hour run on a $20 VPS with 2 clients at under 5% idle
+CPU. That run needs a VPS; what was measured instead, on an M5 Mac with Docker Desktop
+(10 CPUs, 8 GB for the VM), with the arm64 export of SampleGame (`--avatars`, 20 Hz):
+
+| What | Result |
+|---|---|
+| Image | `samplegame-server:arm64`, 318 MB (ubuntu:24.04 + libstdc++, zlib, libcurl); executable 104 MB (static Swift runtime and Foundation, debug info stripped); `ldd` finds every library; no GPU, Vulkan, GLFW or X11 library in it |
+| Build | `Editor --build-server Projects/SampleGame --arch arm64 --image`: 73 s with a warm container build cache; `--arch x86_64` (emulated) 10 min |
+| 2 clients (`GameRunner … --connect 127.0.0.1:7791 --headless --bot` on the Mac, through Docker's UDP port mapping) | client 1 stayed 90 s (1,798 snapshots, walked 280 m); client 2 connected, walked ~60 m and disconnected three times (server ids 2, 3, 4); avatars spawned and despawned with them; the other client saw them come and go |
+| With 2 clients | 20.02 ticks/s measured, tick 0.62 ms mean (18 ms worst, during a connect), 14.7 kB/s out, 3.0 kB/s in, server CPU 1.4% |
+| 10-minute idle soak (`docker stats` every 10 s, 56 samples) | CPU 0.9% mean (0.29% min, 6.4% max: one sample), container memory 6.0-7.4 MiB (first 7.0, last 6.96: flat); the server's own `cpuPercent` 1.0%, `memoryMB` (RSS) 34.2 the whole run; 14,140 ticks in 707 s = 20.0 Hz, 0 overruns, tick 0.34 ms mean |
+| Health | Docker `HEALTHCHECK` (`--check-health`) healthy throughout; `/healthz` 200 |
+| `docker stop` | `server.stopping` / `server.stopped` (reason SIGTERM) logged, exit 0, under a second |
+| amd64 (`--platform linux/amd64`, emulated on the Mac) | the same client test: 4 sessions walked 58-280 m, healthy, idle CPU 1.1%, exit 0 on stop |
+
+So the done-when's numbers hold locally with a wide margin: idle CPU around 1% of one core
+(the budget is 5%), memory flat. A $20 VPS has 2-4 vCPUs of similar or slower speed; expect a
+few percent at worst. The local run is not the 24 hours on a VPS: run that with the commands below.
+
+## The real VPS run
+
+On any x86_64 or arm64 Linux VPS with Docker (Ubuntu 24.04 `apt install docker.io`, or Docker's
+own packages):
+
+```sh
+# On the Mac: build the image for the VPS's architecture and send it over.
+swift run -c release Editor --build-server Projects/SampleGame --arch x86_64 --image
+docker save samplegame-server:amd64 | gzip | ssh root@<vps> 'gunzip | docker load'
+# (or docker tag + docker push to a registry and docker pull on the VPS)
+
+# On the VPS: open the ports and run it.
+ufw allow 7777/udp && ufw allow 8080/tcp        # 8080 only if the health check is polled from outside
+docker run -d --name samplegame-server --restart unless-stopped \
+    -p 7777:7777/udp -p 8080:8080 -v samplegame-data:/data \
+    samplegame-server:amd64 --avatars --save-slot world
+docker logs -f samplegame-server                 # JSON lines
+curl http://<vps>:8080/healthz
+
+# From two machines (or two terminals on one), clients that connect, walk and leave, repeatedly:
+for i in $(seq 1 1000); do
+    swift run GameRunner SampleGame --connect <vps>:7777 --headless --bot --duration 600; sleep 30
+done
+
+# CPU and memory over the day:
+docker stats --no-stream samplegame-server       # or the server.stats log lines (cpuPercent, memoryMB) every minute
+docker stop samplegame-server                    # graceful: server.stopping … server.stopped, exit 0
+```
+
+Without Docker, copy the `linux-x86_64-server/SampleGameServer` folder and run `./run.sh`
+under systemd (`ExecStart=/srv/SampleGameServer/run.sh --avatars`, `KillSignal=SIGTERM`,
+`Environment=ENGINE_USER_DATA_DIR=/var/lib/samplegame`, `Restart=on-failure`).
+
+Ports: 7777/udp (game), 8080/tcp (health). The server's UDP has no encryption yet (ACRO_NEEDS
+item 3): don't put anything secret on it.
+
+## Not done yet
+
+- Lobbies, matchmaking, invites, host migration, NAT punch-through and relays (the rest of 8B).
+- Windows servers (no Winsock in `UDPTransport` yet; the server code is POSIX-only) and IPv6.
+- Scene switching on a server: `context.loadScene` isn't applied (clients would need to follow).
+- Textures are still cooked into the server's pack (as imported, not compressed); the server
+  just never loads them. A cook mode that leaves them out would make packs smaller.
+- No metrics endpoint beyond `/healthz` (no Prometheus format), no log rotation (Docker's or
+  journald's), no TLS on the health endpoint.
+- Avatars are a stock character (a cube with a `CharacterController`): no prediction on
+  GameRunner clients (they show the server's replicated position), no game-defined avatar prefab.
+- The 24-hour run on a real VPS (see above): only the local equivalent was run.

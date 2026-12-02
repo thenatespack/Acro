@@ -1,0 +1,618 @@
+// Dedicated servers run on macOS and Linux (POSIX sockets: UDPTransport, ServerHealthEndpoint).
+#if canImport(Darwin) || canImport(Glibc)
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
+import Foundation
+import EngineAssets
+import EngineCore
+import EngineNet
+import EnginePhysics
+import EngineScene
+
+// A dedicated game server (docs/Server.md): a game module's world simulated at a fixed tick
+// (20 Hz by default) with no window, GPU or audio, served to clients over UDP by a `NetServer`,
+// with a health endpoint (`GET /healthz`), structured logs and a graceful shutdown on SIGTERM
+// or SIGINT (stop accepting clients, run the shutdown hooks and save, disconnect everyone).
+//
+// The exported server (`Editor --build-server`, `game.buildServer`) runs `GameServer.main`,
+// which loads the game module's cooked start scene from the pack; `GameRunner <module>
+// [scene] --server` runs the same server from a scene file or the module's networked world.
+//
+// Rendering isn't involved at all: the tick is the simulation's (`world.update` with the tick's
+// dt, which runs the fixed steps inside it) and the network's (snapshots at `snapshotRate`).
+// Games that need an `Engine` on the server (a `Game` whose setup makes GPU resources) can run
+// it on the null graphics backend instead (`--backend null`).
+
+/// How a `DedicatedServer` runs (command-line flags in `apply(flag:value:)`).
+public struct DedicatedServerOptions: Equatable, Sendable {
+    /// Which entities replicate: `auto` replicates every entity with a Transform (Transform,
+    /// MeshRenderer, Name) when none is marked `Replicated`, else only the marked ones; `all`
+    /// always every one; `marked` only the marked ones.
+    public enum Replication: String, Sendable, Codable, CaseIterable { case auto, all, marked }
+
+    /// The UDP address clients connect to.
+    public var host = "0.0.0.0"
+    public var port: UInt16 = 7777
+    /// Simulation ticks per second (`--tick-rate`, 1 to 240).
+    public var tickRate: Double = 20
+    /// Snapshots per second to each client; nil: one per tick.
+    public var snapshotRate: Double?
+    /// Clients beyond this are turned away (`serverFull`).
+    public var maxClients = 16
+    /// The health endpoint's TCP port (`GET /healthz`); nil turns it off, 0 picks a free one.
+    public var healthPort: UInt16? = 8080
+    public var healthHost = "0.0.0.0"
+    /// Stop after this many seconds of simulation (scripts and tests).
+    public var duration: Double?
+    public var replication = Replication.auto
+    /// Give every client a character to move (`--avatars`): see `DedicatedServer.avatars`.
+    public var avatars = false
+    /// Seconds between `server.stats` log lines.
+    public var statsInterval: Double = 60
+    /// A save slot (`--save-slot`): the world's `Saveable` entities are restored from it at
+    /// start, saved every `autosaveInterval` and on shutdown (under `ENGINE_USER_DATA_DIR`, or
+    /// the user data folder of `saveApp`).
+    public var saveSlot: String?
+    public var saveApp = "AcroServer"
+    public var autosaveInterval: Double = 300
+    /// Snapshot payload bytes per second per client (`NetServer.bandwidthLimit`).
+    public var bandwidthLimit: Int?
+    public var logFormat = ServerLogFormat.json
+
+    public init() {}
+
+    /// The flags `apply` understands, for usage lines.
+    public static let usage = """
+        [--host 0.0.0.0] [--port 7777] [--tick-rate 20] [--snapshot-rate <hz>] [--max-clients 16]
+        [--health-port 8080 | --no-health] [--log json|text] [--avatars] [--replicate auto|all|marked]
+        [--save-slot <name>] [--autosave <seconds>] [--bandwidth <bytes/s>] [--stats-interval <seconds>] [--duration <seconds>]
+        """
+
+    /// Applies one command-line flag (`value` pulls the next argument); false when `flag` isn't a server flag.
+    public mutating func apply(flag: String, value: () throws -> String) throws -> Bool {
+        func number(_ flag: String, _ range: ClosedRange<Double>) throws -> Double {
+            let text = try value()
+            guard let number = Double(text), range.contains(number) else { throw ServerError("\(flag) needs a number in \(range.lowerBound)...\(range.upperBound), not '\(text)'") }
+            return number
+        }
+        func portNumber(_ flag: String) throws -> UInt16 {
+            let text = try value()
+            guard let port = UInt16(text) else { throw ServerError("\(flag) needs a port number, not '\(text)'") }
+            return port
+        }
+        switch flag {
+        case "--host": host = try value()
+        case "--port": port = try portNumber(flag)
+        case "--tick-rate": tickRate = try number(flag, 1...240)
+        case "--snapshot-rate": snapshotRate = try number(flag, 1...240)
+        case "--max-clients": maxClients = Int(try number(flag, 1...4096))
+        case "--health-port": healthPort = try portNumber(flag)
+        case "--health-host": healthHost = try value()
+        case "--no-health": healthPort = nil
+        case "--duration": duration = try number(flag, 0.001...1e9)
+        case "--avatars": avatars = true
+        case "--stats-interval": statsInterval = try number(flag, 0.1...1e6)
+        case "--save-slot": saveSlot = try value()
+        case "--autosave": autosaveInterval = try number(flag, 0...1e9)
+        case "--bandwidth": bandwidthLimit = Int(try number(flag, 100...1e9))
+        case "--replicate":
+            let text = try value()
+            guard let mode = Replication(rawValue: text) else { throw ServerError("--replicate is auto, all or marked, not '\(text)'") }
+            replication = mode
+        case "--log":
+            let text = try value()
+            guard let format = ServerLogFormat(rawValue: text) else { throw ServerError("--log is json or text, not '\(text)'") }
+            logFormat = format
+        default: return false
+        }
+        return true
+    }
+}
+
+/// What `GET /healthz` answers (JSON), and the numbers of the `server.stats` log line.
+public struct DedicatedServerHealth: Codable, Equatable, Sendable {
+    /// "ok", or "stopping" during a shutdown (answered with HTTP 503 so load balancers drain).
+    public var status: String
+    public var name: String
+    public var scene: String?
+    public var version: String
+    public var uptimeSeconds: Double
+    /// The configured tick rate, and the one measured over the last `statsInterval` (or since start).
+    public var tickRate: Double
+    public var measuredTickRate: Double
+    public var ticks: Int
+    /// Mean and worst tick (simulation + network) in milliseconds, over the last `statsInterval`.
+    public var tickMsMean: Double
+    public var tickMsMax: Double
+    /// Times the loop fell more than 5 ticks behind and skipped ahead.
+    public var overruns: Int
+    public var clients: Int
+    public var maxClients: Int
+    public var entities: Int
+    public var replicatedEntities: Int
+    public var port: UInt16
+    /// This process's CPU use (user + system) over the last `statsInterval`, percent of one core.
+    public var cpuPercent: Double
+    /// Resident memory (Linux: current, from /proc; macOS: peak), in MB.
+    public var memoryMB: Double
+    /// Bytes per second to and from all clients, over the last second.
+    public var bytesOutPerSecond: Double
+    public var bytesInPerSecond: Double
+}
+
+@MainActor
+public final class DedicatedServer {
+    public let options: DedicatedServerOptions
+    public let world: World
+    public let net: NetServer
+    /// Typed gameplay messages (NetMessages.swift) over `net`: the game module registers its
+    /// handlers here (`GameModule.netMessages`). Clients must send the same protocol version
+    /// (`NetClientMessages`) or are told to update; `.connected` comes after that check.
+    public let messages: NetServerMessages
+    public let log: ServerLog
+    /// The game's name (the module's) and start scene, for the log and `/healthz`.
+    public let name: String
+    public let scene: String?
+    /// The server that is running, so game code (a module's systems) can reach it: hook its
+    /// events (`onClientConnected`, `onMessage`, `onShutdown`) or send messages through `net`.
+    public private(set) static weak var current: DedicatedServer?
+
+    public var onClientConnected: [@MainActor (NetClientID) -> Void] = []
+    public var onClientDisconnected: [@MainActor (NetClientID, NetDisconnectReason) -> Void] = []
+    /// Reliable messages from clients (`NetClient.send(message:)`), in order.
+    public var onMessage: [@MainActor (NetClientID, [UInt8]) -> Void] = []
+    /// Run when the server shuts down, before the save and before clients are disconnected:
+    /// flush the game's own state here.
+    public var onShutdown: [@MainActor () -> Void] = []
+
+    /// Ticks simulated so far, and the simulation time (ticks / tick rate).
+    public private(set) var tick = 0
+    public var time: Double { Double(tick) / options.tickRate }
+    /// With `options.avatars`, each client's character: spawned when it connects (a
+    /// `CharacterController` with a Transform, Name and MeshRenderer, replicated with an exact
+    /// Transform), moved by the `NetCharacterInput`s it sends, despawned when it leaves. The
+    /// client learns its entity's `EntityID` from a 16-byte reliable message (high then low
+    /// half, little-endian), as in the `netcharacter` demo.
+    public private(set) var avatars: [NetClientID: Entity] = [:]
+    /// Why the server is stopping (`requestStop`), once it is.
+    public private(set) var stopReason: String?
+    public private(set) var isStopped = false
+    /// The health endpoint while `run` serves it.
+    public private(set) var healthEndpoint: ServerHealthEndpoint?
+
+    private let replicatesAll: Bool
+    private let hasGround: Bool
+    private var avatarInputTime: [NetClientID: Double] = [:]
+    private var connectedAt: [NetClientID: Double] = [:]
+    private var startWall = DedicatedServer.monotonic()
+    private var overruns = 0
+    /// The measuring window: its wall-clock start, ticks, busy and worst tick seconds, CPU seconds at its start.
+    private var window = (start: DedicatedServer.monotonic(), ticks: 0, busy: 0.0, worst: 0.0, cpu: DedicatedServer.cpuSeconds())
+    private var lastWindow: (rate: Double, mean: Double, worst: Double, cpu: Double)?
+    private var nextStats: Double
+    private var nextAutosave: Double
+
+    /// A server for `world` (its systems already added: the module's, physics…) on `transport`.
+    /// `protocolVersion` and `registerMessages` are the game's typed messages
+    /// (`GameModule.netProtocolVersion`, `registerServerMessages`).
+    public init(world: World, transport: any NetTransport, options: DedicatedServerOptions, name: String, scene: String? = nil,
+                log: ServerLog? = nil, protocolVersion: UInt32 = 1, registerMessages: (@MainActor (NetServerMessages) -> Void)? = nil) {
+        self.options = options
+        self.world = world
+        self.name = name
+        self.scene = scene
+        self.log = log ?? ServerLog(format: options.logFormat)
+        net = NetServer(world: world, transport: transport)
+        net.maxClients = options.maxClients
+        net.sendInterval = 1 / (options.snapshotRate ?? options.tickRate)
+        net.bandwidthLimit = options.bandwidthLimit
+        messages = NetServerMessages(server: net, protocolVersion: protocolVersion)
+        registerMessages?(messages)
+        replicatesAll = options.replication == .all || (options.replication == .auto && world.count(of: Replicated.self) == 0)
+        hasGround = world.count(of: Collider.self) > 0
+        nextStats = options.statsInterval
+        nextAutosave = options.autosaveInterval
+        if replicatesAll { Self.markReplicated(world) }
+        if options.avatars && !world.systemNames(in: .fixedUpdate).contains("character") {
+            // Characters move in the world's fixed steps ("character", PhysicsECS.swift).
+            world.addPhysics(PhysicsWorld())
+        }
+        Self.current = self
+    }
+
+    // MARK: Worlds
+
+    /// What `GameRunner --server` replicates of an entity with a Transform when nothing is marked.
+    public static let autoReplicatedComponents = [Transform.componentName, MeshRenderer.componentName, Name.componentName]
+
+    /// A world whose entities without ids get them in spawn / load order ("network" numbering),
+    /// the same on the server and on clients that build the same starting world, so a client's
+    /// scene entities match the server's (Net phase 4). Turn `assignsEntityIDs` off after loading.
+    public static func numberedWorld() -> World {
+        let world = World()
+        var next: UInt64 = 0
+        world.entityIDGenerator = {
+            next += 1
+            return EntityID(high: 0x6E65_7477_6F72_6B00, low: next)  // "network"
+        }
+        world.assignsEntityIDs = true
+        return world
+    }
+
+    /// Marks every entity with a Transform and no `Replicated` with the auto components.
+    public static func markReplicated(_ world: World) {
+        var unmarked: [Entity] = []
+        world.query(Transform.self) { entity, _ in if !world.has(Replicated.self, for: entity) { unmarked.append(entity) } }
+        for entity in unmarked { world.add(Replicated(components: autoReplicatedComponents), to: entity) }
+    }
+
+    // MARK: Ticking
+
+    /// One tick: the module's systems and physics (`world.update`), avatar inputs, the network
+    /// (receive, timeouts, a snapshot when due), events, the periodic stats and autosave.
+    public func step() {
+        let dt = 1 / options.tickRate
+        let started = Self.monotonic()
+        if replicatesAll { Self.markReplicated(world) }
+        if options.avatars { applyAvatarInputs() }
+        world.update(dt: dt)
+        tick += 1
+        net.update(time: time)
+        handleEvents()
+        let busy = Self.monotonic() - started
+        window.ticks += 1
+        window.busy += busy
+        window.worst = max(window.worst, busy)
+        if time >= nextStats {
+            nextStats += options.statsInterval
+            closeWindow()
+            logStats()
+        }
+        if options.saveSlot != nil, options.autosaveInterval > 0, time >= nextAutosave {
+            nextAutosave += options.autosaveInterval
+            save(reason: "autosave")
+        }
+    }
+
+    private func handleEvents() {
+        for event in messages.update(time: time) {
+            switch event {
+            case .connected(let client):
+                connectedAt[client] = time
+                let address = net.peer(of: client).map { "\($0)" } ?? "?"
+                log.info("client.connected", ["client": .int(Int(client.value)), "peer": .string(address), "clients": .int(net.clients.count)])
+                if options.avatars { spawnAvatar(for: client) }
+                if let avatar = avatars[client] { messages.players[client] = avatar }
+                for hook in onClientConnected { hook(client) }
+            case .disconnected(let client, let reason):
+                clientLeft(client, reason: "\(reason)")
+                for hook in onClientDisconnected { hook(client, reason) }
+            case .message(let client, let bytes):
+                for hook in onMessage { hook(client, bytes) }
+            }
+        }
+    }
+
+    private func clientLeft(_ client: NetClientID, reason: String) {
+        let seconds = connectedAt.removeValue(forKey: client).map { time - $0 } ?? 0
+        if let avatar = avatars.removeValue(forKey: client) { world.despawn(avatar) }
+        messages.players[client] = nil
+        avatarInputTime[client] = nil
+        log.info("client.disconnected", ["client": .int(Int(client.value)), "reason": .string(reason), "seconds": .double(seconds),
+                                         "clients": .int(net.clients.count)])
+    }
+
+    // MARK: Avatars
+
+    private func spawnAvatar(for client: NetClientID) {
+        var position = Vec3(0, 0.05, 0)
+        // A spawn point the level marks by name, else the origin; players side by side.
+        let spawnNames: Set<String> = ["PlayerSpawn", "SpawnPoint", "Spawn"]
+        world.query(Name.self, Transform.self) { entity, name, _ in
+            if spawnNames.contains(name.value) { position = Transform(matrix: world.worldMatrix(of: entity)).position }
+        }
+        position.x += Float(avatars.count) * 1.5
+        var controller = CharacterController()
+        // Nothing to stand on: float instead of falling forever.
+        if !hasGround { controller.gravityScale = 0 }
+        let entity = world.spawn(
+            Transform(position: position), controller, Name("Player \(client.value)"), MeshRenderer(mesh: .cube),
+            Replicated(components: [Transform.componentName, CharacterController.componentName, Name.componentName, MeshRenderer.componentName],
+                       transform: .exact))
+        avatars[client] = entity
+        avatarInputTime[client] = time
+        guard let id = world.ensureID(of: entity) else { return }
+        var bytes: [UInt8] = []
+        for half in [id.high, id.low] { withUnsafeBytes(of: half.littleEndian) { bytes.append(contentsOf: $0) } }
+        net.send(message: bytes, to: client)
+    }
+
+    /// The newest input of each client sets its character's move velocity and jump for this
+    /// tick's fixed steps; a character whose client sent nothing for half a second stops.
+    private func applyAvatarInputs() {
+        for (client, entity) in avatars {
+            let commands = net.takeInputs(from: client, max: 64)
+            guard var controller = world.get(CharacterController.self, for: entity) else { continue }
+            if let last = commands.last(where: { (try? NetCharacterInput(decoding: $0.bytes)) != nil }),
+               let input = try? NetCharacterInput(decoding: last.bytes) {
+                input.apply(to: &controller)
+                avatarInputTime[client] = time
+            } else if time - (avatarInputTime[client] ?? time) > 0.5 {
+                controller.moveVelocity = .zero
+                controller.jump = false
+            }
+            world.add(controller, to: entity)
+        }
+    }
+
+    // MARK: Running
+
+    /// Serves until a signal, `requestStop` or `options.duration`: ticks at `tickRate` against
+    /// the monotonic clock (sleeping in between), answers the health endpoint every tick, then
+    /// shuts down. Returns the exit status (0).
+    public func run() throws -> Int32 {
+        ServerSignals.install()
+        if let port = options.healthPort { healthEndpoint = try ServerHealthEndpoint(host: options.healthHost, port: port) }
+        restore()
+        startWall = Self.monotonic()
+        window = (startWall, 0, 0, 0, Self.cpuSeconds())
+        log.log(.info, "server.started", startFields())
+        let dt = 1 / options.tickRate
+        var next = Self.monotonic()
+        while stopReason == nil {
+            if let signal = ServerSignals.take() { requestStop(reason: signal) ; break }
+            if let duration = options.duration, time >= duration { requestStop(reason: "duration elapsed"); break }
+            let now = Self.monotonic()
+            if now < next {
+                let wait = next - now
+                usleep(UInt32(min(wait, 1) * 1_000_000))  // a signal cuts it short
+                continue
+            }
+            step()
+            pollHealth()
+            next += dt
+            let late = Self.monotonic() - next
+            if late > 5 * dt {
+                overruns += 1
+                log.warning("server.overrun", ["behindSeconds": .double(late), "tick": .int(tick)])
+                next = Self.monotonic()
+            }
+        }
+        shutdown()
+        return 0
+    }
+
+    /// Asks the loop to end after this tick (thread-safe only from the main actor; signals use `ServerSignals`).
+    public func requestStop(reason: String) {
+        if stopReason == nil { stopReason = reason }
+    }
+
+    /// The graceful shutdown: stop accepting clients (new ones are told the server is full),
+    /// answer health checks with 503, run `onShutdown`, save, disconnect every client, close the
+    /// health endpoint. `run` calls it; tests may call it directly. Runs once.
+    public func shutdown() {
+        guard !isStopped else { return }
+        let reason = stopReason ?? "shutdown"
+        stopReason = reason
+        log.info("server.stopping", ["reason": .string(reason), "clients": .int(net.clients.count), "tick": .int(tick)])
+        net.maxClients = 0
+        pollHealth()
+        for hook in onShutdown { hook() }
+        if options.saveSlot != nil { save(reason: "shutdown") }
+        for client in net.clients {
+            net.disconnect(client)
+            clientLeft(client, reason: "server shutting down")
+        }
+        _ = net.pollEvents()
+        healthEndpoint?.close()
+        healthEndpoint = nil
+        isStopped = true
+        closeWindow()
+        log.info("server.stopped", ["reason": .string(reason), "ticks": .int(tick), "uptimeSeconds": .double(Self.monotonic() - startWall),
+                                    "snapshots": .int(Int(net.tick))])
+        if Self.current === self { Self.current = nil }
+    }
+
+    private func pollHealth() {
+        healthEndpoint?.poll(now: Self.monotonic()) { method, path in
+            response(method: method, path: path)
+        }
+    }
+
+    /// The health endpoint's answer to `method path`.
+    public func response(method: String, path: String) -> ServerHealthEndpoint.Response {
+        guard method == "GET" || method == "HEAD" else {
+            return .init(status: 405, body: "{\"error\":\"GET only\"}")
+        }
+        switch path {
+        case "/healthz", "/health", "/":
+            let health = self.health()
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            let body = (try? encoder.encode(health)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+            return .init(status: health.status == "ok" ? 200 : 503, body: body)
+        default:
+            return .init(status: 404, body: "{\"error\":\"not found\",\"endpoints\":[\"/healthz\"]}")
+        }
+    }
+
+    /// The numbers `/healthz` reports.
+    public func health() -> DedicatedServerHealth {
+        let current = currentWindow()
+        var bytesOut = 0.0, bytesIn = 0.0
+        for client in net.clients {
+            guard let report = net.statsReport(for: client) else { continue }
+            bytesOut += report.bytesOutPerSecond
+            bytesIn += report.bytesInPerSecond
+        }
+        return DedicatedServerHealth(
+            status: stopReason == nil ? "ok" : "stopping", name: name, scene: scene, version: EngineVersion.current,
+            uptimeSeconds: (Self.monotonic() - startWall).rounded(toPlaces: 3), tickRate: options.tickRate,
+            measuredTickRate: current.rate.rounded(toPlaces: 2), ticks: tick,
+            tickMsMean: (current.mean * 1000).rounded(toPlaces: 3), tickMsMax: (current.worst * 1000).rounded(toPlaces: 3),
+            overruns: overruns, clients: net.clients.count, maxClients: options.maxClients, entities: world.entityCount,
+            replicatedEntities: world.count(of: Replicated.self), port: (net.transport as? UDPTransport)?.port ?? options.port,
+            cpuPercent: current.cpu.rounded(toPlaces: 2), memoryMB: (Double(Self.residentBytes()) / 1_048_576).rounded(toPlaces: 1),
+            bytesOutPerSecond: bytesOut.rounded(toPlaces: 1), bytesInPerSecond: bytesIn.rounded(toPlaces: 1))
+    }
+
+    private func startFields() -> [(String, ServerLogValue)] {
+        var fields: [(String, ServerLogValue)] = [
+            ("name", .string(name)), ("version", .string(EngineVersion.current)),
+            ("host", .string(options.host)), ("port", .int(Int((net.transport as? UDPTransport)?.port ?? options.port))),
+            ("tickRate", .double(options.tickRate)), ("snapshotRate", .double(options.snapshotRate ?? options.tickRate)),
+            ("maxClients", .int(options.maxClients)), ("entities", .int(world.entityCount)),
+            ("replicated", .int(world.count(of: Replicated.self))), ("replicatesAll", .bool(replicatesAll)),
+            ("avatars", .bool(options.avatars)), ("graphics", .string("none")), ("protocolVersion", .int(Int(messages.protocolVersion))),
+        ]
+        if let scene { fields.insert(("scene", .string(scene)), at: 1) }
+        if let health = healthEndpoint { fields.append(("healthPort", .int(Int(health.port)))) }
+        if let slot = options.saveSlot { fields.append(("saveSlot", .string(slot))) }
+        return fields
+    }
+
+    private func logStats() {
+        let health = health()
+        log.info("server.stats", [
+            "uptimeSeconds": .double(health.uptimeSeconds), "ticks": .int(health.ticks), "measuredTickRate": .double(health.measuredTickRate),
+            "tickMsMean": .double(health.tickMsMean), "tickMsMax": .double(health.tickMsMax), "overruns": .int(health.overruns),
+            "clients": .int(health.clients), "entities": .int(health.entities), "cpuPercent": .double(health.cpuPercent),
+            "memoryMB": .double(health.memoryMB), "bytesOutPerSecond": .double(health.bytesOutPerSecond),
+            "bytesInPerSecond": .double(health.bytesInPerSecond),
+        ])
+        for client in net.clients {
+            guard let report = net.statsReport(for: client) else { continue }
+            log.info("client.stats", ["client": .int(Int(client.value)), "rttMs": .double(report.rttMs ?? -1), "lossPercent": .double(report.lossPercent),
+                                      "kbitOut": .double(report.bytesOutPerSecond * 8 / 1000), "kbitIn": .double(report.bytesInPerSecond * 8 / 1000),
+                                      "lastSnapshotBytes": .int(report.lastSnapshotBytes ?? 0)])
+        }
+    }
+
+    /// Ends the current measuring window (tick rate, tick times, CPU) and starts the next.
+    private func closeWindow() {
+        lastWindow = currentWindow()
+        window = (Self.monotonic(), 0, 0, 0, Self.cpuSeconds())
+    }
+
+    private func currentWindow() -> (rate: Double, mean: Double, worst: Double, cpu: Double) {
+        let elapsed = Self.monotonic() - window.start
+        guard window.ticks > 0, elapsed > 0 else { return lastWindow ?? (0, 0, 0, 0) }
+        let cpu = (Self.cpuSeconds() - window.cpu) / elapsed * 100
+        return (Double(window.ticks) / elapsed, window.busy / Double(window.ticks), window.worst, cpu)
+    }
+
+    // MARK: Saves
+
+    private var saves: SaveGames { SaveGames(app: options.saveApp) }
+
+    private struct SaveState: Codable {
+        var ticks: Int
+        var time: Double
+        var name: String
+    }
+
+    private func restore() {
+        guard let slot = options.saveSlot, saves.exists(slot: slot) else { return }
+        do {
+            let game = try saves.load(slot: slot)
+            let roots = try game.apply(to: world)
+            log.info("save.restored", ["slot": .string(slot), "roots": .int(roots.count)])
+        } catch {
+            log.error("save.restoreFailed", ["slot": .string(slot), "error": .string("\(error)")])
+        }
+    }
+
+    private func save(reason: String) {
+        guard let slot = options.saveSlot else { return }
+        do {
+            try saves.save(slot: slot, state: SaveState(ticks: tick, time: time, name: name), world: world, sceneName: scene ?? "", playtime: time)
+            log.info("save.written", ["slot": .string(slot), "reason": .string(reason)])
+        } catch {
+            log.error("save.failed", ["slot": .string(slot), "reason": .string(reason), "error": .string("\(error)")])
+        }
+    }
+
+    // MARK: Process
+
+    /// Seconds on the monotonic clock.
+    static func monotonic() -> Double {
+        var now = timespec()
+        clock_gettime(CLOCK_MONOTONIC, &now)
+        return Double(now.tv_sec) + Double(now.tv_nsec) / 1e9
+    }
+
+    /// `RUSAGE_SELF` as `getrusage` takes it (an enum in Glibc's headers).
+    #if canImport(Glibc)
+    static let rusageSelf = __rusage_who_t(RUSAGE_SELF.rawValue)
+    #else
+    static let rusageSelf = RUSAGE_SELF
+    #endif
+
+    /// CPU seconds (user + system) this process has used.
+    static func cpuSeconds() -> Double {
+        var usage = rusage()
+        getrusage(Self.rusageSelf, &usage)
+        func seconds(_ time: timeval) -> Double { Double(time.tv_sec) + Double(time.tv_usec) / 1e6 }
+        return seconds(usage.ru_utime) + seconds(usage.ru_stime)
+    }
+
+    /// Resident memory in bytes: current on Linux (/proc/self/statm), peak elsewhere.
+    static func residentBytes() -> Int {
+        #if os(Linux)
+        if let text = try? String(contentsOfFile: "/proc/self/statm", encoding: .utf8) {
+            let fields = text.split(separator: " ")
+            if fields.count > 1, let pages = Int(fields[1]) { return pages * Int(sysconf(Int32(_SC_PAGESIZE))) }
+        }
+        #endif
+        var usage = rusage()
+        getrusage(Self.rusageSelf, &usage)
+        #if os(Linux)
+        return Int(usage.ru_maxrss) * 1024
+        #else
+        return Int(usage.ru_maxrss)
+        #endif
+    }
+}
+
+/// SIGTERM and SIGINT for a dedicated server: the first asks the loop to stop (gracefully),
+/// a second SIGINT exits at once. SIGPIPE is ignored (a health check that hangs up mid-answer).
+enum ServerSignals {
+    nonisolated(unsafe) static var received: Int32 = 0
+    nonisolated(unsafe) static var installed = false
+
+    static func install() {
+        guard !installed else { return }
+        installed = true
+        signal(SIGPIPE, SIG_IGN)
+        let handler: @convention(c) (Int32) -> Void = { signal in
+            if ServerSignals.received != 0 && signal == SIGINT { _exit(130) }
+            ServerSignals.received = signal
+        }
+        signal(SIGTERM, handler)
+        signal(SIGINT, handler)
+    }
+
+    /// The signal received since the last call, by name.
+    static func take() -> String? {
+        let signal = received
+        guard signal != 0 else { return nil }
+        received = -1  // stays non-zero: a second SIGINT exits
+        switch signal {
+        case SIGTERM: return "SIGTERM"
+        case SIGINT: return "SIGINT"
+        case -1: return nil
+        default: return "signal \(signal)"
+        }
+    }
+}
+
+extension Double {
+    func rounded(toPlaces places: Int) -> Double {
+        let scale = pow(10, Double(places))
+        return (self * scale).rounded() / scale
+    }
+}
+#endif
