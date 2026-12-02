@@ -128,4 +128,5 @@ extension DemoScene {
     MaterialGraphsScene.self,
     SkinScene.self,
     ShadowFaceScene.self,
+    MMOHUDScene.self,
 ]

@@ -117,7 +117,10 @@ enum NetRun {
     static func makeGameplay(messages: NetClientMessages, world: World, module: GameModule) -> NetGameplayClient? {
         let configuration = module.gameplayClientConfiguration()
         guard !configuration.services.isEmpty else { return nil }
-        return NetGameplayClient(messages: messages, world: world, configuration: configuration)
+        let gameplay = NetGameplayClient(messages: messages, world: world, configuration: configuration)
+        // The game UI layer's gameplay HUD acts through it (casts, targets, inventory, loot…).
+        GameplayHUD.register(gameplay, for: world)
+        return gameplay
     }
 
     /// A client without a window: prints its stats every two seconds.
@@ -231,6 +234,8 @@ final class NetClientGame: Game {
     private var messages: NetClientMessages!
     private var gameplay: NetGameplayClient?
     private var renderer: SceneRenderer!
+    /// The game's UI over the replicated world: `UILayoutPlayer` layouts and the gameplay HUD.
+    private let ui = UIContext.gameUI()
 
     init(module: GameModule, sceneURL: URL?, server: NetServerAddress, options: NetRunOptions) {
         self.module = module
@@ -248,8 +253,14 @@ final class NetClientGame: Game {
         client = try NetRun.makeClient(world: world, server: server, verifyCertificate: options.verifyCertificate, token: options.token)
         messages = NetRun.makeMessages(client: client, module: module)
         gameplay = NetRun.makeGameplay(messages: messages, world: world, module: module)
-        // No systems: the client only shows what the server sends (the world still propagates
-        // transforms and prepares rendering).
+        // No game systems: the client only shows what the server sends (the world still
+        // propagates transforms and prepares rendering). The game UI layer shows the scene's
+        // layouts, and its gameplay HUD acts through `gameplay`.
+        let assets = sceneURL.flatMap { ScenePlayback.projectAssets(containing: $0) }
+        renderer.assets = assets
+        let layer = world.addGameUI(assets: { assets }, in: ui.root)
+        if let assets { layer.images = UIBuildView.imageLoader(renderer: renderer, assets: assets) }
+        layer.input = engine.input
         engine.world = world
         engine.showDebugOverlay = true
         engine.debugOverlayLines = { [client] in client!.statsReport().overlayLines }
@@ -257,6 +268,7 @@ final class NetClientGame: Game {
     }
 
     func update(engine: Engine, dt: Float) {
+        ui.update(engine: engine, dt: dt)
         client.update(dt: Double(dt))
         for event in messages.update() {
             switch event {
@@ -272,7 +284,10 @@ final class NetClientGame: Game {
         }
     }
 
-    func renderOffscreen(engine: Engine, frame: Frame) { renderer.renderOffscreen(world: world, engine: engine, frame: frame) }
+    func renderOffscreen(engine: Engine, frame: Frame) {
+        renderer.renderOffscreen(world: world, engine: engine, frame: frame)
+        ui.draw(into: engine.ui)
+    }
     func render(engine: Engine, pass: RenderPass) { renderer.draw(pass) }
 }
 

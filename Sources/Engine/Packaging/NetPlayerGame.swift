@@ -83,6 +83,9 @@ public final class NetPlayerGame: Game {
     public private(set) var avatarPath: Float = 0
     private var lastAvatarPosition: Vec3?
     private var renderer: SceneRenderer!
+    /// The game's UI over the replicated world: its `UILayoutPlayer` layouts and the gameplay
+    /// HUD (`world.gameUI`), which acts through `gameplay`.
+    public let ui = UIContext.gameUI()
     private var lastInputTime = -1.0
     private var nextReport = 1.0
     private var connectedID: NetClientID?
@@ -143,7 +146,11 @@ public final class NetPlayerGame: Game {
         let gameplayConfiguration = module.gameplayClientConfiguration()
         if !gameplayConfiguration.services.isEmpty {
             gameplay = NetGameplayClient(messages: messages, world: world, configuration: gameplayConfiguration)
+            GameplayHUD.register(gameplay, for: world)
         }
+        let layer = world.addGameUI(assets: { [assets] in assets }, in: ui.root)
+        layer.images = UIBuildView.imageLoader(renderer: renderer, assets: assets)
+        layer.input = engine.input
         engine.world = world
         Self.log("Connecting to \(server)")
     }
@@ -164,6 +171,7 @@ public final class NetPlayerGame: Game {
             disconnected = nil
             return
         }
+        ui.update(engine: engine, dt: dt)
         sendInput(engine: engine)
         client.update(dt: Double(dt))
         for event in messages.update() {
@@ -269,7 +277,10 @@ public final class NetPlayerGame: Game {
         return rounded.isFinite ? "\(rounded)" : "0"
     }
 
-    public func renderOffscreen(engine: Engine, frame: Frame) { renderer.renderOffscreen(world: world, engine: engine, frame: frame) }
+    public func renderOffscreen(engine: Engine, frame: Frame) {
+        renderer.renderOffscreen(world: world, engine: engine, frame: frame)
+        ui.draw(into: engine.ui)
+    }
     public func render(engine: Engine, pass: RenderPass) { renderer.draw(pass) }
 
     static func log(_ line: String) {

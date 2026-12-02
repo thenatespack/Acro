@@ -3,7 +3,7 @@
 Gameplay building blocks that live in `EngineScene/Gameplay` (components and world API) and
 `Engine/Gameplay` (the play-mode systems `world.addGameplay` installs). Damage, hitboxes and
 interaction are described in [Tools.md](../Tools.md) ("Combat and interaction"); this page covers
-stats, abilities, targeting, threat and combat state, items, loot and vendors, MMO NPC behavior (aggro, leash, spawners, encounters), and quests with per-player phasing.
+stats, abilities, targeting, threat and combat state, items, loot and vendors, MMO NPC behavior (aggro, leash, spawners, encounters), quests with per-player phasing, and the HUD that shows them (HUD bindings, at the end).
 
 **Networked play:** every service below has a server and a client over typed messages, and hosts
 make them all at once: a dedicated server (`DedicatedServer.gameplay`), GameRunner `--connect`,
@@ -1267,3 +1267,71 @@ first). The entity must be that client's player (`net.start` and `net.view` retu
 server-side only: `inventory.give`, `inventory.remove`, `inventory.get`, `quest.state` event and
 flag ops, `loot.group`, `loot.state` (roll choices), `target.tab`, `target.click`, `threat.get`,
 `combat.state`, `ability.state`, `ability.log`, and the file tools.
+
+## HUD bindings (ACRO_NEEDS 27)
+
+The MMO HUD widgets of `.ui` layouts (action bars, unit frames, cast bars, auras, bags, lists,
+nameplates…; see [Builders.md](Builders.md#mmo-hud-kit)) show values the **gameplay HUD**
+(`GameplayHUD`, `Engine/UI/HUD/GameplayHUD.swift`) writes every frame from a world. It reads the
+same world API offline and on a network client, whose world mirrors the server (`NetGameplayClient`:
+casts, auras, cooldowns, the combat log, targets, threat, combat state, the inventory, quests), and
+acts through the client's typed requests when there is one. The game UI layer makes one for any
+layout with a HUD widget; game code can make its own:
+
+```swift
+let hud = GameplayHUD(world: world)          // the player: hud.player, the network client's, else the first Caster with player
+hud.attach(world.gameUI!)                     // or hud.attach(view) for a UIBuildView of its own
+hud.setActionBar(1, ["Spells/FrostBolt.ability", "Spells/Blink.ability", "item:healingPotion"])
+hud.pressSlot(bar: 1, 0)                      // casts at the target, like a click or its keybind
+hud.openWindow("bags"); hud.openVendor(npc); hud.openLoot(corpse)
+hud.confirm("Abandon Wolf Cull?") { ok in … }
+hud.uiScale = 1.25
+```
+
+It writes only the keys the attached layouts read (a layout without nameplates costs no projection).
+
+| Key | Value | From |
+|---|---|---|
+| `player`, `target`, `targetTarget`, `focus`, `pet` | A unit (below); `{exists: false}` when there is none | `world.target(of:)`, `targetOfTarget(of:)`, `focusTarget(of:)`, `pets(of:)` |
+| `party`, `raid`, `inParty`, `inRaid` | The other group members (up to 4) / everyone (over 5 members is a raid) | The player's `LootGroup` (`world.lootGroup(of:)`; the social item 18 will own groups) |
+| `actionBar1` … `actionBar5` | 12 slots each: `{ability \| item, name, icon, cooldown, cooldownDuration, gcd, gcdDuration, charges, maxCharges, count, usable, inRange, enoughResource, active, tooltip}` | `cooldownRemaining`, `CasterTimers.cooldownDurations` / `gcd` / `gcdDurations`, `charges(of:for:)`, `castFailure` (the tints) |
+| `spellbook` | `{ability, name, icon, rank, rankText, tooltip}` | The player's `Caster.abilities` |
+| `bags`, `equipment`, `money`, `moneyText` | Cells `{location ("0:3" or "mainHand"), slot, item, name, icon, quality, count, equippable, empty, tooltip}` | The player's `Inventory` (the client's mirror) and the item definitions |
+| `stats` | `{stat, name, value}` | `Attributes.values`, `statBreakdown` display names |
+| `loot` | `{open, money, moneyText, items: [{index, item, name, label, icon, quality, count, locked, personal, tooltip}]}` | `NetLootClient.window`, else the corpse's `Loot.view(for:)` |
+| `rolls` | `{roll, item, name, icon, quality, count, remaining, timeout, canNeed, choice}` | `NetLootClient.rolls`, else `world.loot.rolls` the player is eligible for |
+| `vendor` | `{open, name, greeting, repairCost, repairText, offers: [{index, item, name, priceText, stockText, …}], buyback: […]}` | `NetVendorClient.window`, else `vendorOffers` / `vendorBuyback` / `repairCost` |
+| `quests`, `questTracker`, `questSelected` | Log rows `{quest, title, status, progress, selected}`, tracker lines, the selected quest's `{title, description, objectives}` | `NetQuestClient.record`, else `questRecord(owner)`, and the quest definitions |
+| `combatLog` | `{sequence, text, kind, category (damage, heal, aura, cast, other), mine}`, the last `combatLogLines` (300) | `world.abilities.entries(after:)`, `combatLogText` |
+| `combatText` | `{id, text, kind (damage, heal, miss), crit, target (player, target)}` for lines about the player | The combat log |
+| `nameplates` | `{entity, x, y, name, level, health, healthMax, reaction, targeted, cast, scale, alpha, distance}` | Units with `Health` within `nameplateRange` (45 m) of the camera, in front of it, the nearest `maxNameplates` (60), far to near |
+| `dialog`, `errorText`, `uiScale`, `combatLogFilter`, `inCombat`, `hasTarget` | The open dialog, the last cast failure ("Not enough resources", 2.5 s), the UI scale, the log filter | |
+
+A **unit** is `{exists, entity, name, level, health, healthMax, dead, power, powerMax, powerType,
+inCombat, isPlayer, reaction (hostile, neutral, friendly), targeted, threat (0 none, 1 on the
+table, 2 at 80% of the top or more, 3 tanking), threatPercent, cast, auras}`. Power is the first
+pool of its `Attributes` (the owner's) or `VisibleStats` (everyone else's). `cast` is `{id, name,
+ability, progress, remaining, duration, channeled, interruptible, state (casting, interrupted,
+failed), pushback}`: an interrupted or failed cast stays a moment as a red bar. An **aura** is `{key,
+name, icon, remaining, duration, stacks, harmful, dispelType, mine, tooltip}`.
+
+**Tooltips** are lists of `{text, color, right, rightColor, size}` lines. An ability's has its name
+and rank, cost and range, cast time and cooldown, and each effect with its formula evaluated for the
+player now ("Deals 68 frost damage": 30 + 48 spell power × 0.8). An item's has its name in its
+quality's color, binding, slot, stats, durability, requirements in red when the player doesn't meet
+them, its use, sell price, and how its stats compare with the item equipped in that slot.
+
+**Networked play:** the hosts register their client for the world (`GameplayHUD.register(_:for:)`:
+GameRunner `--connect`, `NetPlayerGame`, editor network play), and GameRunner `--connect` and
+`NetPlayerGame` now show the scene's `.ui` layouts (a game UI layer) over the replicated world. In
+editor network play the HUD follows the Game view: the viewed client's world and requests, or the
+server's world. A client sees what is replicated to it: the player's `Health` and `Target` (avatars
+replicate them), the mirrored casts, auras, cooldowns, log, threat and combat state, its inventory
+and quest log; power bars and levels of other units need `VisibleStats` in their `Replicated`
+components, and the action bars fill from the player's `Caster` when it is replicated, else from
+the layout's sample `actionBar` values that name loadable abilities, else `setActionBar`.
+
+Tests: `MMOHudTests` (bindings from a fight, cast bar interrupts and pushback, clicks that cast and
+target, drag and drop between the bags, equipment, spellbook and action bar windows, dialogs and
+roll popups, cooldown sweep geometry, a 1,000-row list, nameplate culling and caps, UI scale),
+`MMOHudToolsTests` (the UI tab's palette, icons and forms; the presets made and bound over MCP).
