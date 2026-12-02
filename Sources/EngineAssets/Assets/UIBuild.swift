@@ -58,12 +58,47 @@ public enum UIBuildWidgetType: String, Codable, CaseIterable, Sendable {
     /// A line of text the player types; sends its event on Enter.
     case textField
 
+    // MMO HUD widgets (UIBuildHUD.swift): each shows the value its `bind` names, in the shape the
+    // gameplay HUD (`GameplayHUD`, Engine) writes, and sends its event with what was clicked or dropped.
+
+    /// Ability / item slots with cooldown sweeps, keybinds, charges and usable tints (an array of slots).
+    case actionBar
+    /// A cast or channel bar with interrupt and pushback feedback (a unit, or its `cast`).
+    case castBar
+    /// A unit's name, level, health and power, combat and threat state and auras (a unit object).
+    case unitFrame
+    /// Party or raid frames in a grid (an array of units).
+    case unitGrid
+    /// Buff or debuff icons with timers and stacks (an array of auras, or a unit).
+    case auraRow
+    /// Item slots: bags, equipment, loot (an array of items); drag and drop between them.
+    case itemGrid
+    /// A virtualized, scrollable list or table (an array of rows): quest log, vendor, combat log, rosters.
+    case list
+    /// Floating combat text: damage, heals, crits and misses (an array of events).
+    case combatText
+    /// World-space plates over units: name, health and cast bars (an array of plates).
+    case nameplates
+    /// A modal confirm or text-input dialog (an object; shown while it is set).
+    case dialog
+    /// Need / greed / pass roll popups (an array of rolls).
+    case rollFrame
+    /// The keybind list of the settings screen (ACRO_NEEDS 29): category rows or action rows with
+    /// their two bindings, conflicts marked; focusable, so mouse, keyboard and gamepad all work.
+    /// `KeybindSettings` (Engine) fills it and answers its events.
+    case keybindList
+
     /// Whether the player changes its value (slider, toggle, text field): it writes its bound key and sends its event.
     public var isInput: Bool { self == .slider || self == .toggle || self == .textField }
     /// Whether keyboard / gamepad focus can land on it (buttons and inputs).
-    public var isFocusable: Bool { self == .button || isInput }
-    /// Whether it sends an event (a button or an input).
-    public var sendsEvents: Bool { self == .button || isInput }
+    public var isFocusable: Bool { self == .button || isInput || self == .keybindList }
+    /// Whether it sends an event (a button, an input or a HUD widget that can be clicked).
+    public var sendsEvents: Bool { self == .button || isInput || self == .keybindList || (isHUD && self != .castBar && self != .combatText) }
+    /// Whether it is one of the MMO HUD widgets, which show structured gameplay values (UIBuildHUD.swift).
+    public var isHUD: Bool { Self.hudTypes.contains(self) }
+    /// The MMO HUD widget types.
+    public static let hudTypes: [UIBuildWidgetType] = [.actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list,
+                                                       .combatText, .nameplates, .dialog, .rollFrame]
 
     /// Whether children can hang from it.
     public var isContainer: Bool { self == .panel || self == .vstack || self == .hstack }
@@ -222,6 +257,41 @@ public enum UIBuildToggleStyle: String, Codable, CaseIterable, Sendable {
     case `switch`
 }
 
+/// A column of a `list` widget shown as a table.
+public struct UIBuildColumn: Codable, Equatable, Sendable {
+    /// The row field it shows (`{field}` placeholders also work: "{count} x {name}").
+    public var key: String
+    /// The header ("" shows the key).
+    public var title: String
+    /// Points (0: shares the space left).
+    public var width: Float
+    public var align: UIBuildTextAlign
+
+    public init(key: String = "", title: String = "", width: Float = 0, align: UIBuildTextAlign = .left) {
+        self.key = key
+        self.title = title
+        self.width = width
+        self.align = align
+    }
+
+    private enum CodingKeys: String, CodingKey { case key, title, width, align }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(key: try c.decodeIfPresent(String.self, forKey: .key) ?? "", title: try c.decodeIfPresent(String.self, forKey: .title) ?? "",
+                  width: try c.decodeIfPresent(Float.self, forKey: .width) ?? 0,
+                  align: try c.decodeIfPresent(UIBuildTextAlign.self, forKey: .align) ?? .left)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(key, forKey: .key)
+        if !title.isEmpty { try c.encode(title, forKey: .title) }
+        if width != 0 { try c.encode(width, forKey: .width) }
+        if align != .left { try c.encode(align, forKey: .align) }
+    }
+}
+
 /// A bar's colors: the accent, or green → warning → danger as it empties.
 public enum UIBuildBarKind: String, Codable, CaseIterable, Sendable {
     case progress, health
@@ -322,8 +392,30 @@ public struct UIBuildWidget: Codable, Equatable, Sendable {
     public var navLeft: String
     public var navRight: String
 
+    // MMO HUD widgets (`UIBuildWidgetType.isHUD`).
+    /// Slots shown (an action bar's buttons, the most aura icons, an item grid's or unit grid's cells; 0: as many as the value has).
+    public var slots: Int
+    /// Cells per row (0: all in one row; a list: unused).
+    public var columns: Int
+    /// An icon's or cell's edge, a list's row height, a nameplate's width (0: the widget's default).
+    public var cellSize: Float
+    /// Which entries show: an aura row's "buffs", "debuffs", "mine" or "all"; a list's row filter
+    /// ("kind:damage,heal" keeps rows whose field is one of those, other text keeps rows containing it). `{key}` placeholders work.
+    public var filter: String
+    /// A look: a unit frame's "player", "target", "small", "party" or "raid".
+    public var variant: String
+    /// A bar's maximum as a value key (overrides `max` while it holds a number above 0).
+    public var maxBind: String
+    /// A list's columns (empty: one line per row from its `text` or `name`).
+    public var tableColumns: [UIBuildColumn]
+    /// An action bar's key labels, one per slot separated by spaces ("1 2 3 4 5 6 7 8 9 0 - =").
+    public var keybinds: String
+    /// A list keeps its newest (last) row in view while scrolled to the end (a combat log).
+    public var follow: Bool
+
     // Bindings.
     /// The value key this widget shows: a bar's fill, a label's / button's text (unless the text has `{…}` placeholders), an image's path.
+    /// A HUD widget's data ("target", "actionBar1", "loot.items"); dotted paths reach into objects and arrays.
     public var bind: String
     /// Shown only while this value is truthy ("!key": while it is falsy); "" always.
     public var visibleWhen: String
@@ -338,7 +430,18 @@ public struct UIBuildWidget: Codable, Equatable, Sendable {
                 event: String = "", bind: String = "", visibleWhen: String = "", min: Float = 0, step: Float = 0, on: Bool = false,
                 toggleStyle: UIBuildToggleStyle = .checkbox, placeholder: String = "", maxLength: Int = 0,
                 show: UIBuildTransition? = nil, hide: UIBuildTransition? = nil, tween: Float = 0, navUp: String = "",
-                navDown: String = "", navLeft: String = "", navRight: String = "") {
+                navDown: String = "", navLeft: String = "", navRight: String = "", slots: Int = 0, columns: Int = 0, cellSize: Float = 0,
+                filter: String = "", variant: String = "", maxBind: String = "", tableColumns: [UIBuildColumn] = [], keybinds: String = "",
+                follow: Bool = false) {
+        self.slots = slots
+        self.columns = columns
+        self.cellSize = cellSize
+        self.filter = filter
+        self.variant = variant
+        self.maxBind = maxBind
+        self.tableColumns = tableColumns
+        self.keybinds = keybinds
+        self.follow = follow
         self.navUp = navUp
         self.navDown = navDown
         self.navLeft = navLeft
@@ -392,7 +495,7 @@ public struct UIBuildWidget: Codable, Equatable, Sendable {
         case id, type, parent, anchor, offset, width, height, grow, padding, spacing, align, justify, background, borderColor,
              cornerRadius, opacity, hidden, text, fontSize, color, textAlign, wrap, shadow, image, fit, value, max, kind, segments,
              trail, primary, event, bind, visibleWhen, min, step, on, toggleStyle, placeholder, maxLength, show, hide, tween,
-             navUp, navDown, navLeft, navRight
+             navUp, navDown, navLeft, navRight, slots, columns, cellSize, filter, variant, maxBind, tableColumns, keybinds, follow
     }
 
     /// Every key is optional.
@@ -419,6 +522,9 @@ public struct UIBuildWidget: Codable, Equatable, Sendable {
         w.hide = try c.decodeIfPresent(UIBuildTransition.self, forKey: .hide)
         try read(.tween, &w.tween)
         try read(.navUp, &w.navUp); try read(.navDown, &w.navDown); try read(.navLeft, &w.navLeft); try read(.navRight, &w.navRight)
+        try read(.slots, &w.slots); try read(.columns, &w.columns); try read(.cellSize, &w.cellSize); try read(.filter, &w.filter)
+        try read(.variant, &w.variant); try read(.maxBind, &w.maxBind); try read(.tableColumns, &w.tableColumns)
+        try read(.keybinds, &w.keybinds); try read(.follow, &w.follow)
         self = w
     }
 
@@ -448,6 +554,9 @@ public struct UIBuildWidget: Codable, Equatable, Sendable {
         try c.encodeIfPresent(show, forKey: .show); try c.encodeIfPresent(hide, forKey: .hide); try write(.tween, tween, d.tween)
         try write(.navUp, navUp, d.navUp); try write(.navDown, navDown, d.navDown); try write(.navLeft, navLeft, d.navLeft)
         try write(.navRight, navRight, d.navRight)
+        try write(.slots, slots, d.slots); try write(.columns, columns, d.columns); try write(.cellSize, cellSize, d.cellSize)
+        try write(.filter, filter, d.filter); try write(.variant, variant, d.variant); try write(.maxBind, maxBind, d.maxBind)
+        try write(.tableColumns, tableColumns, d.tableColumns); try write(.keybinds, keybinds, d.keybinds); try write(.follow, follow, d.follow)
     }
 
     /// The event a press of this button (or a change of this input) sends.
@@ -457,9 +566,10 @@ public struct UIBuildWidget: Codable, Equatable, Sendable {
     public var valueKeys: [String] {
         var keys: [String] = []
         if !bind.isEmpty { keys.append(bind) }
+        if !maxBind.isEmpty, !keys.contains(maxBind) { keys.append(maxBind) }
         let visible = visibleWhen.hasPrefix("!") ? String(visibleWhen.dropFirst()) : visibleWhen
         if !visible.isEmpty { keys.append(visible) }
-        for key in UIBuild.placeholders(in: text) where !keys.contains(key) { keys.append(key) }
+        for key in UIBuild.placeholders(in: text) + UIBuild.placeholders(in: filter) where !keys.contains(key) { keys.append(key) }
         return keys
     }
 }
@@ -596,18 +706,21 @@ public struct UIBuild: Codable, Equatable, Sendable {
         ])
     }
 
-    /// Layouts to start from by name: "hud" (`starter`), "menu", "dialogue" (DialogueLayout.swift), "empty".
+    /// Layouts to start from by name: "hud" (`starter`), "menu", "dialogue" (DialogueLayout.swift),
+    /// "empty", and the MMO HUD and its windows (UIBuildHUD.swift): "mmoHud", "mmoBags",
+    /// "mmoCharacter", "mmoQuestLog", "mmoVendor", "mmoLoot", "mmoCombatLog", "mmoSpellbook", and
+    /// the settings screens (UIBuildSettings.swift): "settings" and "keybinds".
     public static func preset(_ name: String) -> UIBuild? {
         switch name {
         case "hud": starter
         case "menu": menu
         case "dialogue": dialogue
         case "empty": UIBuild()
-        default: nil
+        default: mmoPreset(name) ?? settingsPreset(name)
         }
     }
 
-    public static let presetNames = ["hud", "menu", "dialogue", "empty"]
+    public static let presetNames = ["hud", "menu", "dialogue", "empty"] + mmoPresetNames + settingsPresetNames
 
     // MARK: Lookup
 
@@ -669,10 +782,42 @@ public struct UIBuild: Codable, Equatable, Sendable {
         while let open = rest.firstIndex(of: "{"), let close = rest[open...].firstIndex(of: "}") {
             result += rest[..<open]
             let key = rest[rest.index(after: open)..<close].trimmingCharacters(in: .whitespaces)
-            result += values[key].map(display) ?? ""
+            result += lookup(key, in: values).map(display) ?? ""
             rest = rest[rest.index(after: close)...]
         }
         return result + rest
+    }
+
+    /// The value of `key`: the key itself when it is set, else a dotted path into objects and
+    /// arrays ("target.name", "party.0.health", "loot.items").
+    public static func lookup(_ key: String, in values: [String: JSONValue]) -> JSONValue? {
+        if let value = values[key] { return value }
+        guard key.contains(".") else { return nil }
+        let parts = key.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        // The longest set prefix ("quest.wolfCull" may itself be a key) then the rest as a path.
+        for split in stride(from: parts.count - 1, through: 1, by: -1) {
+            guard let root = values[parts[..<split].joined(separator: ".")] else { continue }
+            return descend(root, parts[split...])
+        }
+        return nil
+    }
+
+    /// `value` followed down `path` (object keys and array indices).
+    public static func descend(_ value: JSONValue, _ path: ArraySlice<String>) -> JSONValue? {
+        var current = value
+        for part in path {
+            switch current {
+            case .object(let fields):
+                guard let next = fields[part] else { return nil }
+                current = next
+            case .array(let items):
+                guard let index = Int(part), items.indices.contains(index) else { return nil }
+                current = items[index]
+            default:
+                return nil
+            }
+        }
+        return current
     }
 
     /// A value as text: whole numbers without decimals, others with up to two.
@@ -719,8 +864,8 @@ public struct UIBuild: Codable, Equatable, Sendable {
     /// Whether a widget with `visibleWhen` shows for `values`.
     public static func isVisible(_ visibleWhen: String, values: [String: JSONValue]) -> Bool {
         guard !visibleWhen.isEmpty else { return true }
-        if visibleWhen.hasPrefix("!") { return !truthy(values[String(visibleWhen.dropFirst())]) }
-        return truthy(values[visibleWhen])
+        if visibleWhen.hasPrefix("!") { return !truthy(lookup(String(visibleWhen.dropFirst()), in: values)) }
+        return truthy(lookup(visibleWhen, in: values))
     }
 
     // MARK: Colors
@@ -771,6 +916,7 @@ public struct UIBuild: Codable, Equatable, Sendable {
                 issues.append(UIBuildIssue(widget: name, "\(field) '\(color)' isn't a #RRGGBB[AA] color or theme color name"))
             }
             if w.type == .bar, w.max <= 0 { issues.append(UIBuildIssue(widget: name, "max must be above 0")) }
+            if w.type.isHUD { issues += hudIssues(w) }
             if w.type == .slider, w.max <= w.min { issues.append(UIBuildIssue(widget: name, "max must be above min")) }
             if w.type == .slider, w.step < 0 { issues.append(UIBuildIssue(widget: name, "step can't be negative")) }
             for (field, t) in [("show", w.show), ("hide", w.hide)] {

@@ -71,11 +71,14 @@ public enum GamePlayer {
         /// login service; `NetConnectToken.hex`), else the `ACRO_CONNECT_TOKEN` environment variable.
         /// Without one the client connects in insecure development mode.
         public var token: String?
+        /// `--login <url>`: show the login and character screens of that account service
+        /// (docs/Accounts.md) and join the selected character's realm with the token it issues.
+        public var login: String?
 
         public init() {}
 
         public static let usage = "Usage: <game> [--pack <file.pack>] [--scene <path>] [--backend metal|vulkan|null] [--size <w>x<h>] "
-            + "[--connect ws://host:7778 | wss://host:7778 | host:7777] [--offline] [--bot] [--insecure] [--token <hex>] [--version]"
+            + "[--connect ws://host:7778 | wss://host:7778 | host:7777] [--offline] [--bot] [--insecure] [--token <hex>] [--login <https://login.example.com>] [--version]"
 
         /// Parses `arguments` (without the program name).
         public static func parse(_ arguments: [String]) throws -> Options {
@@ -102,6 +105,12 @@ public enum GamePlayer {
                     let text = try value(argument)
                     guard (try? NetConnectToken(hex: text)) != nil else { throw GamePlayerError.badArguments("--token isn't a connect token (hex)") }
                     options.token = text
+                case "--login":
+                    let url = try value(argument)
+                    guard url.lowercased().hasPrefix("https://") || url.lowercased().hasPrefix("http://") else {
+                        throw GamePlayerError.badArguments("--login takes the account service's https:// URL, not '\(url)'")
+                    }
+                    options.login = url
                 case "--scene": options.scene = try value(argument)
                 case "--backend":
                     let name = try value(argument)
@@ -195,7 +204,9 @@ public enum GamePlayer {
         let assets = AssetDatabase(mounting: pack)
         self.assets = assets
         let game: any Game
-        if let address = options.offline ? nil : options.connect ?? pack.manifest.runtime?.network?.serverURL, !address.isEmpty {
+        if let url = options.login, !options.offline {
+            game = loginGame(url: url, module: module, assets: assets, options: options)
+        } else if let address = options.offline ? nil : options.connect ?? pack.manifest.runtime?.network?.serverURL, !address.isEmpty {
             guard let server = NetServerAddress(address) else { throw GamePlayerError.badArguments("'\(address)' isn't a server address") }
             let client = NetPlayerGame(module: module, assets: assets, server: server, scene: options.scene)
             client.bot = options.bot
@@ -217,6 +228,31 @@ public enum GamePlayer {
         let note = textureSupportNote(pack.manifest, device: engine.device)
         if note.decodes { EngineLog.warning(note.message, category: .rendering) } else { EngineLog.info(note.message, category: .rendering) }
         return (engine, game)
+    }
+
+    /// The login and character screens in front of `NetPlayerGame` (`--login`, `?login=`): the
+    /// session is remembered in the game's user data folder.
+    static func loginGame(url: String, module: GameModule, assets: AssetDatabase, options: Options) -> AcroLoginGame {
+        let name = module.name.isEmpty ? (assets.pack?.manifest.name ?? "Game") : module.name
+        let client = AcroLoginClient(baseURL: url, transport: AcroHTTP.standard(verifyCertificate: !options.insecure),
+                                     store: AcroLoginSessionStore(app: name))
+        #if os(WASI)
+        client.deviceName = "browser"
+        let browser = true
+        #else
+        client.deviceName = "desktop"
+        let browser = false
+        #endif
+        return AcroLoginGame(login: client, title: name) { selection in
+            guard let server = selection.server(forBrowser: browser) else {
+                throw GamePlayerError.badArguments("the realm has no address this client can use (\(selection.servers.joined(separator: ", ")))")
+            }
+            let game = NetPlayerGame(module: module, assets: assets, server: server, scene: options.scene)
+            game.bot = options.bot
+            game.verifyCertificate = !options.insecure
+            game.token = try selection.connectToken()
+            return game
+        }
     }
 
     /// How the pack's textures load on `device`: sampled as cooked, or, for the formats of the

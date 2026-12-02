@@ -383,6 +383,10 @@ public final class EditorMCP: MCPToolProvider, MCPResourceProvider {
         undo.labelPrefix = EditorSession.aiUndoPrefix
         session.fileAccessRoots = sandboxRoots
         let outcome = start(id, title: title, arguments: arguments)
+        if case .result(let result) = outcome, !result.isError, let playtest = session.playtest, playtest.isRecording,
+           EditorSession.recordsAsPlaytestTool(id, arguments) {
+            playtest.record(.tool(id.rawValue, arguments))
+        }
         undo.labelPrefix = previousPrefix
         session.fileAccessRoots = previousRoots
         // The step this call recorded, if any (undo and redo record none).

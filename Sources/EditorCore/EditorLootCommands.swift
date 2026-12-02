@@ -515,7 +515,7 @@ public enum LootGroupCommand: EditorCommand {
 
     public static let id: CommandID = "loot.group"
     public static let title = "Set Loot Group"
-    public static let doc = "While playing: makes a loot group (members are Inventory owners; a member leaves any other group), its mode (freeForAll, roundRobin, masterLooter, needBeforeGreed) and quality threshold, or removes it with empty `members`. Groups proper are ACRO_NEEDS 18; this is the minimal LootGroup they will own. Returns loot.state."
+    public static let doc = "While playing: makes a loot group (members are Inventory owners; a member leaves any other group), its mode (freeForAll, roundRobin, masterLooter, needBeforeGreed) and quality threshold, or removes it with empty `members`. Social groups (group.state, ACRO_NEEDS 18) set their members' LootGroup themselves; this sets one by hand (tests, games without the social services). Returns loot.state."
     public static func isAvailable(in session: EditorSession) -> Bool { session.isPlaying }
     public static func unavailableReason(in session: EditorSession) -> String? { session.isPlaying ? nil : "Loot groups live in play mode (play.start first)" }
     public static func run(_ arguments: Arguments, in session: EditorSession) throws -> LootStateResult {
@@ -735,13 +735,18 @@ public enum VendorTradeCommand: EditorCommand {
         public var count: Int?
         /// The bag slot to sell ("0:3").
         public var at: String?
-        public init(vendor: EntityID, entity: EntityID, op: String? = nil, index: Int? = nil, count: Int? = nil, at: String? = nil) {
+        /// Network play: trade as this client (its player is `entity`): it opens the vendor
+        /// window and sends the VendorRequest, then waits for the server.
+        public var client: Int?
+        public init(vendor: EntityID, entity: EntityID, op: String? = nil, index: Int? = nil, count: Int? = nil, at: String? = nil,
+                    client: Int? = nil) {
             self.vendor = vendor
             self.entity = entity
             self.op = op
             self.index = index
             self.count = count
             self.at = at
+            self.client = client
         }
     }
 
@@ -761,7 +766,7 @@ public enum VendorTradeCommand: EditorCommand {
 
     public static let id: CommandID = "vendor.trade"
     public static let title = "Trade with Vendor"
-    public static let doc = "While playing: trades as `entity` with `vendor` through the same World API a server runs for clients (one atomic edit of money and items): op offers (report only), buy (offer `index`, `count` purchases), sell (the item `at` a bag slot, `count` of it), buyback (`index` of the player's buyback list) or repair. Returns the result, the player's money, the offers with stock left, the buyback list and the repair cost."
+    public static let doc = "While playing: trades as `entity` with `vendor` through the same World API a server runs for clients (one atomic edit of money and items): op offers (report only), buy (offer `index`, `count` purchases), sell (the item `at` a bag slot, `count` of it), buyback (`index` of the player's buyback list) or repair. Returns the result, the player's money, the offers with stock left, the buyback list and the repair cost. " + EditorNetPlay.clientToolDoc
     public static func isAvailable(in session: EditorSession) -> Bool { session.isPlaying }
     public static func unavailableReason(in session: EditorSession) -> String? { session.isPlaying ? nil : "Vendors trade in play mode (play.start first)" }
     public static func run(_ arguments: Arguments, in session: EditorSession) throws -> Result {
@@ -770,16 +775,55 @@ public enum VendorTradeCommand: EditorCommand {
         let vendor = try world.require(arguments.vendor), player = try world.require(arguments.entity)
         guard world.has(Vendor.self, for: vendor) else { throw CommandError.failed("\(title): the vendor entity has no Vendor component") }
         guard world.has(Inventory.self, for: player) else { throw CommandError.failed("\(title): the player has no Inventory") }
-        let result: ItemResult
-        switch arguments.op ?? "offers" {
-        case "offers": result = ItemResult()
-        case "buy": result = world.buyFromVendor(vendor, index: arguments.index ?? 0, quantity: arguments.count ?? 1, by: player)
-        case "sell":
-            guard let at = try parseLocation(arguments.at, "at", title) else { throw CommandError.failed("\(title): sell needs `at`") }
-            result = world.sellToVendor(vendor, at: at, count: arguments.count, by: player)
-        case "buyback": result = world.buyBack(from: vendor, index: arguments.index ?? 0, by: player)
-        case "repair": result = world.repairAtVendor(vendor, by: player)
-        default: throw CommandError.failed("\(title): op is offers, buy, sell, buyback or repair")
+        var result: ItemResult
+        if let index = arguments.client, (arguments.op ?? "offers") != "offers" {
+            let gameplay = try session.netGameplay(client: index, player: arguments.entity, title)
+            guard let vendors = gameplay.vendors else { throw CommandError.failed("\(title): client \(index) runs no vendor service") }
+            var reply: VendorReply?
+            var wanted: UInt32 = 0
+            let previous = vendors.onReply
+            vendors.onReply = { answer, request in
+                previous?(answer, request)
+                if request.request == wanted { reply = answer }
+            }
+            defer { vendors.onReply = previous }
+            func ask(_ send: () -> UInt32) throws -> VendorReply {
+                reply = nil
+                let pending = vendors.pendingRequests
+                wanted = send()
+                guard vendors.pendingRequests > pending else { throw CommandError.failed("\(title): client \(index) couldn't send the request") }
+                try session.awaitNetAnswer(title) { reply != nil }
+                return reply!
+            }
+            if vendors.window?.vendor != arguments.vendor {
+                let opened = try ask { vendors.open(arguments.vendor) }
+                guard opened.accepted else { throw CommandError.failed("\(title): the server didn't open the vendor (\(opened.failure): \(opened.message))") }
+                try session.awaitNetAnswer(title) { vendors.window?.vendor == arguments.vendor }
+            }
+            let answer: VendorReply
+            switch arguments.op ?? "" {
+            case "buy": answer = try ask { vendors.buy(arguments.index ?? 0, quantity: arguments.count ?? 1) }
+            case "sell":
+                guard let at = try parseLocation(arguments.at, "at", title) else { throw CommandError.failed("\(title): sell needs `at`") }
+                let expect = world.get(Inventory.self, for: player)?.item(at: at)?.id ?? 0
+                answer = try ask { vendors.sell(at: at, count: arguments.count ?? 0, expect: expect) }
+            case "buyback": answer = try ask { vendors.buyBack(arguments.index ?? 0) }
+            case "repair": answer = try ask { vendors.repair() }
+            default: throw CommandError.failed("\(title): op is offers, buy, sell, buyback or repair")
+            }
+            result = ItemResult(failure: answer.failure.isEmpty ? nil : ItemFailure(rawValue: answer.failure) ?? .cannotLoot, message: answer.message)
+            result.money = answer.money
+        } else {
+            switch arguments.op ?? "offers" {
+            case "offers": result = ItemResult()
+            case "buy": result = world.buyFromVendor(vendor, index: arguments.index ?? 0, quantity: arguments.count ?? 1, by: player)
+            case "sell":
+                guard let at = try parseLocation(arguments.at, "at", title) else { throw CommandError.failed("\(title): sell needs `at`") }
+                result = world.sellToVendor(vendor, at: at, count: arguments.count, by: player)
+            case "buyback": result = world.buyBack(from: vendor, index: arguments.index ?? 0, by: player)
+            case "repair": result = world.repairAtVendor(vendor, by: player)
+            default: throw CommandError.failed("\(title): op is offers, buy, sell, buyback or repair")
+            }
         }
         let definition = world.vendorDefinition(of: vendor) ?? VendorDefinition()
         var warnings = session.assets?.vendorProblems(definition) ?? definition.problems()

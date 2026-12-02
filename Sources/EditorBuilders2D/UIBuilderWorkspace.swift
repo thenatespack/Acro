@@ -258,7 +258,19 @@ public final class UIBuilderWorkspace {
 
     /// A widget type's name for buttons and headings ("Text Field").
     static func title(of type: UIBuildWidgetType) -> String {
-        type == .textField ? "Text Field" : type.rawValue.capitalized
+        switch type {
+        case .textField: "Text Field"
+        case .actionBar: "Action Bar"
+        case .castBar: "Cast Bar"
+        case .unitFrame: "Unit Frame"
+        case .unitGrid: "Unit Grid"
+        case .auraRow: "Aura Row"
+        case .itemGrid: "Item Grid"
+        case .combatText: "Combat Text"
+        case .rollFrame: "Roll Popups"
+        case .keybindList: "Keybind List"
+        default: type.rawValue.capitalized
+        }
     }
 
     /// A new widget of `type` with settings that show something.
@@ -275,6 +287,21 @@ public final class UIBuilderWorkspace {
         case .slider: UIBuildWidget(type: .slider, width: 200, value: 0.5)
         case .toggle: UIBuildWidget(type: .toggle, text: "Toggle")
         case .textField: UIBuildWidget(type: .textField, width: 200, placeholder: "Type here")
+        case .actionBar: UIBuildWidget(type: .actionBar, bind: "actionBar1", slots: 12, cellSize: 44, keybinds: "1 2 3 4 5 6 7 8 9 0 - =")
+        case .castBar: UIBuildWidget(type: .castBar, width: 260, height: 22, bind: "player.cast", visibleWhen: "player.cast")
+        case .unitFrame: UIBuildWidget(type: .unitFrame, width: 248, bind: "target", visibleWhen: "target.exists", variant: "target")
+        case .unitGrid: UIBuildWidget(type: .unitGrid, width: 176, bind: "party", slots: 5, columns: 1, variant: "party")
+        case .auraRow: UIBuildWidget(type: .auraRow, bind: "player.auras", slots: 16, columns: 8, cellSize: 32, filter: "buffs")
+        case .itemGrid: UIBuildWidget(type: .itemGrid, bind: "bags", columns: 8, cellSize: 38)
+        case .list: UIBuildWidget(type: .list, width: 300, height: 220, bind: "quests", cellSize: 24,
+                                  tableColumns: [UIBuildColumn(key: "title", title: "Quest"), UIBuildColumn(key: "progress", title: "Progress", width: 80, align: .right)])
+        case .combatText: UIBuildWidget(type: .combatText, anchor: .fill, bind: "combatText")
+        case .nameplates: UIBuildWidget(type: .nameplates, anchor: .fill, bind: "nameplates", cellSize: 120)
+        case .dialog: UIBuildWidget(type: .dialog, anchor: .fill, bind: "dialog", visibleWhen: "dialog")
+        case .rollFrame: UIBuildWidget(type: .rollFrame, anchor: .top, offset: Vec2(0, 150), bind: "rolls", cellSize: 40)
+        case .keybindList: UIBuildWidget(type: .keybindList, width: 640, height: 360, event: "keybind", bind: "keybinds.rows", cellSize: 30,
+                                         tableColumns: [UIBuildColumn(key: "name", title: "Action"), UIBuildColumn(key: "slot1", title: "Primary", width: 170),
+                                                        UIBuildColumn(key: "slot2", title: "Secondary", width: 170)])
         }
     }
 
@@ -405,13 +432,20 @@ public final class UIBuilderWorkspace {
         leftBar.addChild(Label("Add", role: .secondary))
         let adds = HStack(spacing: 4, name: "uiBuilderAdd")
         adds.wraps = true
+        let hudAdds = HStack(spacing: 4, name: "uiBuilderAddHUD")
+        hudAdds.wraps = true
         for type in UIBuildWidgetType.allCases {
             let button = Button(Self.title(of: type), name: "uiBuilderAdd.\(type.rawValue)") { [unowned self] in addWidget(type) }
             button.command = UIEditCommand.id.rawValue
-            button.tooltip = "Add a \(type.rawValue) into the selected container (or beside the selected widget)"
-            adds.addChild(button)
+            button.tooltip = type.isHUD
+                ? "Add a \(Self.title(of: type).lowercased()) bound to \(UIBuildHUD.suggestedBind(for: type)) (the gameplay HUD fills it)"
+                : "Add a \(type.rawValue) into the selected container (or beside the selected widget)"
+            if type.isHUD { button.icon = Self.icon(for: type) }
+            (type.isHUD ? hudAdds : adds).addChild(button)
         }
         leftBar.addChild(adds)
+        leftBar.addChild(Label("MMO HUD", role: .secondary))
+        leftBar.addChild(hudAdds)
         leftBar.addChild(Separator())
         leftBar.addChild(Label("Widgets", role: .secondary))
         var nodes: [String: TreeNode] = [:]
@@ -462,6 +496,18 @@ public final class UIBuilderWorkspace {
         case .slider: EditorIcons.named("sliders-horizontal")
         case .toggle: EditorIcons.named("circle-dot")
         case .textField: EditorIcons.named("keyboard")
+        case .actionBar: EditorIcons.named("hud-action-bar")
+        case .castBar: EditorIcons.named("hud-cast-bar")
+        case .unitFrame: EditorIcons.named("hud-unit-frame")
+        case .unitGrid: EditorIcons.named("hud-unit-grid")
+        case .auraRow: EditorIcons.named("hud-auras")
+        case .itemGrid: EditorIcons.named("layout-grid")
+        case .list: EditorIcons.named("hud-table")
+        case .combatText: EditorIcons.named("hud-combat-text")
+        case .nameplates: EditorIcons.named("hud-nameplate")
+        case .dialog: EditorIcons.named("hud-dialog")
+        case .rollFrame: EditorIcons.named("dices")
+        case .keybindList: EditorIcons.named("keyboard")
         }
     }
 
@@ -645,6 +691,8 @@ public final class UIBuilderWorkspace {
             numberRow("Segments", Float(w.segments), name: "segments", isInteger: true, range: 0...100) { field("segments", .int(Int64($0))) }
             toggleRow("Damage trail", w.trail, name: "trail") { field("trail", .bool($0)) }
             textRow("Text", w.text, placeholder: "{health} / 100", name: "text") { field("text", .string($0)) }
+            textRow("Max from", w.maxBind, placeholder: "max (fixed)", name: "maxBind",
+                    tooltip: "A value key giving the bar's maximum (player.healthMax), over Max") { field("maxBind", .string($0.trimmingCharacters(in: .whitespaces))) }
         case .image:
             let images = imagePaths()
             if images.isEmpty {
@@ -674,6 +722,13 @@ public final class UIBuilderWorkspace {
             numberRow("Font size", w.fontSize, name: "fontSize", range: 0...400) { field("fontSize", .double($0)) }
         case .spacer:
             break
+        case .actionBar, .castBar, .unitFrame, .unitGrid, .auraRow, .itemGrid, .list, .combatText, .nameplates, .dialog, .rollFrame:
+            addHUDForm(w)
+        case .keybindList:
+            textRow("Bind", w.bind, placeholder: "keybinds.rows", name: "bind",
+                    tooltip: "keybinds.rows (actions) or keybinds.categories; KeybindSettings fills them") { field("bind", .string($0)) }
+            textRow("Event", w.event, placeholder: w.id, name: "event") { field("event", .string($0.trimmingCharacters(in: .whitespaces))) }
+            numberRow("Row height", w.cellSize, name: "cellSize", range: 0...200) { field("cellSize", .double($0)) }
         }
         if w.type.isInput {
             let when = w.type == .textField ? "on Enter" : "when the player changes it"
@@ -723,7 +778,9 @@ public final class UIBuilderWorkspace {
         }
 
         sidebar.addChild(Label("Bindings", role: .secondary))
-        if w.type == .bar || w.type == .label || w.type == .button || w.type == .image || w.type.isInput {
+        if w.type.isHUD {
+            hudBindRow(w)
+        } else if w.type == .bar || w.type == .label || w.type == .button || w.type == .image || w.type.isInput {
             let what = switch w.type {
             case .bar: "fill (value / max)"
             case .image: "image path"
@@ -738,6 +795,129 @@ public final class UIBuilderWorkspace {
         }
         textRow("Visible when", w.visibleWhen, placeholder: "always", name: "visibleWhen", tooltip: "A value key: shown while it is truthy (\"!key\": falsy)") {
             field("visibleWhen", .string($0.trimmingCharacters(in: .whitespaces)))
+        }
+    }
+
+    /// The settings of an MMO HUD widget (UIBuildHUD.swift).
+    private func addHUDForm(_ w: UIBuildWidget) {
+        let id = w.id
+        func field(_ key: String, _ value: JSONValue) { setField(id, key, value) }
+        sidebar.addChild(note(Self.hudNote(w.type)))
+        if [.actionBar, .unitGrid, .auraRow, .itemGrid].contains(w.type) {
+            numberRow("Slots", Float(w.slots), name: "slots", isInteger: true, range: 0...200) { field("slots", .int(Int64($0))) }
+            numberRow("Columns", Float(w.columns), name: "columns", isInteger: true, range: 0...100) { field("columns", .int(Int64($0))) }
+        }
+        if w.type != .castBar && w.type != .dialog && w.type != .combatText {
+            let caption = w.type == .list ? "Row height" : w.type == .nameplates ? "Plate width" : "Cell size"
+            numberRow(caption, w.cellSize, name: "cellSize", range: 0...1000) { field("cellSize", .double($0)) }
+        }
+        if w.type == .unitFrame || w.type == .unitGrid {
+            let options = UIBuildHUD.unitVariants
+            let picker = Dropdown(options: options, selectedIndex: options.firstIndex(of: w.variant) ?? (w.type == .unitGrid ? 3 : 1),
+                                  name: "uiBuilderField.variant")
+            picker.tooltip = "player / target: big frames; small: name and health; party: compact with debuffs; raid: a grid cell"
+            picker.onChange = { index in field("variant", .string(options[index])) }
+            row("Look", picker)
+        }
+        if w.type == .auraRow {
+            let options = UIBuildHUD.auraFilters
+            let picker = Dropdown(options: options, selectedIndex: options.firstIndex(of: w.filter.isEmpty ? "all" : w.filter) ?? 0,
+                                  name: "uiBuilderField.filter")
+            picker.onChange = { index in field("filter", .string(options[index] == "all" ? "" : options[index])) }
+            row("Show", picker)
+        }
+        if w.type == .actionBar {
+            textRow("Keybinds", w.keybinds, placeholder: "1 2 3 4 5 6 7 8 9 0 - =", name: "keybinds",
+                    tooltip: "Key labels, one per slot, separated by spaces; S1 is Shift+1. The keys cast the slots") {
+                field("keybinds", .string($0))
+            }
+        }
+        if w.type == .list {
+            textRow("Columns", Self.columnsText(w.tableColumns), placeholder: "key:Title:width, …", name: "tableColumns",
+                    tooltip: "Row fields to show: key, header title, width in points (0 shares the rest), > right-aligns. \"icon\" draws the row's icon") {
+                field("tableColumns", (try? AssetJSON.value(Self.parseColumns($0))) ?? .array([]))
+            }
+            textRow("Filter", w.filter, placeholder: "kind:damage,heal {search}", name: "filter",
+                    tooltip: "field:a,b keeps rows whose field is one of those; other words must be in the row's text; {key} reads a value") {
+                field("filter", .string($0))
+            }
+            toggleRow("Follow newest", w.follow, name: "follow") { field("follow", .bool($0)) }
+        }
+        if w.type.sendsEvents {
+            textRow("Event", w.event, placeholder: w.id, name: "event",
+                    tooltip: "Sent with {action: use|alternate|drop|…, bind, index, …} when a cell is clicked or something is dropped") {
+                field("event", .string($0.trimmingCharacters(in: .whitespaces)))
+            }
+        }
+    }
+
+    /// What a HUD widget shows, for its form.
+    static func hudNote(_ type: UIBuildWidgetType) -> String {
+        switch type {
+        case .actionBar: "Abilities and items with cooldown sweeps, keybinds and charges. Click casts; drag from the spellbook or bags to fill a slot, out to clear it."
+        case .castBar: "A cast bar: bind a unit's cast (player.cast, target.cast)."
+        case .unitFrame: "A unit: name, level, health and power, combat, threat and (target look) auras. Click targets it."
+        case .unitGrid: "Party (5) or raid (25) frames from a list of units."
+        case .auraRow: "Buff or debuff icons with timers and stacks; hover shows the tooltip."
+        case .itemGrid: "Item slots (bags, equipment, loot): drag between windows, right click uses or equips."
+        case .list: "A scrolling list or table that only draws the rows in view: quest log, vendor, combat log, rosters."
+        case .combatText: "Floating damage, heals, crits and misses (fill the screen with it)."
+        case .nameplates: "Plates over units in the world, projected by the gameplay HUD (fill the screen with it)."
+        case .dialog: "A modal confirm or text-input dialog, shown while its value is set."
+        case .rollFrame: "Need / greed / pass popups for group loot."
+        default: ""
+        }
+    }
+
+    static func columnsText(_ columns: [UIBuildColumn]) -> String {
+        columns.map { c in
+            var text = c.key
+            if !c.title.isEmpty || c.width > 0 || c.align != .left { text += ":" + c.title }
+            if c.width > 0 || c.align != .left { text += ":" + UIBuild.display(.double(Double(c.width))) }
+            if c.align == .right { text += ">" }
+            return text
+        }.joined(separator: ", ")
+    }
+
+    static func parseColumns(_ text: String) -> [UIBuildColumn] {
+        text.split(separator: ",").compactMap { part in
+            var item = part.trimmingCharacters(in: .whitespaces)
+            guard !item.isEmpty else { return nil }
+            var align = UIBuildTextAlign.left
+            if item.hasSuffix(">") { align = .right; item.removeLast() }
+            let pieces = item.split(separator: ":", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+            return UIBuildColumn(key: pieces[0], title: pieces.count > 1 ? pieces[1] : "",
+                                 width: pieces.count > 2 ? Float(pieces[2]) ?? 0 : 0, align: align)
+        }
+    }
+
+    /// A HUD widget's binding: a text field and a menu of the gameplay HUD's keys.
+    private func hudBindRow(_ w: UIBuildWidget) {
+        let id = w.id
+        textRow("Bind", w.bind, placeholder: UIBuildHUD.suggestedBind(for: w.type), name: "bind",
+                tooltip: "The gameplay value it shows; dotted paths reach inside (target.cast, loot.items)") {
+            self.setField(id, "bind", .string($0.trimmingCharacters(in: .whitespaces)))
+        }
+        let shape = UIBuildHUD.shape(of: w.type)
+        let keys = Self.hudKeys(for: shape)
+        let options = ["(gameplay values)"] + keys
+        let menu = Dropdown(options: options, selectedIndex: keys.firstIndex(of: w.bind).map { $0 + 1 } ?? 0, name: "uiBuilderField.bindKey")
+        menu.tooltip = "Keys the gameplay HUD fills every frame (UIBuildHUD.swift)"
+        menu.onChange = { [unowned self] index in
+            if index > 0 { setField(id, "bind", .string(keys[index - 1])) }
+        }
+        row("", menu)
+    }
+
+    /// Gameplay HUD keys that fit a widget's shape.
+    static func hudKeys(for shape: UIBuildHUD.Shape?) -> [String] {
+        let units = UIBuildHUD.unitKeys
+        let bars = (1...UIBuildHUD.actionBarCount).map(UIBuildHUD.actionBar)
+        switch shape {
+        case .object?: return units + units.map { $0 + ".cast" } + UIBuildHUD.objectKeys
+        case .array?: return bars + UIBuildHUD.listKeys + ["loot.items", "vendor.offers", "vendor.buyback"] + units.map { $0 + ".auras" }
+        case .arrayOrObject?: return units.map { $0 + ".auras" } + units
+        case nil: return []
         }
     }
 

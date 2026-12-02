@@ -24,7 +24,9 @@ import EngineScene
 // typed-message handlers (`GameModule.netMessages`: the server checks the protocol version), and
 // with a server running `--avatars` moves the character it is given: WASD / arrow keys (or the
 // left stick), Space to jump; `--bot` walks it in a circle on its own (tests). No gameplay
-// systems run on the client: the server's state is the truth.
+// systems run on the client: the server's state is the truth. The networked gameplay clients
+// (`gameplay`: abilities, targeting, inventory, loot, vendors, quests; `GameModule.netGameplay`)
+// act for the player entity the server assigns.
 
 /// Building the same starting world on a server and its clients.
 @MainActor
@@ -73,12 +75,17 @@ public final class NetPlayerGame: Game {
     public private(set) var world: World!
     public private(set) var client: NetClient!
     public private(set) var messages: NetClientMessages!
+    /// The networked gameplay clients (nil when the module opts out with `netGameplay`).
+    public private(set) var gameplay: NetGameplayClient?
     /// The character the server gave this client (`--avatars`), once known.
     public private(set) var avatar: EntityID?
     /// How far the avatar has moved, as replicated back (meters along its path).
     public private(set) var avatarPath: Float = 0
     private var lastAvatarPosition: Vec3?
     private var renderer: SceneRenderer!
+    /// The game's UI over the replicated world: its `UILayoutPlayer` layouts and the gameplay
+    /// HUD (`world.gameUI`), which acts through `gameplay`.
+    public let ui = UIContext.gameUI()
     private var lastInputTime = -1.0
     private var nextReport = 1.0
     private var connectedID: NetClientID?
@@ -136,6 +143,14 @@ public final class NetPlayerGame: Game {
         messages.onUpdateRequired = { [weak self] update in self?.failure = update.reason }
         module.registerClientMessages?(messages)
         self.messages = messages
+        let gameplayConfiguration = module.gameplayClientConfiguration()
+        if !gameplayConfiguration.services.isEmpty {
+            gameplay = NetGameplayClient(messages: messages, world: world, configuration: gameplayConfiguration)
+            GameplayHUD.register(gameplay, for: world)
+        }
+        let layer = world.addGameUI(assets: { [assets] in assets }, in: ui.root)
+        layer.images = UIBuildView.imageLoader(renderer: renderer, assets: assets)
+        layer.input = engine.input
         engine.world = world
         Self.log("Connecting to \(server)")
     }
@@ -156,6 +171,7 @@ public final class NetPlayerGame: Game {
             disconnected = nil
             return
         }
+        ui.update(engine: engine, dt: dt)
         sendInput(engine: engine)
         client.update(dt: Double(dt))
         for event in messages.update() {
@@ -174,6 +190,7 @@ public final class NetPlayerGame: Game {
                 Self.log("Avatar: \(avatar!)")
             }
         }
+        gameplay?.update()
         world.propagateTransforms()
         if let position = avatarPosition {
             if let last = lastAvatarPosition {
@@ -260,7 +277,10 @@ public final class NetPlayerGame: Game {
         return rounded.isFinite ? "\(rounded)" : "0"
     }
 
-    public func renderOffscreen(engine: Engine, frame: Frame) { renderer.renderOffscreen(world: world, engine: engine, frame: frame) }
+    public func renderOffscreen(engine: Engine, frame: Frame) {
+        renderer.renderOffscreen(world: world, engine: engine, frame: frame)
+        ui.draw(into: engine.ui)
+    }
     public func render(engine: Engine, pass: RenderPass) { renderer.draw(pass) }
 
     static func log(_ line: String) {

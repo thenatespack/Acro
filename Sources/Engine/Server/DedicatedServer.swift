@@ -67,6 +67,10 @@ public struct DedicatedServerOptions: Equatable, Sendable {
     public var replication = Replication.auto
     /// Give every client a character to move (`--avatars`): see `DedicatedServer.avatars`.
     public var avatars = false
+    /// Make the networked gameplay services (`NetGameplayServer`: abilities, targeting,
+    /// inventories, loot, vendors, quests) after the module's message handlers; `--no-gameplay`
+    /// turns them off (a module can also opt out or change them: `GameModule.netGameplay`).
+    public var gameplay = true
     /// Seconds between `server.stats` log lines.
     public var statsInterval: Double = 60
     /// A save slot (`--save-slot`): the world's `Saveable` entities are restored from it at
@@ -75,6 +79,13 @@ public struct DedicatedServerOptions: Equatable, Sendable {
     public var saveSlot: String?
     public var saveApp = "AcroServer"
     public var autosaveInterval: Double = 300
+    /// The gameplay stores' database (`--database postgres://user:password@host:5432/db`, or the
+    /// ACRO_DATABASE_URL environment variable): inventories, quests and characters persist there
+    /// (`GameplayStores`; needs an executable that links EngineDB). Without it they use save game
+    /// slots beside `saveSlot`'s, or memory.
+    public var databaseURL: String?
+    /// Seconds between periodic character saves (`--character-save`; 0: only on logout, handoff and shutdown).
+    public var characterSaveInterval: Double = 60
     /// Snapshot payload bytes per second per client (`NetServer.bandwidthLimit`).
     public var bandwidthLimit: Int?
     /// Interest management (`NetServer.relevance`, docs/Networking.md "Interest management"):
@@ -130,8 +141,9 @@ public struct DedicatedServerOptions: Equatable, Sendable {
     /// The flags `apply` understands, for usage lines.
     public static let usage = """
         [--host ::] [--port 7777] [--ws-port 7778 | --no-ws] [--wt-port 7779] [--cert <chain.pem> --key <key.pem>] [--ws-ping 15] [--tick-rate 20] [--snapshot-rate <hz>] [--max-clients 16]
-        [--health-port 8080 | --no-health] [--log json|text] [--avatars] [--replicate auto|all|marked]
-        [--save-slot <name>] [--autosave <seconds>] [--bandwidth <bytes/s>] [--relevance <m> [--relevance-cell <m>]] [--stats-interval <seconds>] [--duration <seconds>]
+        [--health-port 8080 | --no-health] [--log json|text] [--avatars] [--no-gameplay] [--replicate auto|all|marked]
+        [--save-slot <name>] [--autosave <seconds>] [--database <postgres://…> (or ACRO_DATABASE_URL)] [--character-save <seconds>]
+        [--bandwidth <bytes/s>] [--relevance <m> [--relevance-cell <m>]] [--stats-interval <seconds>] [--duration <seconds>]
         [--token-key <hex> (or ACRO_TOKEN_KEY) | --insecure-dev] [--token-protocol <id>] [--token-address <host:port>]...
         """
 
@@ -164,9 +176,12 @@ public struct DedicatedServerOptions: Equatable, Sendable {
         case "--no-health": healthPort = nil
         case "--duration": duration = try number(flag, 0.001...1e9)
         case "--avatars": avatars = true
+        case "--no-gameplay": gameplay = false
         case "--stats-interval": statsInterval = try number(flag, 0.1...1e6)
         case "--save-slot": saveSlot = try value()
         case "--autosave": autosaveInterval = try number(flag, 0...1e9)
+        case "--database": databaseURL = try value()
+        case "--character-save": characterSaveInterval = try number(flag, 0...1e9)
         case "--bandwidth": bandwidthLimit = Int(try number(flag, 100...1e9))
         case "--relevance": relevanceRadius = Float(try number(flag, 1...1e6))
         case "--relevance-cell": relevanceCellSize = Float(try number(flag, 1...1e6))
@@ -246,6 +261,8 @@ public struct DedicatedServerHealth: Codable, Equatable, Sendable {
     /// The server profiler's summary (tick mean / p95 / max over the last 200 ticks, phase
     /// means, the slowest systems); `GET /profile` has every system.
     public var profile: ServerProfileSummary?
+    /// The gameplay stores (database or save game slots), when the server has them.
+    public var database: GameplayStoreHealth?
 }
 
 @MainActor
@@ -257,6 +274,12 @@ public final class DedicatedServer {
     /// handlers here (`GameModule.netMessages`). Clients must send the same protocol version
     /// (`NetClientMessages`) or are told to update; `.connected` comes after that check.
     public let messages: NetServerMessages
+    /// The networked gameplay services (abilities, targeting, inventories, loot, vendors, quests:
+    /// EngineNet/Net/GameplayNet.swift), made after the module's handlers unless
+    /// `options.gameplay` is off or the module's configuration has no services. Updated every
+    /// tick after the messages. Its stores are save game slots `<slot>.inventories` / `<slot>.quests`
+    /// with `--save-slot`, else memory.
+    public private(set) var gameplay: NetGameplayServer?
     public let log: ServerLog
     /// Per-system and per-phase time per tick over the last 200 ticks (`/healthz` has a
     /// summary, `GET /profile` the report).
@@ -290,6 +313,11 @@ public final class DedicatedServer {
     public private(set) var isStopped = false
     /// The health endpoint while `run` serves it.
     public private(set) var healthEndpoint: ServerHealthEndpoint?
+    /// The gameplay stores (`openStores`, which `run` calls): database, save game slots or nil (memory).
+    public private(set) var stores: GameplayStores?
+    /// Why the stores couldn't be opened (thrown by `openStores` / `run`).
+    private var storeError: (any Error)?
+    private var storesOpened = false
 
     private let replicatesAll: Bool
     private let hasGround: Bool
@@ -307,9 +335,13 @@ public final class DedicatedServer {
 
     /// A server for `world` (its systems already added: the module's, physics…) on `transport`.
     /// `protocolVersion` and `registerMessages` are the game's typed messages
-    /// (`GameModule.netProtocolVersion`, `registerServerMessages`).
+    /// (`GameModule.netProtocolVersion`, `registerServerMessages`); `gameplay` the networked
+    /// gameplay services it makes after them (`GameModule.gameplayServerConfiguration()`). A world
+    /// without the gameplay systems (`addGameplay`) gets them, reading tables from `assets`.
     public init(world: World, transport: any NetTransport, options: DedicatedServerOptions, name: String, scene: String? = nil,
-                log: ServerLog? = nil, protocolVersion: UInt32 = 1, registerMessages: (@MainActor (NetServerMessages) -> Void)? = nil) {
+                log: ServerLog? = nil, protocolVersion: UInt32 = 1, registerMessages: (@MainActor (NetServerMessages) -> Void)? = nil,
+                gameplay: NetGameplayServer.Configuration = NetGameplayServer.Configuration(),
+                assets: @escaping () -> AssetDatabase? = { nil }) {
         self.options = options
         self.world = world
         self.name = name
@@ -331,6 +363,35 @@ public final class DedicatedServer {
         messages = NetServerMessages(server: net, protocolVersion: protocolVersion)
         profiler = ServerProfiler(world: world)
         registerMessages?(messages)
+        // The gameplay stores, one selection for everything (GameplayStores.make): the database
+        // (`--database`), else save game slots beside `--save-slot`, else memory when the gameplay
+        // services run. A failure to open them is thrown by `run` (`openStores`).
+        let runsGameplay = options.gameplay && !gameplay.services.isEmpty
+        var opened: GameplayStores?
+        do {
+            opened = try GameplayStores.make(options: options, saves: SaveGames(app: options.saveApp), log: self.log)
+        } catch {
+            storeError = error
+            self.log.error("stores.failed", ["error": .string("\(error)")])
+        }
+        if opened == nil, runsGameplay, storeError == nil { opened = GameplayStores.memory() }
+        if let opened {
+            if world.items.store == nil && world.quests.store == nil {
+                opened.install(in: world)
+                world.characters.saveInterval = options.characterSaveInterval
+                world.characters.scene = scene ?? ""
+                stores = opened
+            } else {
+                self.log.warning("stores.skipped", ["message": .string("the module set its own inventory or quest store; --database / --save-slot stores aren't used")])
+            }
+        }
+        if runsGameplay {
+            if !world.systemNames(in: .update).contains(GameplaySystems.abilitiesSystemName) {
+                world.addGameplay(input: nil, assets: assets)
+            }
+            // NetGameplayStores() keeps the world's stores (installed above, or the module's).
+            self.gameplay = NetGameplayServer(messages: messages, world: world, stores: NetGameplayStores(), configuration: gameplay)
+        }
         replicatesAll = options.replication == .all || (options.replication == .auto && world.count(of: Replicated.self) == 0)
         hasGround = world.count(of: Collider.self) > 0
         nextStats = options.statsInterval
@@ -438,6 +499,7 @@ public final class DedicatedServer {
         tick += 1
         net.update(time: time)
         handleEvents()
+        gameplay?.update()
         let busy = Self.monotonic() - started
         profiler.record(tickMs: busy * 1000, simulationMs: (simulated - started) * 1000, net: net.lastTimings)
         window.ticks += 1
@@ -448,6 +510,7 @@ public final class DedicatedServer {
             closeWindow()
             logStats()
         }
+        if stores != nil { world.updateCharacterSaves(time: time) }
         if options.saveSlot != nil, options.autosaveInterval > 0, time >= nextAutosave {
             nextAutosave += options.autosaveInterval
             save(reason: "autosave")
@@ -463,7 +526,11 @@ public final class DedicatedServer {
                 log.info("client.connected", ["client": .int(Int(client.value)), "peer": .string(address), "transport": .string(transportName(of: client)),
                                               "clients": .int(net.clients.count)])
                 if options.avatars { spawnAvatar(for: client) }
-                if let avatar = avatars[client] { messages.players[client] = avatar }
+                if let avatar = avatars[client] {
+                    messages.players[client] = avatar
+                    gameplay?.preparePlayer(avatar, owner: NetGameplayServer.ownerName(client: client, token: net.connectToken(of: client)))
+                    loadCharacter(avatar, client: client)
+                }
                 for hook in onClientConnected { hook(client) }
             case .disconnected(let client, let reason):
                 clientLeft(client, reason: "\(reason)")
@@ -476,7 +543,13 @@ public final class DedicatedServer {
 
     private func clientLeft(_ client: NetClientID, reason: String) {
         let seconds = connectedAt.removeValue(forKey: client).map { time - $0 } ?? 0
-        if let avatar = avatars.removeValue(forKey: client) { world.despawn(avatar) }
+        if let avatar = avatars.removeValue(forKey: client) {
+            if stores != nil, world.characters.tracked[avatar] != nil, !world.logoutCharacter(avatar) {
+                log.error("character.saveFailed", ["client": .int(Int(client.value)), "error": .string(world.characters.stats.lastError)])
+            }
+            gameplay?.playerLeft(avatar)
+            world.despawn(avatar)
+        }
         messages.players[client] = nil
         avatarInputTime[client] = nil
         log.info("client.disconnected", ["client": .int(Int(client.value)), "reason": .string(reason), "seconds": .double(seconds),
@@ -498,7 +571,8 @@ public final class DedicatedServer {
         if !hasGround { controller.gravityScale = 0 }
         let entity = world.spawn(
             Transform(position: position), controller, Name("Player \(client.value)"), MeshRenderer(mesh: .cube),
-            Replicated(components: [Transform.componentName, CharacterController.componentName, Name.componentName, MeshRenderer.componentName],
+            Replicated(components: [Transform.componentName, CharacterController.componentName, Name.componentName, MeshRenderer.componentName]
+                           + (gameplay == nil ? [] : [Health.componentName, Target.componentName]),
                        transform: .exact))
         avatars[client] = entity
         avatarInputTime[client] = time
@@ -533,11 +607,17 @@ public final class DedicatedServer {
     /// shuts down. Returns the exit status (0).
     public func run() throws -> Int32 {
         ServerSignals.install()
+        try openStores()
         if let port = options.healthPort { healthEndpoint = try ServerHealthEndpoint(host: options.healthHost, port: port) }
         restore()
         startWall = Self.monotonic()
         window = (startWall, 0, 0, 0, Self.cpuSeconds())
         log.log(.info, "server.started", startFields())
+        if let opened = stores {
+            let health = opened.health()
+            log.info("stores.opened", ["backend": .string(opened.backend), "status": .string(health.status),
+                                       "schemaVersion": .int(health.schemaVersion ?? 0)])
+        }
         if !net.security.isSecure {
             log.warning("server.insecure", ["message": .string(
                 "INSECURE development mode: no connect tokens, no encryption; anyone who can reach the ports connects and anyone on "
@@ -585,6 +665,7 @@ public final class DedicatedServer {
         net.maxClients = 0
         pollHealth()
         for hook in onShutdown { hook() }
+        flushStores()
         if options.saveSlot != nil { save(reason: "shutdown") }
         for client in net.clients {
             net.disconnect(client, close: .shutdown)
@@ -604,6 +685,7 @@ public final class DedicatedServer {
         }
         healthEndpoint?.close()
         healthEndpoint = nil
+        stores?.close()
         isStopped = true
         closeWindow()
         log.info("server.stopped", ["reason": .string(reason), "ticks": .int(tick), "uptimeSeconds": .double(Self.monotonic() - startWall),
@@ -661,7 +743,8 @@ public final class DedicatedServer {
             webSocketSecure: webSocketTransport?.isSecure, webSocketConnections: webSocketTransport?.connectionCount,
             webTransportPort: webTransportTransport?.port, webTransportConnections: webTransportTransport?.connectionCount,
             webTransportCertificateHash: webTransportTransport.map { Self.hex($0.certificateHash) },
-            connectTokens: net.security.isSecure, securityDropped: net.securityStats.total, profile: profiler.summary())
+            connectTokens: net.security.isSecure, securityDropped: net.securityStats.total, profile: profiler.summary(),
+            database: stores?.health())
     }
 
     /// Connected clients per transport ("udp", "websocket"; every transport the server has, 0 included).
@@ -695,6 +778,7 @@ public final class DedicatedServer {
         }
         if let health = healthEndpoint { fields.append(("healthPort", .int(Int(health.port)))) }
         if let slot = options.saveSlot { fields.append(("saveSlot", .string(slot))) }
+        if let stores { fields.append(("stores", .string(stores.backend))) }
         if let relevance = net.relevance {
             fields.append(("relevanceRadius", .double(Double(relevance.radius))))
             fields.append(("relevanceCell", .double(Double(relevance.cellSize))))
@@ -737,6 +821,43 @@ public final class DedicatedServer {
     /// Lowercase hex (certificate hashes).
     static func hex(_ bytes: [UInt8]) -> String {
         bytes.map { $0 < 16 ? "0" + String($0, radix: 16) : String($0, radix: 16) }.joined()
+    }
+
+    // MARK: Gameplay stores
+
+    /// Finishes opening the gameplay stores the initializer picked and installed (`GameplayStores.make`:
+    /// the database, save game slots, or memory when the gameplay services run): throws when they
+    /// couldn't be opened (the database unreachable or its schema newer: the server then exits 1) and
+    /// restores the vendors' stock. `run` calls it.
+    public func openStores() throws {
+        if let storeError { throw storeError }
+        guard let opened = stores, !storesOpened else { return }
+        storesOpened = true
+        try world.loadVendorStock()
+    }
+
+    /// A connected player's character (an avatar with an owned `Inventory`): its record, inventory and
+    /// buyback list from the stores, then saved periodically and on disconnect.
+    private func loadCharacter(_ avatar: Entity, client: NetClientID) {
+        guard stores != nil, let owner = world.get(Inventory.self, for: avatar)?.owner, !owner.isEmpty else { return }
+        do {
+            let found = try world.loadCharacter(for: avatar)
+            log.info("character.loaded", ["client": .int(Int(client.value)), "owner": .string(owner), "stored": .bool(found)])
+        } catch {
+            log.error("character.loadFailed", ["client": .int(Int(client.value)), "owner": .string(owner), "error": .string("\(error)")])
+        }
+    }
+
+    /// Saves every tracked character, buyback list and vendor stock (the shutdown calls it after `onShutdown`).
+    public func flushStores() {
+        guard stores != nil else { return }
+        let tracked = world.characters.tracked.count
+        let failed = world.saveCharacters(reason: "shutdown")
+        if failed > 0 {
+            log.error("stores.flushFailed", ["characters": .int(tracked), "failed": .int(failed), "error": .string(world.characters.stats.lastError)])
+        } else {
+            log.info("stores.flushed", ["characters": .int(tracked)])
+        }
     }
 
     // MARK: Saves

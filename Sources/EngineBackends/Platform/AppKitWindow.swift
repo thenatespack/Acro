@@ -148,6 +148,10 @@ package final class AppKitWindow: NSObject, PlatformWindow, NSWindowDelegate, NS
         case .rightMouseUp: input.setButton(.right, down: false)
         case .otherMouseDown where event.buttonNumber == 2: input.setButton(.middle, down: true)
         case .otherMouseUp where event.buttonNumber == 2: input.setButton(.middle, down: false)
+        case .otherMouseDown where event.buttonNumber == 3: input.setButton(.back, down: true)
+        case .otherMouseUp where event.buttonNumber == 3: input.setButton(.back, down: false)
+        case .otherMouseDown where event.buttonNumber == 4: input.setButton(.forward, down: true)
+        case .otherMouseUp where event.buttonNumber == 4: input.setButton(.forward, down: false)
         case .scrollWheel:
             // Trackpads and Magic Mouse report points; classic wheels report lines.
             let lines: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 16

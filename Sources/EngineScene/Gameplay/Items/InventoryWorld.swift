@@ -197,8 +197,11 @@ extension World {
 
     /// Runs `body` on a copy of `entity`'s inventory and commits it: store first, then the
     /// component, stats and visuals. Returns nil and the failure when anything refused.
+    /// `also` (called after `body` succeeded) adds other stores' changes to the same commit; it
+    /// needs a `gameplayTransactionStore` (callers check `world.gameplayTransactionStore`).
     @discardableResult
-    func commitInventory(_ entity: Entity, reason: String, _ body: (inout InventoryEdit) throws -> Void) -> (Inventory, InventoryEdit)? {
+    func commitInventory(_ entity: Entity, reason: String, also: (() -> GameplayTransaction)? = nil,
+                         _ body: (inout InventoryEdit) throws -> Void) -> (Inventory, InventoryEdit)? {
         lastItemError = nil
         guard isAlive(entity), let old = get(Inventory.self, for: entity) else {
             lastItemError = ItemError(.noInventory, "no Inventory on that entity")
@@ -231,7 +234,14 @@ extension World {
         new.revision = old.revision + 1
         if let store = state.store, !new.owner.isEmpty {
             do {
-                try store.commit([InventoryCommit(owner: new.owner, expectedRevision: old.revision, inventory: new, reason: reason)])
+                let change = InventoryCommit(owner: new.owner, expectedRevision: old.revision, inventory: new, reason: reason)
+                if let also, let transactional = gameplayTransactionStore {
+                    var transaction = also()
+                    transaction.inventories.insert(change, at: 0)
+                    try transactional.commit(transaction)
+                } else {
+                    try store.commit([change])
+                }
             } catch {
                 state.stats.storeFailures += 1
                 lastItemError = ItemError(.storeFailed, "the inventory store refused the change: \(error)")
@@ -245,10 +255,10 @@ extension World {
         return (new, edit)
     }
 
-    func run(_ entity: Entity, _ action: String, item: String = "", count: Int = 0,
+    func run(_ entity: Entity, _ action: String, item: String = "", count: Int = 0, also: (() -> GameplayTransaction)? = nil,
                      _ body: (inout InventoryEdit) throws -> ItemResult) -> ItemResult {
         var result = ItemResult()
-        let committed = commitInventory(entity, reason: action) { edit in result = try body(&edit) }
+        let committed = commitInventory(entity, reason: action, also: also) { edit in result = try body(&edit) }
         guard let (inventory, _) = committed else {
             let error = lastItemError ?? ItemError(.invalidRequest, "refused")
             items.stats.refused += 1

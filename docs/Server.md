@@ -57,8 +57,11 @@ Flags (`DedicatedServerOptions`, the same for GameRunner `--server` and an expor
 | `--health-port` / `--no-health`, `--health-host` | 8080, 0.0.0.0 | The HTTP health endpoint |
 | `--log` | json (exported), text (GameRunner) | One line per event |
 | `--avatars` | off | A character for every client (see below) |
+| `--no-gameplay` | gameplay on | Don't make the networked gameplay services (see "Gameplay services" below) |
 | `--replicate` | auto | `auto`: the marked `Replicated` entities, or every entity with a Transform when none is marked; `all`; `marked` |
-| `--save-slot`, `--autosave` | none, 300 s | Restore `Saveable` entities from the slot at start, save every interval and on shutdown |
+| `--save-slot`, `--autosave` | none, 300 s | Restore `Saveable` entities from the slot at start, save every interval and on shutdown. Every gameplay change (inventories, quest records) is committed to the stores at once. Without `--database`, the gameplay stores (inventories, quests, characters) are save game slots beside it (`<slot>.inventories`, `.quests`, `.characters`, `.social`) |
+| `--database` | `ACRO_DATABASE_URL` | `postgres://user:password@host:5432/db[?sslmode=require]`: inventories, quests and characters persist in PostgreSQL (see "Database") |
+| `--character-save` | 60 s | Seconds between periodic character saves (0: only on logout, handoff and shutdown) |
 | `--bandwidth` | none | `NetServer.bandwidthLimit` (snapshot bytes per second per client); the priority accumulator decides what fits. About 6000 keeps a busy hub under 64 kbit/s per client with `--relevance` |
 | `--relevance` | off | Interest management (`NetServer.relevance`, docs/Networking.md "Interest management"): each client gets the replicated entities within this many meters of its player (`messages.players`, set for `--avatars`), at 20 / 10 / 5 Hz by distance, plus `Replicated.alwaysRelevant` ones and those whose `relevanceRadius` reaches it. Off: everything to everyone. Owner-only components (`Attributes`, `Inventory`) go only to their owner either way |
 | `--relevance-cell` | 32 | The relevance grid's cell size (meters; implies `--relevance` 100 when given alone) |
@@ -152,7 +155,8 @@ SIGTERM (`docker stop`) or SIGINT (Ctrl-C) ends the loop after the current tick,
 1. New clients are refused (`NetServer.maxClients = 0`: they are told the server is full) and
    `/healthz` answers 503.
 2. `DedicatedServer.onShutdown` hooks run (game code flushes its own state).
-3. With `--save-slot`, the `Saveable` entities are saved.
+3. The gameplay stores are flushed: every tracked character, buyback list and vendor's stock is
+   saved (`stores.flushed`; `flushStores`). With `--save-slot`, the `Saveable` entities are saved.
 4. Every client is disconnected (the disconnect is sent three times) and logged. WebSocket
    clients then get a close frame (1001, "server shutting down") and the server waits up to 2 s
    for them to answer before closing the connections (`WebSocketServerTransport.closeAll` and `drain`).
@@ -203,7 +207,42 @@ A second SIGINT exits at once (status 130). Docker's default stop timeout (10 s)
   steps move it, and it stops when its client is silent for half a second. A scene without
   colliders gets characters with gravity off (they would fall forever). The avatar is despawned
   when its client leaves. Games with their own player logic leave `--avatars` off and spawn
-  players in `onClientConnected` or a message handler.
+  players in `onClientConnected` or a message handler (and set `messages.players[client]`).
+- **Gameplay services**: after the module's handlers the server makes a `NetGameplayServer`
+  (`DedicatedServer.gameplay`, EngineNet/Net/GameplayNet.swift): `NetAbilityServer`,
+  `NetTargetServer`, `NetInventoryServer`, `NetLootServer`, `NetVendorServer`, `NetQuestServer`
+  and `NetSocialServer` (chat, friends, groups, guilds, mail: docs/Gameplay.md "Social services",
+  with a social hub of the server's own; several servers in one process can share one through
+  `Configuration.socialBus`) on `messages`, updated every tick after the messages. A token's
+  character name (`NetTokenIdentity.characterName`) is the name the character chats, groups and
+  receives mail under. A world without the
+  gameplay systems (a `networkedWorld`, a GameRunner scene file) gets them (`addGameplay`, reading
+  tables from the pack when there is one). Each client is told its player entity
+  (`NetPlayerAssignment`, from `messages.players`). With `--avatars`, each character also gets
+  what the services need when it lacks it: an `Inventory` owned by the token's character owner key
+  (`character-<id>`, from the account service: docs/Accounts.md), else `player-<token client id>`
+  (with a connect token, stable across reconnects), else `client-<n>`, loaded from the store when
+  it has one, `Attributes`, `Caster` (player), `Target`, `Health` (team "players"); Health and
+  Target replicate with it. Stores (one selection, `GameplayStores`): with `--database`, PostgreSQL
+  (see "Database"; quest turn-ins, sales and trades in one transaction); else with `--save-slot`,
+  save game slots `<slot>.inventories`, `<slot>.quests`, `<slot>.characters` and `<slot>.social` (rewritten
+  atomically on each commit); else memory (`MemoryGameStore`); a store the module already put on
+  the world is kept. Each avatar's character is loaded on connect (`world.loadCharacter`: its saved
+  position, stats, pools, cooldowns, inventory and buyback list; `character.loaded`), saved every
+  `--character-save` seconds and saved and forgotten on disconnect (`world.logoutCharacter`). A module changes it with ABI 1.7:
+
+  ```swift
+  game.netGameplay(server: { config in
+      config.services = [.inventory, .loot, .quests]       // [] opts out
+      config.rateLimits.inventory = NetRateLimit(perSecond: 40, burst: 80)
+      config.playerInventory = Inventory(backpackSize: 24, bagSlotCount: 4, money: 50)
+      config.inventoryStore = MyDatabaseStore()             // instead of the save slot
+      config.didCreate = { gameplay in gameplay.quests?.onResult = { … } }
+  }, client: { config in config.services = [.inventory, .loot, .quests] })
+  ```
+
+  Modules built before 1.7 (or without the call) get every service with the defaults;
+  `--no-gameplay` turns them off for any module.
 
 ### Connect tokens
 
@@ -217,8 +256,13 @@ authenticated connections"):
   protected by TLS. `--token-protocol <id>` (default `0x454D4147_4F524341`, "ACROGAME") is the
   protocol id the tokens must carry; `--token-address host:port` (repeatable) makes the server accept
   only tokens that name one of its addresses.
-- **No key: insecure development mode.** There is no login service yet (ACRO_NEEDS 15), so a server
-  without a key still runs, as before, but plaintext: anyone who can reach the ports connects and
+- **The account service** (docs/Accounts.md, `AcroLoginServer`) holds the same key and issues the
+  tokens when a player selects a character: client id = the account id, user data = a
+  `NetTokenIdentity` whose owner key (`character-<id>`) the default wiring uses as the avatar's owner,
+  so that character's record, inventory and quests load. Register the server as a realm there
+  (`AcroLoginServer realm add <name> --address host:7777 --address wss://host:7778 --health
+  http://host:8080/healthz`).
+- **No key: insecure development mode.** A server without a key still runs, as before, but plaintext: anyone who can reach the ports connects and
   anyone on the path can read and forge packets. It logs `server.insecure` (a warning) at start;
   `server.started` and `/healthz` say `connectTokens: false`. `--insecure-dev` asks for this
   explicitly (and ignores `ACRO_TOKEN_KEY`). A malformed `ACRO_TOKEN_KEY` fails closed: an error is
@@ -229,9 +273,11 @@ authenticated connections"):
 Clients pass the token they got from the login: `--token <hex>` (exported players, GameRunner
 `--connect`) or the `ACRO_CONNECT_TOKEN` environment variable, and `?token=<hex>` on a web build's
 page. Browsers have no packet encryption (the wasm build leaves swift-crypto out), so a web client
-joins a token server over **wss://** only. Until a login exists, `swift run NetZone token
---token-key <hex> --server <url>` prints a token for testing (it needs the server key, which real
-clients never hold).
+joins a token server over **wss://** only. Players normally get their token from the account service:
+`--login https://login.example.com` (exported players, GameRunner) or `?login=` (web builds) shows the
+login and character screens and joins with the selected character's token (docs/Accounts.md). For
+testing without one, `swift run NetZone token --token-key <hex> --server <url>` prints a token (it
+needs the server key, which real clients never hold).
 
 ## Web and native game clients
 
@@ -254,7 +300,9 @@ An exported game joins a dedicated server instead of playing alone when it is gi
 The client (`NetPlayerGame`) loads the pack's start scene into a world numbered like the server's,
 so scene entities are matched by id, and shows the server's replicated state (no gameplay systems
 run on it). It runs the module's typed-message handlers (`GameModule.netMessages`), so the version
-check passes. With `--avatars` on the server it moves the character it was given with WASD / the
+check passes, and a `NetGameplayClient` (`NetPlayerGame.gameplay`; GameRunner `--connect` makes
+one too) whose ability, target, inventory, loot, vendor and quest clients act for the player
+entity the server assigns. With `--avatars` on the server it moves the character it was given with WASD / the
 arrow keys / the left stick, Space to jump. The page's `acro.net` has its state as JSON (`state`,
 `client`, `avatar`, `walked`, `players` with positions, `snapshots`, `rttMs`); a disconnect shows
 on the page as an error. The client is the stock avatar viewer: a game with its own client logic
@@ -435,6 +483,116 @@ Ports: 7777/udp (game, native clients), 7778/tcp (game over WebSocket: browsers)
 With `ACRO_TOKEN_KEY` set, UDP and ws:// traffic is encrypted and only token holders connect;
 without it the server is plaintext (see "Connect tokens").
 
+## Database
+
+With `--database postgres://…` (or `ACRO_DATABASE_URL`) a server keeps its players' inventories,
+quest records and characters in PostgreSQL (ACRO_NEEDS 14). The client is PostgresNIO, in the
+`EngineDB` module, which only server executables link (GameRunner, exported servers); Engine itself
+and web builds never do, and it isn't built on Windows (where `DedicatedServer` doesn't run yet).
+
+```sh
+# PostgreSQL 16 in Docker for development:
+docker run -d --name acro-db -e POSTGRES_USER=acro -e POSTGRES_PASSWORD=acro -e POSTGRES_DB=acro -p 5432:5432 \
+    -v acro-db:/var/lib/postgresql/data postgres:16
+export ACRO_DATABASE_URL=postgres://acro:acro@127.0.0.1:5432/acro
+swift run GameRunner db migrate                  # apply the schema (the server also does it at start)
+swift run GameRunner db status                   # {"schemaVersion":2,"latest":2,"pending":[],"rows":{...}}; exit 3 when migrations are pending
+swift run GameRunner SampleGame --server --avatars             # picks up ACRO_DATABASE_URL (or --database <url>)
+./SampleGameServer db migrate --database postgres://…          # the same commands in an exported server
+```
+
+A `docker compose` file for a server with its database:
+
+```yaml
+services:
+  db:
+    image: postgres:16
+    environment: {POSTGRES_USER: acro, POSTGRES_PASSWORD_FILE: /run/secrets/db_password, POSTGRES_DB: acro}
+    volumes: [db:/var/lib/postgresql/data]
+    secrets: [db_password]
+    healthcheck: {test: ["CMD", "pg_isready", "-U", "acro"], interval: 5s}
+  game:
+    image: samplegame-server:amd64
+    depends_on: {db: {condition: service_healthy}}
+    ports: ["7777:7777/udp", "7778:7778", "8080:8080"]
+    environment:
+      ACRO_DATABASE_URL: postgres://acro:${DB_PASSWORD}@db:5432/acro   # or sslmode=require for a remote database
+      ACRO_TOKEN_KEY: ${ACRO_TOKEN_KEY}
+    command: ["--avatars"]
+volumes: {db: {}}
+secrets: {db_password: {file: ./db_password.txt}}
+```
+
+What happens:
+
+- **At start** the server connects (3 s timeout), applies pending migrations under a Postgres
+  advisory lock (several servers starting at once apply each migration once) and refuses to start
+  (exit 1, `server.failed`) when it can't reach the database or the schema is newer than it knows.
+  `database.connected`, `database.migrated` and `stores.opened` are logged; the stores go into the
+  world (`world.items.store`, `world.quests.store`, `world.characters.store` / `.records`) and the
+  vendors' stock is restored.
+- **Requests** are transactions. Every World request (an item move, a trade, a loot, a vendor sale
+  with its buyback entry, a quest turn-in with its quest record, rewards and the character's
+  experience and reputation) is one SQL transaction with revision checks: each row is written only
+  if its stored revision is the one the server read (`UPDATE … WHERE revision = $expected`). Another
+  server that changed it first makes the request fail (`storeFailed`, "moved on") instead of
+  overwriting. Item instances are indexed in `acro_item_instances` whose primary key is the instance
+  id, so a commit that would leave one instance in two places fails as a whole: duplication is
+  refused by the database itself, not only by the game code. New instance ids come from a counter
+  row bumped in its own transaction (never handed out twice). The calls block the tick for the round
+  trips (a commit is about 6 statements; ~1 ms on a local network).
+- **Characters** (`CharacterRecord`: scene, position, rotation, base stats, pools, health,
+  reputation, cooldowns of 60 s or more as wall-clock ready times, the game's own `values`) are
+  saved by a policy, not on every change: game code calls `world.loadCharacter(for:)` at login
+  (record, inventory, buyback list), the server saves every tracked character every
+  `--character-save` seconds (only the changed ones), `world.saveCharacter(_:now: true)` saves one
+  at once (zone handoff, item 16), `world.logoutCharacter(_:)` saves and forgets one, and shutdown
+  flushes all. What must not be lost isn't left to the policy: a quest turn-in's experience and
+  reputation are in the turn-in's transaction.
+- **Health**: `/healthz` has `database` (`backend` postgres, `status` ok or down, `schemaVersion`,
+  `commits`, `failures`, `commitMsMean`, `lastError`); the connection is checked at most every 5 s.
+  A database that goes away makes requests fail cleanly (refused, nothing changes in the world) and
+  the next one reconnects; `/healthz` stays 200 with `database.status: "down"` so an orchestrator
+  can alert without killing the zone.
+
+Tables (migration 1): `acro_inventories` (owner, revision, money, data jsonb), `acro_item_instances`
+(id, holder: `inventory/<owner>` or `buyback/<owner>`, item, count), `acro_quests`, `acro_characters`
+(owner, revision, scene, data), `acro_records` (kind, key: buyback lists, vendor stock), `acro_counters`,
+`acro_audit` (one row per stored change: kind, holder, revision, reason), `acro_schema_migrations`.
+Migration 2 (social services, ACRO_NEEDS 18): `acro_social` (kind, key, index_key, revision,
+expires_at, data jsonb): characters' social records (friends, ignores, channels, mutes, guild),
+guilds, guild banks, mail letters and custom channels, each commit revision-checked like the other
+rows; character, guild and channel names are unique (a partial unique index on `(kind, index_key)`),
+letters are found by recipient (`index_key`) and swept by `expires_at`, and the items letters and
+banks hold are in `acro_item_instances` (holder `social.mail/<id>`, `social.guildBank/<guild>`), so
+mail attachments and bank deposits move in one transaction with the inventory they leave.
+Migrations are numbered SQL in `GameDatabaseMigrations` (EngineDB); add new ones at the end and never
+edit a shipped one.
+
+**Backups**: the database is the game's state, so back it up like any production database:
+`pg_dump -Fc` nightly (`docker exec acro-db pg_dump -U acro -Fc acro > acro-$(date +%F).dump`, restore
+with `pg_restore -d acro`), plus WAL archiving or a managed database's point-in-time recovery for
+anything public. Test a restore before you need one. The audit table grows with every change; prune
+or partition it by `at` once it matters.
+
+**Chaos test** (the item's "done when"): `Scripts/db-chaos.sh` starts PostgreSQL 16 in Docker,
+seeds a closed economy for 8 players, then 200 times runs two `DBChaos work` processes against the
+same players (trades of stacks and money, item moves and splits, quest accepts and turn-ins,
+character saves, as fast as they go, competing for the same rows), kills each with SIGKILL after a
+random 0.05-1.5 s, and runs `DBChaos verify`, which checks from the database alone that every item
+is conserved (pelts, tokens and swords against the turn-ins recorded in the quest records; money),
+instance ids are unique across all inventories, the instance index matches the inventories and
+every character's experience equals 10 × its turn-ins. Result (M5 Mac, Docker
+PostgreSQL 16, debug build, 2 workers, 8 players): 200 kills in 346 s, **200 of 200 verifies passed**;
+102,058 transactions committed (39,805 trades, 10,374 quest turn-ins), at least 104,250 worker
+requests, 20,137 times a worker found a row moved on by the other and reloaded, and PostgreSQL logged
+251 connections killed inside an open transaction (rolled back, as they must be). For contrast,
+`SEPARATE=1` (each store commits on its own, as with save game slots) failed every verify within 30
+kills: characters' experience no longer matched their turn-ins. Items stayed conserved in that run
+too (the window between the quest and inventory commits is small), which is why the transaction,
+not luck, is what the check relies on. The harness and `GameRunner db status` were also built and run
+on Linux arm64 (Docker, `swift:6.4-noble`, headless) against the same database.
+
 ## Not done yet
 
 - Lobbies, matchmaking, invites, host migration, NAT punch-through and relays (the rest of 8B).
@@ -443,8 +601,8 @@ without it the server is plaintext (see "Connect tokens").
 - WebTransport (`--wt-port`) needs ngtcp2 1.x installed on the server (Homebrew; Debian 13's GnuTLS
   build; on Ubuntu 24.04, which ships ngtcp2 0.12, built from source); the export's Dockerfile doesn't
   install it or expose a UDP port for it yet. WebSocket stays the default for browsers.
-- No login service to issue connect tokens (ACRO_NEEDS 15), so tokens are opt-in (a key turns
-  them on) rather than always required; key rotation (two keys at once) isn't supported.
+- Connect tokens are opt-in (a key turns them on) rather than always required; the account service
+  (docs/Accounts.md) issues them. Key rotation (two keys at once) isn't supported.
 - Scene switching on a server: `context.loadScene` isn't applied (clients would need to follow).
 - Textures are still cooked into the server's pack (as imported, not compressed); the server
   just never loads them. A cook mode that leaves them out would make packs smaller.
@@ -452,4 +610,15 @@ without it the server is plaintext (see "Connect tokens").
   journald's), no TLS on the health endpoint.
 - Avatars are a stock character (a cube with a `CharacterController`): no prediction on
   GameRunner clients (they show the server's replicated position), no game-defined avatar prefab.
+- The stock clients (`NetPlayerGame`, GameRunner `--connect`) make the gameplay clients but have no
+  UI for them (no action bar, bags, loot or quest windows): game code drives `gameplay` from its own
+  input and UI. Owners without connect tokens (`client-<n>`) change on every reconnect.
 - The 24-hour run on a real VPS (see above): only the local equivalent was run.
+- Database: one connection per server, used synchronously on the tick (a slow database slows the
+  tick; no connection pool or async commits). No read replicas or sharding. Migrations only go
+  forward (no down migrations). `sslmode=require` verifies the database's certificate against the
+  system's trust roots; there is no option for a private CA or client certificates yet. No backup tooling beyond the notes above. Items on
+  the ground and corpse loot aren't stored (a restart loses them). Mail and the guild bank (item 18)
+  use the same transactions; there is no auction house. The default wiring loads
+  and saves `--avatars` characters; a game with its own player entities calls `world.loadCharacter` /
+  `logoutCharacter` itself.

@@ -92,7 +92,8 @@ enum NetRun {
         let transport = try DedicatedServer.makeTransport(options: serverOptions)
         let server = DedicatedServer(world: world, transport: transport, options: serverOptions, name: module.name,
                                      scene: sceneURL?.lastPathComponent, log: log,
-                                     protocolVersion: module.netProtocolVersion ?? 1, registerMessages: module.registerServerMessages)
+                                     protocolVersion: module.netProtocolVersion ?? 1, registerMessages: module.registerServerMessages,
+                                     gameplay: module.gameplayServerConfiguration())
         return try server.run()
     }
 
@@ -115,12 +116,25 @@ enum NetRun {
         return messages
     }
 
+    /// The networked gameplay clients (abilities, targeting, inventory, loot, vendors, quests) on
+    /// `messages`, as the module configures them (`GameModule.netGameplay`); nil when it opts out.
+    static func makeGameplay(messages: NetClientMessages, world: World, module: GameModule) -> NetGameplayClient? {
+        let configuration = module.gameplayClientConfiguration()
+        guard !configuration.services.isEmpty else { return nil }
+        let gameplay = NetGameplayClient(messages: messages, world: world, configuration: configuration)
+        // The game UI layer's gameplay HUD acts through it (casts, targets, inventory, loot…).
+        GameplayHUD.register(gameplay, for: world)
+        return gameplay
+    }
+
     /// A client without a window: prints its stats every two seconds.
     static func runHeadlessClient(module: GameModule, sceneURL: URL?, server: NetServerAddress, options: NetRunOptions) throws {
         let world = try makeWorld(module: module, sceneURL: sceneURL)
         _ = prepare(world, options.replication)
         let client = try makeClient(world: world, server: server, verifyCertificate: options.verifyCertificate, token: options.token)
         let messages = makeMessages(client: client, module: module)
+        let gameplay = makeGameplay(messages: messages, world: world, module: module)
+        gameplay?.onPlayer = { player in if let id = player.flatMap({ world.id(of: $0) }) { log("Player entity: \(id)") } }
         log("Connecting to \(server) (headless\(options.bot ? ", bot" : ""))")
         let dt = 1.0 / 60.0
         let start = Date()
@@ -173,6 +187,7 @@ enum NetRun {
                     log("Avatar: \(avatar!)")
                 }
             }
+            gameplay?.update()
             if let avatar, let entity = world.entity(for: avatar), let position = world.get(Transform.self, for: entity)?.position {
                 if firstSeen == nil { firstSeen = position }
                 if let lastSeen { path += distance(position, lastSeen) }
@@ -221,7 +236,10 @@ final class NetClientGame: Game {
     private var world: World!
     private var client: NetClient!
     private var messages: NetClientMessages!
+    private var gameplay: NetGameplayClient?
     private var renderer: SceneRenderer!
+    /// The game's UI over the replicated world: `UILayoutPlayer` layouts and the gameplay HUD.
+    private let ui = UIContext.gameUI()
 
     init(module: GameModule, sceneURL: URL?, server: NetServerAddress, options: NetRunOptions) {
         self.module = module
@@ -238,8 +256,15 @@ final class NetClientGame: Game {
         _ = NetRun.prepare(world, options.replication)
         client = try NetRun.makeClient(world: world, server: server, verifyCertificate: options.verifyCertificate, token: options.token)
         messages = NetRun.makeMessages(client: client, module: module)
-        // No systems: the client only shows what the server sends (the world still propagates
-        // transforms and prepares rendering).
+        gameplay = NetRun.makeGameplay(messages: messages, world: world, module: module)
+        // No game systems: the client only shows what the server sends (the world still
+        // propagates transforms and prepares rendering). The game UI layer shows the scene's
+        // layouts, and its gameplay HUD acts through `gameplay`.
+        let assets = sceneURL.flatMap { ScenePlayback.projectAssets(containing: $0) }
+        renderer.assets = assets
+        let layer = world.addGameUI(assets: { assets }, in: ui.root)
+        if let assets { layer.images = UIBuildView.imageLoader(renderer: renderer, assets: assets) }
+        layer.input = engine.input
         engine.world = world
         engine.showDebugOverlay = true
         engine.debugOverlayLines = { [client] in client!.statsReport().overlayLines }
@@ -247,6 +272,7 @@ final class NetClientGame: Game {
     }
 
     func update(engine: Engine, dt: Float) {
+        ui.update(engine: engine, dt: dt)
         client.update(dt: Double(dt))
         for event in messages.update() {
             switch event {
@@ -255,13 +281,17 @@ final class NetClientGame: Game {
             case .message: break
             }
         }
+        gameplay?.update()
         if let duration = options.duration, client.time >= duration {
             client.disconnect()
             engine.quit(reason: "--duration elapsed")
         }
     }
 
-    func renderOffscreen(engine: Engine, frame: Frame) { renderer.renderOffscreen(world: world, engine: engine, frame: frame) }
+    func renderOffscreen(engine: Engine, frame: Frame) {
+        renderer.renderOffscreen(world: world, engine: engine, frame: frame)
+        ui.draw(into: engine.ui)
+    }
     func render(engine: Engine, pass: RenderPass) { renderer.draw(pass) }
 }
 
