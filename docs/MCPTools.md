@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 356 tools.
+named by its id (see README › Use the editor › AI control). 362 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -38,6 +38,8 @@ optional arguments.
 | `groom` | [`groom.apply`](#groomapply), [`groom.edit`](#groomedit), [`groom.examples`](#groomexamples), [`groom.get`](#groomget), [`groom.new`](#groomnew), [`groom.open`](#groomopen), [`groom.presets`](#groompresets), [`groom.preview`](#groompreview), [`groom.set`](#groomset) |
 | `input` | [`input.action`](#inputaction), [`input.actions`](#inputactions), [`input.clear`](#inputclear), [`input.gamepad`](#inputgamepad), [`input.inject`](#inputinject), [`input.state`](#inputstate) |
 | `interaction` | [`interaction.list`](#interactionlist), [`interaction.use`](#interactionuse) |
+| `inventory` | [`inventory.equip`](#inventoryequip), [`inventory.get`](#inventoryget), [`inventory.give`](#inventorygive), [`inventory.move`](#inventorymove), [`inventory.remove`](#inventoryremove) |
+| `item` | [`item.newTable`](#itemnewtable) |
 | `launcher` | [`launcher.dismiss`](#launcherdismiss), [`launcher.settings`](#launchersettings), [`launcher.show`](#launchershow) |
 | `layout` | [`layout.reset`](#layoutreset) |
 | `lighting` | [`lighting.bake`](#lightingbake), [`lighting.debug`](#lightingdebug) |
@@ -2998,6 +3000,148 @@ Result:
 - `items`: object
 - `result`: string
 - `verb`: string
+
+## inventory
+
+### `inventory.equip`
+
+**Equip Item** · _undoable_
+
+Equips the item at `from` (in `slot`, or the first fitting empty slot, else swapping with what is there), or with `unequip: "mainHand"` takes an item off (into `to` or the first free slot). Checks the item's slot kind, level (the `level` stat), classes (Inventory.characterClass) and `requires` condition; binds bind-on-equip items. Equipping adds the item's stats as Attributes modifiers (source "item:<instance id>"; broken items give none) and updates EquipmentVisuals (the item's .meshbuild attaches to its bone while playing). A two-hand weapon sends the off-hand item to the bags. Locations are "container:slot" ("0:3": the backpack's 4th slot; containers 1… are the bags in bag slots 1…) or an equipment slot name (head, neck, shoulders, back, chest, shirt, tabard, wrists, hands, waist, legs, feet, finger1, finger2, trinket1, trinket2, mainHand, offHand, ranged, bag1…). Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `from?`: string
+- `slot?`: string
+- `to?`: string
+- `unequip?`: string
+
+Result:
+
+- `failure?`: string
+- `inventory`: {characterClass: string, containerSizes: [integer], counts: object, entity: entity id, equipment: [object], freeSlots: integer, items: [object], log: [string], modifiers: [object], owner: string, revision: integer, table: string, visuals: [object], warnings: [string]}
+- `message`: string
+- `ok`: boolean
+- `placed`: [string]
+- `removed`: integer
+
+### `inventory.get`
+
+**Get Inventory** · _read-only_, _idempotent_
+
+Reads an entity's Inventory: every item with its location, count, unique instance id, durability, binding and per-instance properties; equipment; container sizes and free slots; counts by item; the stat modifiers the equipment gives; what other players see (EquipmentVisuals); recent item log lines (including refusals) and warnings (unknown items, a missing or broken item table). Locations are "container:slot" ("0:3": the backpack's 4th slot; containers 1… are the bags in bag slots 1…) or an equipment slot name (head, neck, shoulders, back, chest, shirt, tabard, wrists, hands, waist, legs, feet, finger1, finger2, trinket1, trinket2, mainHand, offHand, ranged, bag1…).
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `characterClass`: string
+- `containerSizes`: [integer]
+- `counts`: object
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `equipment`: [{boundTo?: string, count: integer, durability?: integer, id: integer, item: string, location: string, maxDurability?: integer, name: string, properties?: object}]
+- `freeSlots`: integer
+- `items`: [{boundTo?: string, count: integer, durability?: integer, id: integer, item: string, location: string, maxDurability?: integer, name: string, properties?: object}]
+- `log`: [string]
+- `modifiers`: [{kind?: "add" \| "percent" \| "multiply" \| "override", label?: string, priority?: integer, source?: string, stat?: string, value?: number}]
+- `owner`: string
+- `revision`: integer
+- `table`: string
+- `visuals`: [{bone: string, item: string, quality: string (7 cases), slot: string, visual: string}]
+- `warnings`: [string]
+
+### `inventory.give`
+
+**Give Items** · _undoable_
+
+Puts items in an entity's bags, as loot or a quest reward would (World.grantItems): `items` [{item (an item table row id), count, properties (per-instance data such as a random suffix)}]. All or nothing: refused when they don't all fit, an item is unknown, or a unique item is already owned. Stacks fill first; bind-on-pickup items bind to the inventory's owner. With `table`, an entity without an Inventory gets one reading that item table. Returns where they went and the inventory. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `items`: [{count?: integer, item?: string, properties?: object}]
+- `table?`: string
+
+Result:
+
+- `failure?`: string
+- `inventory`: {characterClass: string, containerSizes: [integer], counts: object, entity: entity id, equipment: [object], freeSlots: integer, items: [object], log: [string], modifiers: [object], owner: string, revision: integer, table: string, visuals: [object], warnings: [string]}
+- `message`: string
+- `ok`: boolean
+- `placed`: [string]
+- `removed`: integer
+
+### `inventory.move`
+
+**Move Item** · _undoable_
+
+Moves `count` (default: the whole stack) of the item at `from` to `to`: into an empty slot (a split when it is part of the stack), onto a stack of the same item (merging up to the stack size), or swapping with what is there (whole stacks). An equipment slot as `to` equips; as `from` unequips. Without `to` and with a `count`, splits into the first free slot. `sort: true` merges stacks and orders the bags instead. Bags: a bag item in a bag slot (bag1…) adds a container; it can't leave while it holds items or go inside itself. Locations are "container:slot" ("0:3": the backpack's 4th slot; containers 1… are the bags in bag slots 1…) or an equipment slot name (head, neck, shoulders, back, chest, shirt, tabard, wrists, hands, waist, legs, feet, finger1, finger2, trinket1, trinket2, mainHand, offHand, ranged, bag1…). Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `count?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `expect?`: integer
+- `from?`: string
+- `sort?`: boolean
+- `to?`: string
+
+Result:
+
+- `failure?`: string
+- `inventory`: {characterClass: string, containerSizes: [integer], counts: object, entity: entity id, equipment: [object], freeSlots: integer, items: [object], log: [string], modifiers: [object], owner: string, revision: integer, table: string, visuals: [object], warnings: [string]}
+- `message`: string
+- `ok`: boolean
+- `placed`: [string]
+- `removed`: integer
+
+### `inventory.remove`
+
+**Remove Item** · _undoable_
+
+Takes the item at `at` out of the inventory: `mode` destroy (default; `count` or the whole stack), drop (on the ground in front of the entity as a Loot entity anyone can loot; soulbound items can't be dropped) or use (casts the item's useAbility on `target` and, for consumables, takes one). Locations are "container:slot" ("0:3": the backpack's 4th slot; containers 1… are the bags in bag slots 1…) or an equipment slot name (head, neck, shoulders, back, chest, shirt, tabard, wrists, hands, waist, legs, feet, finger1, finger2, trinket1, trinket2, mainHand, offHand, ranged, bag1…). Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `at`: string
+- `count?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `mode?`: string
+- `target?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `failure?`: string
+- `inventory`: {characterClass: string, containerSizes: [integer], counts: object, entity: entity id, equipment: [object], freeSlots: integer, items: [object], log: [string], modifiers: [object], owner: string, revision: integer, table: string, visuals: [object], warnings: [string]}
+- `message`: string
+- `ok`: boolean
+- `placed`: [string]
+- `removed`: integer
+
+## item
+
+### `item.newTable`
+
+**New Item Table**
+
+Writes a starter item table (a .table with columns name, description, icon, quality, stackSize, slot, stats, useAbility, consumeOnUse, bind, unique, durability, sellPrice, level, classes, requires, bagSlots, visual, bone; rows: a one-hand sword, a two-hand axe with a level and strength requirement, a buckler, a cap, a class-restricted robe, a unique bind-on-pickup ring, two bags, a potion and trade goods) and imports it. Edit it with table.edit like any data table and point an entity's Inventory.table at it. `stats` is text: "strength +10, critChance +5%, armor x1.1, speed =7" (stat modifiers while equipped). `slot`: none, head, neck, shoulders, back, chest, shirt, tabard, wrists, hands, waist, legs, feet, finger, trinket, oneHand, mainHand, offHand, twoHand, ranged, bag. `bind`: none, pickup, equip, use. `useAbility` is an .ability, `visual` a .meshbuild attached to `bone` when equipped. Warnings report unknown slots, stats that don't parse, missing abilities, icons and visuals, stacking equipment and bags without slots.
+
+Arguments:
+
+- `folder?`: string
+- `name?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `columns`: [string]
+- `path`: string
+- `rowCount`: integer
+- `rows`: [string]
+- `warnings`: [string]
 
 ## launcher
 

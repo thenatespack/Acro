@@ -355,6 +355,8 @@ A table with a number column `base` and a text column `formula` is a stat table:
 
 A table with a `reaction` column (and no `base`) is a faction table: one row per faction (a unit's `Health.team`) with its default reaction to others (hostile, neutral, friendly), the factions it treats differently (`friendly`, `hostile`, `neutral` lists) and a `display` name. Its warnings cover unknown reactions, overrides naming factions that don't exist and factions that disagree about each other; `factions.newTable` writes a starter one and `factions.get` shows every pair's reaction. A project uses its `factions.table` (else the first faction table). See [Gameplay.md](Gameplay.md#factions).
 
+A table with a number column `stackSize` and a column `slot` is an item table: the item definitions of inventories (one row per item, with `name`, `icon`, `quality`, `stats` as modifier text like `strength +10, critChance +5%`, `useAbility`, `bind`, `unique`, `durability`, `sellPrice`, `level`, `classes`, `requires`, `bagSlots`, `visual` and `bone`). Unknown slots, stats that don't parse, use abilities, icons and visuals that don't exist or aren't an `.ability` / `.meshbuild`, and inconsistent rows (stacking equipment, bags without slots) are warnings; `item.newTable` writes a starter one. See [Gameplay.md](Gameplay.md#items-inventory-and-equipment-acro_needs-10).
+
 ## Pixel Sprite Builder
 
 Pixel Sprite assets (`.sprite`, JSON under `Assets/`) are pixel art with layers, frames and tags. Pixels are palette indices: each cel (one layer in one frame) is a list of row strings with one character per pixel, `.` for transparent and `0`-`9`, `a`-`z`, `A`-`Z` for palette entries 0-61, so a file reads like the picture:

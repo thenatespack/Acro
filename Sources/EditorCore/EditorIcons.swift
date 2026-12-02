@@ -83,6 +83,9 @@ public enum EditorIcons {
         Pet.componentName: "bot",
         Target.componentName: "circle-dot",
         Threat.componentName: "triangle-alert",
+        Inventory.componentName: "package",
+        EquipmentVisuals.componentName: "box",
+        Loot.componentName: "package-open",
         VisibleStats.componentName: "list",
         "Pulse": "gauge",
     ]
