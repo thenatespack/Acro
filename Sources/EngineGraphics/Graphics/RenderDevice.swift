@@ -12,15 +12,22 @@ public enum GraphicsBackend: String, Sendable, CaseIterable {
     /// Browser WebGL 2 (WebAssembly builds; see `WebGL2RenderDevice`): the fallback for browsers
     /// without WebGPU. No compute or storage buffers (`RenderDevice.supportsCompute`).
     case webgl2
+    /// No GPU and no window (`NullRenderDevice`, `HeadlessWindow`): every pass records nothing.
+    /// For dedicated servers on machines without a GPU and checks that don't need pixels.
+    /// Always compiled in; `--backend null` or `ENGINE_BACKEND=null` picks it.
+    case null
 
-    /// Metal on Apple platforms, WebGPU in WebAssembly builds, Vulkan everywhere else.
+    /// Metal on Apple platforms, WebGPU in WebAssembly builds, Vulkan everywhere else, and the
+    /// null backend in a headless build (`ENGINE_HEADLESS=1`: no Vulkan or GLFW compiled in).
     public static var platformDefault: GraphicsBackend {
         #if os(macOS)
         .metal
         #elseif os(WASI)
         .webgpu
-        #else
+        #elseif ENGINE_VULKAN
         .vulkan
+        #else
+        .null
         #endif
     }
 
@@ -37,6 +44,7 @@ public enum GraphicsBackend: String, Sendable, CaseIterable {
         result.append(.webgpu)
         result.append(.webgl2)
         #endif
+        result.append(.null)
         return result
     }
 }

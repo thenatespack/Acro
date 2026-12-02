@@ -205,7 +205,11 @@ Lane: multiplayer. Touches `EngineNet`, `GameRunner`, a null graphics backend in
 `EngineBackends`, and export.
 
 - **Dedicated server build:** a headless export (no window or GPU, null graphics backend) for
-  Linux and Windows, plus a Docker image and a health-check endpoint.
+  Linux and Windows, plus a Docker image and a health-check endpoint. **Done for Linux (and macOS)**
+  (ACRO_NEEDS item 1, docs/Server.md): `GraphicsBackend.null`, `ENGINE_HEADLESS=1` builds,
+  `DedicatedServer` (fixed 20 Hz tick, `/healthz`, JSON logs, graceful SIGTERM shutdown, saves,
+  avatars, the module's typed messages), `Editor --build-server` / `game.buildServer` for Linux
+  x86_64 and arm64 with a Dockerfile. Windows servers wait for Winsock in `UDPTransport`.
 - **Lobby and matchmaking:** lobbies, invites, ready states and host migration. NAT punch-through
   with a relay server fallback that can be hosted yourself. Steam lobbies are available when
   Steam integration is enabled.
