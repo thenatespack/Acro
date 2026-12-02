@@ -71,7 +71,22 @@ public final class ServerLog: @unchecked Sendable {
 
     public func log(_ level: EngineLog.Level, _ event: String, _ fields: [(String, ServerLogValue)]) {
         let line = Self.line(level: level, event: event, fields: fields, format: format, time: clock())
-        lock.withLock { write(line) }
+        lock.withLock {
+            write(line)
+            if level >= .warning { problemCounts["\(level.name)|\(event)", default: 0] += 1 }
+        }
+    }
+
+    private var problemCounts: [String: Int] = [:]
+
+    /// Warnings and errors logged so far, by level ("warning", "error") and event (metrics: `acro_log_problems_total`).
+    public var problems: [(level: String, event: String, count: Int)] {
+        lock.withLock {
+            problemCounts.map { key, count in
+                let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
+                return (parts[0], parts.count > 1 ? parts[1] : "", count)
+            }
+        }
     }
 
     /// Sends `EngineLog` messages (asset warnings, module errors…) here as `engine.log` events.

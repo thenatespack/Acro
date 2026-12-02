@@ -31,6 +31,8 @@ public enum SocialOp: String, Codable, CaseIterable, Sendable {
     case login, logout, presence, memberStatus
     // Chat
     case chat, mute, unmute, leaveTrade, joinTrade, roll
+    // A system line to everyone online (game masters and the server, `SocialNode.announce`; never a client)
+    case announce
     // Friends and ignores
     case addFriend, removeFriend, friendNote, addIgnore, removeIgnore
     // Groups
@@ -45,7 +47,7 @@ public enum SocialOp: String, Codable, CaseIterable, Sendable {
     case mailSent, guildBankChanged
 
     /// Ops a node sends on its own, never on a client's behalf.
-    public static let nodeOnly: Set<SocialOp> = [.login, .logout, .presence, .memberStatus, .mailSent, .guildBankChanged]
+    public static let nodeOnly: Set<SocialOp> = [.login, .logout, .presence, .memberStatus, .mailSent, .guildBankChanged, .announce]
 }
 
 /// A request from a node to the hub, about one character (`owner`).

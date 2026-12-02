@@ -45,6 +45,15 @@ public final class WorldService {
     /// Start the zone servers itself (false: they are run by something else; the service only watches them).
     public var startsServers = true
     public var tickRate: Double = 100
+    /// The GM tools' remote MCP endpoint for the whole realm (`--gm-port`; docs/LiveOps.md): calls
+    /// are routed to the zone server hosting the player, the hub, or the account service.
+    public var gmOptions = GMEndpointOptions()
+    public internal(set) var gmEndpoint: GMEndpoint?
+    /// Prometheus metrics (`GET /metrics`).
+    public let metrics = MetricsRegistry()
+    /// The audit log and item history (the realm's database).
+    var gmStores: (any GMAuditStore & ItemHistoryStore)?
+    var gmCounts: [String: Int] = [:]
 
     public struct ZoneState: Codable, Equatable, Sendable {
         public var id: String
@@ -104,6 +113,13 @@ public final class WorldService {
         }
         stores = opened
         store = presence
+        if let opener = LiveOpsStores.opener {
+            do {
+                gmStores = try opener(url)
+            } catch {
+                log.error("gm.storesFailed", ["error": .string("\(error)")])
+            }
+        }
         if let opener = ZoneServer.socialBusOpener, let social = opened.social {
             let bus = try opener(url, socialHubAddress, log)
             self.bus = bus
@@ -127,6 +143,8 @@ public final class WorldService {
         self.endpoint = endpoint
         log.info("world.started", ["realm": .string(config.realm), "zones": .int(config.zones.count), "port": .int(Int(endpoint.port)),
                                    "hub": .bool(hub != nil), "devTokens": .bool(devTokens)])
+        setUpLiveOps()
+        if gmOptions.port != nil { gmEndpoint = try startGMEndpoint() }
         if startsServers { for id in config.zones.map(\.id) { start(id) } }
         let dt = 1 / tickRate
         while stopReason == nil {
@@ -149,6 +167,7 @@ public final class WorldService {
         }
         bus?.poll()
         hub?.update()
+        gmEndpoint?.pump()
         endpoint?.poll(now: now) { method, path in response(method: method, path: path) }
         if let login = config.worldService.loginURL, now >= nextHeartbeat {
             nextHeartbeat = now + 10
@@ -261,6 +280,7 @@ public final class WorldService {
         while zones.values.contains(where: { $0.process?.isRunning == true }), Self.now() < deadline { usleep(50_000) }
         for zone in zones.values where zone.process?.isRunning == true { kill(zone.process!.processIdentifier, SIGKILL) }
         endpoint?.close()
+        gmEndpoint?.close()
         stores?.close()
         log.info("world.stopped", [:])
     }
@@ -292,6 +312,8 @@ public final class WorldService {
             return json(200, health(presence: false))
         case "/v1/status":
             return json(200, health(presence: true))
+        case "/metrics":
+            return .init(status: 200, contentType: MetricsRegistry.contentType, body: metrics.render())
         case "/v1/locate":
             guard let owner = query["owner"], let time = query["time"], let sig = query["sig"], let t = Double(time),
                   abs(t - Self.now()) < 60, NetServiceSignature.verify(key: tokenKey, context: "acro-world-locate", message: "\(owner)|\(time)", signature: sig)

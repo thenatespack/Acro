@@ -70,6 +70,11 @@ public final class ServerProfiler {
     /// Threads reported (the network's job system).
     public var threads: Int = JobSystem.shared.threadCount
     public var clients = 0
+    /// Milliseconds spent per phase and per system since start (never reset; Prometheus counters).
+    public private(set) var phaseTotalsMs: [String: Double] = [:]
+    public private(set) var systemTotalsMs: [String: Double] = [:]
+    /// The last recorded tick's milliseconds.
+    public private(set) var lastTickMs: Double = 0
 
     private struct Series {
         var values: [Double]
@@ -122,7 +127,12 @@ public final class ServerProfiler {
         let values: [String: Double] = ["simulation": simulationMs, "receive": n.receiveMs, "capture": n.captureMs,
                                         "relevance": n.relevanceMs, "encode": n.encodeMs, "send": n.sendMs,
                                         "other": Swift.max(0, tickMs - simulationMs - netTotal)]
-        for (name, value) in values { phases[name]?.add(value) }
+        for (name, value) in values {
+            phases[name]?.add(value)
+            phaseTotalsMs[name, default: 0] += value
+        }
+        lastTickMs = tickMs
+        for (name, ms) in ran { systemTotalsMs[name, default: 0] += ms }
         if net != nil, n.snapshot { clients = n.clients }
         for name in ran.keys where systems[name] == nil {
             systems[name] = Series(window: window)

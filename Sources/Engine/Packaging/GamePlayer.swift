@@ -74,11 +74,23 @@ public enum GamePlayer {
         /// `--login <url>`: show the login and character screens of that account service
         /// (docs/Accounts.md) and join the selected character's realm with the token it issues.
         public var login: String?
+        /// `--report-url <url>`: where crash reports and opt-in telemetry go (the account service;
+        /// default: `--login`'s URL, else `ACRO_REPORT_URL`). docs/LiveOps.md.
+        public var reportURL: String?
+        /// `--telemetry on|off`: the player's telemetry choice (stored; off unless turned on).
+        public var telemetry: Bool?
+        /// `--crash-test <seconds>`: crash on purpose after that long (checks the crash reporter).
+        public var crashTest: Double?
 
         public init() {}
 
+        /// Where reports go: `--report-url`, else `--login`, else `ACRO_REPORT_URL`.
+        public var resolvedReportURL: String? {
+            reportURL ?? login ?? ProcessInfo.processInfo.environment["ACRO_REPORT_URL"].flatMap { $0.isEmpty ? nil : $0 }
+        }
+
         public static let usage = "Usage: <game> [--pack <file.pack>] [--scene <path>] [--backend metal|vulkan|null] [--size <w>x<h>] "
-            + "[--connect ws://host:7778 | wss://host:7778 | host:7777] [--offline] [--bot] [--insecure] [--token <hex>] [--login <https://login.example.com>] [--version]"
+            + "[--connect ws://host:7778 | wss://host:7778 | host:7777] [--offline] [--bot] [--insecure] [--token <hex>] [--login <https://login.example.com>] [--report-url <url>] [--telemetry on|off] [--crash-test <seconds>] [--version]"
 
         /// Parses `arguments` (without the program name).
         public static func parse(_ arguments: [String]) throws -> Options {
@@ -111,6 +123,14 @@ public enum GamePlayer {
                         throw GamePlayerError.badArguments("--login takes the account service's https:// URL, not '\(url)'")
                     }
                     options.login = url
+                case "--report-url": options.reportURL = try value(argument)
+                case "--telemetry":
+                    let choice = try value(argument).lowercased()
+                    guard ["on", "off"].contains(choice) else { throw GamePlayerError.badArguments("--telemetry takes on or off") }
+                    options.telemetry = choice == "on"
+                case "--crash-test":
+                    guard let seconds = Double(try value(argument)), seconds >= 0 else { throw GamePlayerError.badArguments("--crash-test takes seconds") }
+                    options.crashTest = seconds
                 case "--scene": options.scene = try value(argument)
                 case "--backend":
                     let name = try value(argument)
@@ -282,10 +302,20 @@ public enum GamePlayer {
                 print(EngineVersion.displayName)
                 exit(0)
             }
+            // Live operations (docs/LiveOps.md): the crash reporter, opt-in telemetry.
+            let app = URL(fileURLWithPath: CommandLine.arguments.first ?? "Game").deletingPathExtension().lastPathComponent
+            CrashReportUploader.prepare(app: app, reportURL: options.resolvedReportURL)
+            if let choice = options.telemetry { TelemetryConsent.set(choice, app: app) }
+            TelemetryClient.shared = TelemetryClient.start(app: app, baseURL: options.resolvedReportURL)
+            if let seconds = options.crashTest ?? ProcessInfo.processInfo.environment["ACRO_CRASH_TEST"].flatMap(Double.init) {
+                if seconds == 0 { CrashReportUploader.crashForTesting() }
+                DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { CrashReportUploader.crashForTesting() }
+            }
             let (engine, game) = try prepare(options: options, module: entry) {
                 try AssetPack(url: try findPack(explicit: options.pack))
             }
             try engine.run(game)
+            TelemetryClient.shared?.end()
             exit(0)
         } catch {
             FileHandle.standardError.write(Data("\(error)\n".utf8))
@@ -353,6 +383,9 @@ final class PackSceneGame: Game {
     func update(engine: Engine, dt: Float) {
         playback.applyPendingScene()
         ui.update(engine: engine, dt: dt)
+        #if !os(WASI)
+        TelemetryClient.shared?.frame(dt: Double(dt))
+        #endif
     }
 
     /// After the world's update, so the UI shows this frame's values.

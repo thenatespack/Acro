@@ -125,6 +125,7 @@ public final class AuthHTTPServer: @unchecked Sendable {
         var status: HTTPResponseStatus
         var body: [UInt8]
         var retryAfter: Int?
+        var contentType = "application/json; charset=utf-8"
 
         static func json<T: Encodable>(_ value: T, status: HTTPResponseStatus = .ok) -> Response {
             let encoder = JSONEncoder()
@@ -147,6 +148,7 @@ public final class AuthHTTPServer: @unchecked Sendable {
             workerSlots.wait()
             defer { workerSlots.signal() }
             let response: Response
+            let started = Date().timeIntervalSince1970
             do {
                 response = try route(request)
             } catch let error as AuthError {
@@ -156,6 +158,9 @@ public final class AuthHTTPServer: @unchecked Sendable {
                 service.log.error("auth.failed", ["path": .string(request.path), "error": .string("\(error)")])
                 response = .error(AuthError.internalError("unexpected"))
             }
+            let route = Self.routeLabel(request)
+            service.metrics.inc("acro_auth_requests_total", labels: ["route": route, "status": String(response.status.code)])
+            service.metrics.observe("acro_auth_request_seconds", Date().timeIntervalSince1970 - started, labels: ["route": route])
             eventLoop.execute { reply(response) }
         }
     }
@@ -180,6 +185,32 @@ public final class AuthHTTPServer: @unchecked Sendable {
         switch (request.method, parts) {
         case (.GET, ["healthz"]):
             return .json(["status": "ok"])
+        case (.GET, ["metrics"]):
+            return try metrics(request)
+        case (.GET, ["v1", "gm", "whoami"]):
+            return .json(try service.staffIdentity(bearer: bearer(request) ?? ""))
+        case (.POST, ["v1", "gm", "keys"]):
+            let staff = try service.staffIdentity(bearer: bearer(request) ?? "")
+            guard staff.keyID == 0 else { throw AuthError(403, "forbidden", "Make keys with a login session, not another key.") }
+            let body = try decode(AcroNewAPIKeyRequest.self, request)
+            return .json(try service.createAPIKey(accountID: staff.accountID, name: body.name, days: body.days ?? 90), status: .created)
+        case (.POST, ["v1", "gm", "bans"]):
+            let staff = try staffCaller(request)
+            return .json(try service.gmBan(try decode(AcroBanRequest.self, request), by: staff))
+        case (.POST, ["v1", "gm", "unban"]):
+            let staff = try staffCaller(request)
+            let body = try decode(AcroUnbanRequest.self, request)
+            return .json(try service.gmUnban(character: body.character, banID: body.banID, by: staff))
+        case (.GET, ["v1", "gm", "crashes"]):
+            _ = try staffCaller(request)
+            let query = Self.query(request.path)
+            return .json(try service.crashes(limit: query["limit"].flatMap { Int($0) } ?? 50, app: query["app"]))
+        case (.POST, ["v1", "crash"]):
+            let id = try service.storeCrash(try decode(AcroCrashReport.self, request), ip: request.ip)
+            return .json(["id": id], status: .created)
+        case (.POST, ["v1", "telemetry"]):
+            let stored = try service.storeTelemetry(try decode(AcroTelemetryBatch.self, request), ip: request.ip)
+            return .json(["stored": stored])
         case (.POST, ["v1", "register"]):
             let body = try decode(AcroLoginRequests.Credentials.self, request)
             return .json(try service.register(email: body.email, password: body.password, ip: request.ip, device: body.device ?? device), status: .created)
@@ -219,6 +250,66 @@ public final class AuthHTTPServer: @unchecked Sendable {
         default:
             throw AuthError(404, "not_found", "No such API call.")
         }
+    }
+
+    private func bearer(_ request: Request) -> String? {
+        guard let header = request.headers.first(name: "Authorization"), header.lowercased().hasPrefix("bearer ") else { return nil }
+        return String(header.dropFirst(7)).trimmingCharacters(in: .whitespaces)
+    }
+
+    /// A staff member's bearer credential, or a game server's signed request (docs/LiveOps.md).
+    private func staffCaller(_ request: Request) throws -> AcroStaffIdentity {
+        let path = request.path
+        return try service.staffCaller(bearer: bearer(request), signature: request.headers.first(name: "X-Acro-Signature"),
+                                       method: request.method.rawValue, path: path, body: request.body)
+    }
+
+    /// `GET /metrics`: from loopback or a private network, or with `Authorization: Bearer $ACRO_METRICS_TOKEN`.
+    private func metrics(_ request: Request) throws -> Response {
+        let token = ProcessInfo.processInfo.environment["ACRO_METRICS_TOKEN"].flatMap { $0.isEmpty ? nil : $0 }
+        let allowed: Bool
+        if let token, let given = bearer(request) {
+            allowed = AccountService.constantTimeEqual(given, token)
+        } else {
+            allowed = token == nil && Self.isPrivate(request.ip ?? "")
+        }
+        guard allowed else { throw AuthError(403, "forbidden", "Metrics are served to private networks (or with ACRO_METRICS_TOKEN).") }
+        service.collectDatabaseMetrics()
+        return Response(status: .ok, body: Array(service.metrics.render().utf8), contentType: MetricsRegistry.contentType)
+    }
+
+    /// Loopback, RFC 1918, link-local, CGNAT and unique-local addresses.
+    static func isPrivate(_ ip: String) -> Bool {
+        let address = ip.hasPrefix("::ffff:") ? String(ip.dropFirst(7)) : ip
+        if address == "::1" || address.lowercased().hasPrefix("fc") || address.lowercased().hasPrefix("fd") || address.lowercased().hasPrefix("fe80") { return true }
+        let parts = address.split(separator: ".").compactMap { Int($0) }
+        guard parts.count == 4 else { return false }
+        switch (parts[0], parts[1]) {
+        case (127, _), (10, _), (192, 168), (169, 254): return true
+        case (172, 16...31): return true
+        case (100, 64...127): return true
+        default: return false
+        }
+    }
+
+    static func query(_ path: String) -> [String: String] {
+        guard let q = path.firstIndex(of: "?") else { return [:] }
+        var out: [String: String] = [:]
+        for pair in path[path.index(after: q)...].split(separator: "&") {
+            let kv = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            if let key = kv.first?.removingPercentEncoding { out[key] = kv.count > 1 ? kv[1].removingPercentEncoding : "" }
+        }
+        return out
+    }
+
+    /// The route for metrics labels, with ids replaced ("POST /v1/characters/:id/select").
+    static func routeLabel(_ request: Request) -> String {
+        let path = request.path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? request.path
+        let parts = path.split(separator: "/").map { $0.allSatisfy(\.isNumber) ? ":id" : String($0) }
+        let known = ["healthz", "metrics", "v1", "register", "verify", "resend", "login", "refresh", "logout", "realms", "heartbeat", "characters", ":id",
+                     "select", "gm", "whoami", "keys", "bans", "unban", "crashes", "crash", "telemetry"]
+        guard parts.allSatisfy({ known.contains($0) }) else { return "other" }
+        return "\(request.method.rawValue) /" + parts.joined(separator: "/")
     }
 
     /// The client's address: the connection's, or X-Forwarded-For's last hop when the connection is a trusted proxy.
@@ -294,7 +385,7 @@ final class AuthHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
 
     static func write(_ response: AuthHTTPServer.Response, to channel: Channel, keepAlive: Bool, extra: [(String, String)], secure: Bool) {
         var headers = HTTPHeaders()
-        headers.add(name: "Content-Type", value: "application/json; charset=utf-8")
+        headers.add(name: "Content-Type", value: response.contentType)
         headers.add(name: "Content-Length", value: "\(response.body.count)")
         headers.add(name: "Cache-Control", value: "no-store")
         headers.add(name: "X-Content-Type-Options", value: "nosniff")

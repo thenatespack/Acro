@@ -115,6 +115,8 @@ public struct DedicatedServerOptions: Equatable, Sendable {
     /// addresses come from the file unless given on the command line.
     public var worldConfigPath: String?
     public var zoneID: String?
+    /// The GM tools' remote MCP endpoint (`--gm-port`, off by default; docs/LiveOps.md).
+    public var gm = GMEndpointOptions()
     public static let defaultTokenProtocolID: UInt64 = 0x454D_4147_4F52_4341 // "ACROGAME" little-endian
 
     public init() {}
@@ -233,7 +235,7 @@ public struct DedicatedServerOptions: Equatable, Sendable {
             let text = try value()
             guard let format = ServerLogFormat(rawValue: text) else { throw ServerError("--log is json or text, not '\(text)'") }
             logFormat = format
-        default: return false
+        default: return try gm.apply(flag: flag, value: value)
         }
         return true
     }
@@ -352,6 +354,16 @@ public final class DedicatedServer {
     /// Why the stores couldn't be opened (thrown by `openStores` / `run`).
     private var storeError: (any Error)?
     private var storesOpened = false
+    /// The GM tools on this server (docs/LiveOps.md): the remote endpoint's, the world service's
+    /// forwarded calls' and staff chat commands' implementation.
+    public internal(set) var gm: GMService!
+    /// The GM tools' remote MCP endpoint (`--gm-port`; nil when off).
+    public private(set) var gmEndpoint: GMEndpoint?
+    /// Prometheus metrics (`GET /metrics` on the health port; docs/LiveOps.md "Metrics").
+    public let metrics = MetricsRegistry()
+    var connects = 0
+    var disconnectReasons: [String: Int] = [:]
+    var lastMetricsScrape: Double?
 
     private let replicatesAll: Bool
     private let hasGround: Bool
@@ -465,6 +477,7 @@ public final class DedicatedServer {
             if net.relevance == nil { net.relevance = NetRelevanceSettings() }
             self.zone = zone
         }
+        setUpLiveOps()
         Self.current = self
     }
 
@@ -565,7 +578,10 @@ public final class DedicatedServer {
         handleEvents()
         gameplay?.update()
         zone?.update()
+        gmEndpoint?.pump()
+        gm.update()
         let busy = Self.monotonic() - started
+        metrics.observe("acro_tick_duration_seconds", busy)
         profiler.record(tickMs: busy * 1000, simulationMs: (simulated - started) * 1000, net: net.lastTimings)
         window.ticks += 1
         window.busy += busy
@@ -586,6 +602,12 @@ public final class DedicatedServer {
         for event in messages.update(time: time) {
             switch event {
             case .connected(let client):
+                if gm.isDenied(client) {
+                    log.info("client.denied", ["client": .int(Int(client.value)), "reason": .string("banned on this server")])
+                    net.disconnect(client, close: .kicked)
+                    continue
+                }
+                connects += 1
                 connectedAt[client] = time
                 let address = net.peer(of: client).map { "\($0)" } ?? "?"
                 log.info("client.connected", ["client": .int(Int(client.value)), "peer": .string(address), "transport": .string(transportName(of: client)),
@@ -597,6 +619,7 @@ public final class DedicatedServer {
                 }
                 for hook in onClientConnected { hook(client) }
             case .disconnected(let client, let reason):
+                disconnectReasons["\(reason)", default: 0] += 1
                 if zone?.disconnected(client) != true { clientLeft(client, reason: "\(reason)") }
                 for hook in onClientDisconnected { hook(client, reason) }
             case .message(let client, let bytes):
@@ -744,7 +767,11 @@ public final class DedicatedServer {
         try openStores()
         if let zoneError { throw ServerError("zone: \(zoneError)") }
         zone?.start()
-        if let port = options.healthPort { healthEndpoint = try ServerHealthEndpoint(host: options.healthHost, port: port) }
+        if let port = options.healthPort {
+            healthEndpoint = try ServerHealthEndpoint(host: options.healthHost, port: port)
+            healthEndpoint?.keepsQuery = true
+        }
+        if options.gm.port != nil { gmEndpoint = try startGMEndpoint() }
         restore()
         startWall = Self.monotonic()
         window = (startWall, 0, 0, 0, Self.cpuSeconds())
@@ -821,6 +848,8 @@ public final class DedicatedServer {
         }
         healthEndpoint?.close()
         healthEndpoint = nil
+        gmEndpoint?.close()
+        gmEndpoint = nil
         stores?.close()
         isStopped = true
         closeWindow()
@@ -840,7 +869,12 @@ public final class DedicatedServer {
         guard method == "GET" || method == "HEAD" else {
             return .init(status: 405, body: "{\"error\":\"GET only\"}")
         }
-        switch path {
+        let (route, query) = WorldService.split(path)
+        switch route {
+        case "/metrics":
+            return .init(status: 200, contentType: MetricsRegistry.contentType, body: metrics.render())
+        case "/v1/gm/call":
+            return forwardedGMCall(query)
         case "/healthz", "/health", "/":
             let health = self.health()
             let encoder = JSONEncoder()

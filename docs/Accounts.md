@@ -18,6 +18,7 @@ characters.
 | The shared JSON types and the token identity | `AcroSession`, `AcroCharacter`, `AcroRealm`, `AcroSelection`, `NetTokenIdentity` |
 | Login, character select and create screens | `AcroLoginGame` (Engine/Packaging/LoginGame.swift) |
 | Players: `--login <url>`, web `?login=<url>`, GameRunner `--login <url>` | `GamePlayer.Options.login`, Web/index.html, GameRunner |
+| Roles (player, moderator, gm, admin) in tokens, GM API keys, GM bans, crash reports, telemetry | `AcroRole`, `AccountService+LiveOps.swift`; docs/LiveOps.md |
 
 The service is a separate server process. AcroAuth links EngineDB (PostgresNIO), swift-crypto and
 SwiftNIO; it is never linked into Engine, game clients or WebAssembly builds. Clients only speak
@@ -53,11 +54,14 @@ swift run GameRunner SampleGame --login https://login.example.com      # GameRun
 <ip>` (repeatable; see "TLS"), `--cors-origin <origin>` (repeatable; default any), `--require-verification`,
 `--mail-outbox <dir>`, `--realm-check <s>` (15), `--argon2 m=19456,t=2,p=1` (or `ACRO_AUTH_ARGON2`),
 `--races a,b`, `--classes x,y`, `--max-characters <n>` (10), `--token-protocol <id>` (the servers'
-`--token-protocol`), `--log json|text`. The database is `--database`, else `ACRO_AUTH_DATABASE_URL`,
+`--token-protocol`), `--log json|text`, `--login-limit <n>` / `--register-limit <n>` (the per-address limits below, for load
+tests), `--telemetry-retention <days>` (90). The database is `--database`, else `ACRO_AUTH_DATABASE_URL`,
 else `ACRO_DATABASE_URL`; the key is only read from `ACRO_TOKEN_KEY` (never the command line, which
 `ps` shows). Admin: `realm add <name> --address … [--health <url>] [--capacity n] [--closed]` (adds or
 updates), `realm list`, `ban account <email> --reason <text> [--hours n]`, `ban ip <address/cidr>
---reason <text> [--hours n]`, `unban <id>`, `migrate`.
+--reason <text> [--hours n]`, `unban <id>`, `migrate`, and for live operations (docs/LiveOps.md) `role set
+<email> <player | moderator | gm | admin>`, `gm key create <email> [--name] [--days]` (prints the key
+once), `gm key revoke <id>`, `crash list`, `telemetry purge --days <n>`.
 
 ## API
 
@@ -78,6 +82,13 @@ JSON over HTTPS, under `/v1`. Authenticated calls send `Authorization: Bearer <a
 | `POST /v1/characters/<id>/select` | Bearer | `AcroSelection`: character, token (hex), servers, expiresAt |
 | `POST /v1/realms/heartbeat` | `{realm, population, capacity?, time}`, header `X-Acro-Signature` | 204 |
 | `GET /healthz` | | `{"status":"ok"}` |
+| `GET /metrics` | private networks or `ACRO_METRICS_TOKEN` | Prometheus metrics (docs/LiveOps.md) |
+| `GET /v1/gm/whoami` | Bearer (GM API key or a staff session) | `AcroStaffIdentity`: account, masked email, role, key id |
+| `POST /v1/gm/keys` | Bearer (a staff session) `{name, days?}` | 201 `AcroAPIKey` (the key, once) |
+| `POST /v1/gm/bans`, `POST /v1/gm/unban` | Bearer (gm) or a game server's `X-Acro-Signature` naming the acting account | `AcroBanResult` |
+| `GET /v1/gm/crashes?limit=&app=` | Bearer (staff) or signed | `[AcroStoredCrash]` |
+| `POST /v1/crash` | `AcroCrashReport` (no authentication; 20 an hour per address) | 201 |
+| `POST /v1/telemetry` | `AcroTelemetryBatch` (opt-in; 240 an hour per address) | `{"stored": n}` |
 
 Errors are `{"error": "<code>", "message": "<for the player>", "retryAfter"?: s}` with the status:
 `invalid_credentials` (401, the same for an unknown email and a wrong password), `unauthorized`,
@@ -152,6 +163,14 @@ online with its population, or offline. A realm without a health URL can be fed 
 servers can send one: `AccountService.heartbeatSignature(body:key:)`), or stays `unknown` (playable).
 Selecting refuses offline (`realm_offline`), full (`realm_full`) and closed realms.
 
+## Roles
+
+`acro_accounts.role` (auth migration 3): player, moderator, gm or admin, set by `AcroLoginServer role
+set`. Selecting a character seals the account's role into the token (`NetTokenIdentity.role`), so zone
+servers know game masters without asking: the social services treat gm and admin characters as game
+masters (no chat limits, may mute), and staff get the GM chat commands. Staff also get GM API keys for
+the GM tools' MCP endpoint. docs/LiveOps.md "Roles".
+
 ## Characters and connect tokens
 
 - `acro_account_characters`: account, realm, name (2-16 letters, capitalized; **unique per realm
@@ -165,7 +184,7 @@ Selecting refuses offline (`realm_offline`), full (`realm_full`) and closed real
   addresses (`NetConnectTokenIssuer`, valid 60 s): client id = the account id (a second connection
   of the same account is refused while the first lasts), user data = `NetTokenIdentity` (account id,
   character id, realm id, owner key, name). The client can read where to connect, never the sealed
-  part.
+  part. The identity also carries the account's role (see "Roles").
 - **On the game server** the default wiring (`DedicatedServer` with `--avatars`) names each avatar's
   owner `NetGameplayServer.ownerName(client:token:)`: the identity's owner key when the token came
   from the account service, else `player-<token client id>` / `client-<n>` as before. So the

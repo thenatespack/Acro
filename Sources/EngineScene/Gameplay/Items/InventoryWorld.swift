@@ -89,6 +89,10 @@ public final class ItemState {
     /// Shows an equipped item on a character: returns the entity it made (a `.meshbuild` on a
     /// bone; EngineAssets installs one with `World.useItemTables`). Detaching despawns it.
     public var attachVisual: ((World, Entity, EquippedVisual) -> Entity?)?
+    /// Called after a player destroyed an item (committed): the entity, its inventory's owner and
+    /// what was destroyed. Dedicated servers keep it in the item history GMs restore from
+    /// (docs/LiveOps.md "Item history").
+    public var onDestroyed: ((Entity, String, ItemInstance) -> Void)?
     /// Changed inventories since `takeChanged()` (the net server sends them to their owners).
     public private(set) var changed: Set<Entity> = []
     public private(set) var log: [ItemLogEntry] = []
@@ -352,11 +356,17 @@ extension World {
     /// Destroys `count` (nil: all) of the item at `location`.
     @discardableResult
     public func destroyItem(at location: ItemLocation, count: Int? = nil, expect: UInt64? = nil, in entity: Entity) -> ItemResult {
-        run(entity, "destroy") { edit in
+        var destroyed: ItemInstance?
+        let result = run(entity, "destroy") { edit in
             let taken = try edit.remove(at: location, count: count, expect: expect, retire: true)
             items.stats.destroyed += taken.count
+            destroyed = taken
             return ItemResult(removed: taken.count, instance: taken.id, item: taken.item)
         }
+        if result.succeeded, let destroyed, let hook = items.onDestroyed {
+            hook(entity, get(Inventory.self, for: entity)?.owner ?? "", destroyed)
+        }
+        return result
     }
 
     /// Merges stacks and orders the bags.

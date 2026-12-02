@@ -27,6 +27,14 @@ public final class MCPClientSession: @unchecked Sendable, Hashable {
     private let lock = NSLock()
     private var notificationOutput: (any MCPOutput)?
 
+    private var authenticated: MCPPrincipal?
+
+    /// Who the session acts as on a remote endpoint (nil on the local editor's).
+    public var principal: MCPPrincipal? {
+        get { lock.withLock { authenticated } }
+        set { lock.withLock { authenticated = newValue } }
+    }
+
     public init(id: String = MCPClientSession.randomID(), notifications: (any MCPOutput)? = nil) {
         self.id = id
         notificationOutput = notifications
