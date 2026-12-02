@@ -3,7 +3,7 @@
 Gameplay building blocks that live in `EngineScene/Gameplay` (components and world API) and
 `Engine/Gameplay` (the play-mode systems `world.addGameplay` installs). Damage, hitboxes and
 interaction are described in [Tools.md](../Tools.md) ("Combat and interaction"); this page covers
-stats, abilities, targeting, threat and combat state, items, loot and vendors, MMO NPC behavior (aggro, leash, spawners, encounters), quests with per-player phasing, the HUD that shows them (HUD bindings) and the keybinds that drive it (Keybinds, at the end).
+stats, abilities, targeting, threat and combat state, items, loot and vendors, MMO NPC behavior (aggro, leash, spawners, encounters), quests with per-player phasing, the HUD that shows them (HUD bindings), its minimap and world map, and the keybinds that drive it (Keybinds, at the end).
 
 stats, abilities, targeting, threat and combat state, items, loot and vendors, MMO NPC behavior (aggro, leash, spawners, encounters), quests with per-player phasing, social services (chat, friends, groups, guilds, mail) and the HUD that shows them (HUD bindings, at the end).
 
@@ -1693,6 +1693,7 @@ It writes only the keys the attached layouts read (a layout without nameplates c
 | `chatNames`, `chatChannels` | Names for Tab completion (friends, group, guild, recent speakers); the custom channels (for `/3` …) | The social mirrors |
 | `combatText` | `{id, text, kind (damage, heal, miss), crit, target (player, target)}` for lines about the player | The combat log |
 | `nameplates` | `{entity, x, y, name, level, health, healthMax, reaction, targeted, cast, scale, alpha, distance}` | Units with `Health` within `nameplateRange` (45 m) of the camera, in front of it, the nearest `maxNameplates` (60), far to near |
+| `minimap`, `worldMap` | The map widgets' values | See [Minimap and world map](#minimap-and-world-map-acro_needs-30) |
 | `dialog`, `errorText`, `uiScale`, `combatLogFilter`, `inCombat`, `hasTarget` | The open dialog, the last cast failure ("Not enough resources", 2.5 s), the UI scale, the log filter | |
 
 A **unit** is `{exists, entity, name, level, health, healthMax, dead, power, powerMax, powerType,
@@ -1723,6 +1724,66 @@ Tests: `MMOHudTests` (bindings from a fight, cast bar interrupts and pushback, c
 target, drag and drop between the bags, equipment, spellbook and action bar windows, dialogs and
 roll popups, cooldown sweep geometry, a 1,000-row list, nameplate culling and caps, UI scale),
 `MMOHudToolsTests` (the UI tab's palette, icons and forms; the presets made and bound over MCP).
+
+## Minimap and world map (ACRO_NEEDS 30)
+
+Zone maps are baked in the editor into `.mapzone` files ([Builders.md](Builders.md#zone-maps)); at
+run time `world.maps` (`MapState`, EngineScene/Gameplay/Map) knows them as `MapZoneInfo`s: read from
+the project by `world.useMapZones(from:)` (the gameplay systems and the game UI layer call it) or
+registered in code (`world.maps.register`). `world.maps.zone(at:)` is the zone a point is in (the
+smallest when they overlap), `zones(of: continent)` a continent's.
+
+**Markers:** `world.mapMarkers(for: player, options:, party:)` lists what a player's map shows, each a
+`MapMarker` {entity, kind, position, label, state, color, tracked, radius, quest}:
+
+| Kind | From |
+|---|---|
+| `party` | The social group's members, live or at their group frames' positions (tracked: they stay on the rim) |
+| `questGiver` | NPCs whose name or tag is the `giver` of a quest the player can take now (`state` available) |
+| `questTurnIn` | Turn-in NPCs of quests in the log: `ready` (objectives done, a gold "?") or `active` (gray; `activeTurnIns`) |
+| `questArea` | Each unfinished objective's place: its `area` entity or `position`, else the creatures, nodes or NPCs it names and their spawners, as a circle (`radius`) |
+| `vendor`, `flightMaster`, `innkeeper`, `trainer`, `gathering` | A `Vendor`; a `Tag` flightMaster / taxi, vendor, innkeeper, trainer, gather / herb / ore / node |
+| `mob` | `MobBehavior` units (only when asked for: `all+mobs`) |
+| `poi`, or any kind | A `MapIcon` component {kind (auto, poi, … or hidden), label, color, minimap, worldMap, track} |
+
+Entities the player can't see (phasing) have no markers. `MapMarkerKind.parse` reads a widget's
+`filter`. Quest states come from the player's quest record, so on a client they follow the
+mirrored log.
+
+**Fog of war:** a player's discovered areas are a `MapDiscovery` component (a `MapFog` bit grid of
+`discoveryCells`² per zone). The "map" gameplay system (`world.updateMapDiscovery()`, every
+`maps.interval` 0.25 s) gives players (`Caster.player` with an `Inventory.owner`) one and reveals
+the cells within `maps.revealRadius` (40 m) of them; `world.revealMap(for:at:radius:)` reveals more
+(a quest that shows a region). A character that discovered something is saved with the next
+periodic save: the record's `values["map.discovered"]` (JSON of zone → "cells:base64"), restored by
+`loadCharacter`. `MapDiscovery` is `ReplicationScoped` with audience `.owner`: list it in the
+player's `Replicated` components and only its owner receives it. A client's world doesn't reveal by
+itself (`maps.isAuthority` false once its gameplay client is registered).
+
+**HUD values** (`GameplayHUD.map`, `GameplayHUDMap`): only written while a layout reads them.
+
+| Key | Value |
+|---|---|
+| `minimap` | `{zoneName, player: {x, z, heading}, zone: {name, asset, bounds [minX, minZ, maxX, maxZ], tileSize, zooms} \| live: {texture, bounds}, markers: [{kind, x, z, label, state, color, tracked, radius, quest, entity}]}`: markers within `minimapRange` (250 m), tracked ones and quest areas always |
+| `worldMap` | `{title, zone, continent, current, view, player, markers, zones: [{name, asset, bounds, tileSize, zooms, discovered: "cells:base64", labels: [{text, x, z, size}], routes: [{name, kind, points: [x, z, …]}]}]}`: the continent's zones |
+
+Headings are radians clockwise from north (-Z), from the player's facing (`abilities.forward`).
+A click on a map sends `{action: ping, x, z}`: the HUD shows a ping for `pingDuration` (4 s) and
+calls `onPing` (a game sends it to its party); a click on a unit's marker targets it. The `toggleMap`
+keybind action (M in the `mmo` map) and the HUD's Map button open the `mmoMap` window.
+
+**Networking:** the minimap reads replicated positions, so a client sees markers for what is
+replicated to it: entities beyond its relevance (interest management) aren't in its world. Party
+members come from the player's social group (`world.mapPartyMarkers(for:)`, ACRO_NEEDS 18): a member
+whose entity this world has is drawn live, one beyond relevance or on another zone server at the
+position its group frame (`GroupMemberStatus`) last carried, labeled with its zone when that isn't
+the player's. Without a social group, the loot group's members in this world. Pings are local.
+On the world map, markers off the map image sit on its edge as arrows (party and tracked ones) or
+aren't drawn; routes and quest areas are cut to the image.
+
+Tests: `MapTests` (transforms, tiles, edge clamping, baking and the importer, fog of war reveal,
+persistence and audience, markers by quest state and kind, the minimap's placements and zoom, the
+HUD's values and the world map window), `MapToolsTests` (`map.*` over MCP).
 
 ## Keybinds (ACRO_NEEDS 29)
 
@@ -1795,9 +1856,9 @@ pressed. A layout's `keybinds` text is only the editor preview's labels now.
 **Standard actions** the layer answers (`GameKeybindActions`): `targetNearestEnemy` /
 `targetPreviousEnemy` (tab-targeting from the camera), `targetSelf`, `targetParty1`…`4`,
 `focusTarget`, `targetFocus`, `targetLastTarget`, the HUD windows (`toggleBags`, `toggleCharacter`,
-`toggleQuestLog`, `toggleSpellbook`), `toggleUI`, and `gameMenu` (closes the top window, else
-clears the target, else opens the settings screen). `onAction` reports every press; movement,
-chat, the map, the camera and screenshots are the game's to read.
+`toggleQuestLog`, `toggleSpellbook`, `toggleMap`: the world map), `toggleUI`, and `gameMenu` (closes
+the top window, else clears the target, else opens the settings screen). `onAction` reports every
+press; movement, chat, the camera and screenshots are the game's to read.
 
 **Screens:** `world.gameUI?.showKeybinds()` and `showSettings()` show the `keybinds` and `settings`
 presets (see [Builders.md](Builders.md#settings-and-keybind-screens)), run by `KeybindSettings` and

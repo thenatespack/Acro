@@ -534,6 +534,21 @@ public final class UIDrawList {
         }, texture: texture, sampler: sampler)
     }
 
+    /// A free-form quad (textured, or solid without a texture) cut to the circle of `radius`
+    /// points around `center`, antialiased at the circle's edge: a round minimap's rotated map
+    /// tiles. Positions are in points.
+    public func drawTexturedQuad(_ texture: GPUTexture?, sampler: GPUSampler? = nil, corners: [UIQuadCorner], circle center: Vec2,
+                                 radius: Float) {
+        precondition(corners.count == 4, "A quad has four corners")
+        let c = px(center), r = max(radius * pixelScale, 0)
+        let mode: Float = texture == nil ? 0 : UIQuadMode.image.shaderMode
+        add(corners.map {
+            let p = px($0.position)
+            return UIVertex(position: p, uv: $0.uv, color: Vec4($0.color.r, $0.color.g, $0.color.b, $0.color.a * opacity),
+                            local: p - c, halfSize: Vec2(r, r), radii: Vec4(repeating: r), params: Vec4(0, mode, 0, 0))
+        }, texture: texture, sampler: sampler)
+    }
+
     // MARK: Text
 
     /// Draws `text` with its layout box's top-left at `origin` (points). `size` is the em size
