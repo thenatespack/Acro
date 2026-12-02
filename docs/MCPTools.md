@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 362 tools.
+named by its id (see README › Use the editor › AI control). 368 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -29,6 +29,7 @@ optional arguments.
 | `diagnostics` | [`diagnostics.get`](#diagnosticsget) |
 | `dialogue` | [`dialogue.edit`](#dialogueedit), [`dialogue.get`](#dialogueget), [`dialogue.new`](#dialoguenew), [`dialogue.open`](#dialogueopen), [`dialogue.play`](#dialogueplay), [`dialogue.set`](#dialogueset) |
 | `edit` | [`edit.batch`](#editbatch), [`edit.beginBatch`](#editbeginbatch), [`edit.endBatch`](#editendbatch), [`edit.redo`](#editredo), [`edit.undo`](#editundo) |
+| `encounter` | [`encounter.get`](#encounterget) |
 | `entity` | [`entity.create`](#entitycreate), [`entity.delete`](#entitydelete), [`entity.duplicate`](#entityduplicate), [`entity.find`](#entityfind), [`entity.get`](#entityget), [`entity.rename`](#entityrename), [`entity.reparent`](#entityreparent) |
 | `factions` | [`factions.get`](#factionsget), [`factions.newTable`](#factionsnewtable) |
 | `file` | [`file.openInCodeEditor`](#fileopenincodeeditor), [`file.reveal`](#filereveal) |
@@ -47,6 +48,7 @@ optional arguments.
 | `material` | [`material.get`](#materialget), [`material.set`](#materialset) |
 | `materialGraph` | [`materialGraph.assign`](#materialgraphassign), [`materialGraph.edit`](#materialgraphedit), [`materialGraph.get`](#materialgraphget), [`materialGraph.new`](#materialgraphnew), [`materialGraph.nodes`](#materialgraphnodes), [`materialGraph.open`](#materialgraphopen), [`materialGraph.set`](#materialgraphset) |
 | `meshBuild` | [`meshBuild.compare`](#meshbuildcompare), [`meshBuild.edit`](#meshbuildedit), [`meshBuild.examples`](#meshbuildexamples), [`meshBuild.get`](#meshbuildget), [`meshBuild.new`](#meshbuildnew), [`meshBuild.open`](#meshbuildopen), [`meshBuild.preview`](#meshbuildpreview), [`meshBuild.set`](#meshbuildset), [`meshBuild.viewCamera`](#meshbuildviewcamera) |
+| `mob` | [`mob.get`](#mobget) |
 | `music` | [`music.edit`](#musicedit), [`music.exportMidi`](#musicexportmidi), [`music.exportWav`](#musicexportwav), [`music.generate`](#musicgenerate), [`music.get`](#musicget), [`music.importMidi`](#musicimportmidi), [`music.importSfz`](#musicimportsfz), [`music.importSoundFont`](#musicimportsoundfont), [`music.instruments`](#musicinstruments), [`music.new`](#musicnew), [`music.open`](#musicopen), [`music.play`](#musicplay), [`music.set`](#musicset), [`music.suggestChords`](#musicsuggestchords), [`music.useInstrument`](#musicuseinstrument) |
 | `navigation` | [`navigation.bake`](#navigationbake), [`navigation.overlay`](#navigationoverlay), [`navigation.query`](#navigationquery) |
 | `net` | [`net.overlay`](#netoverlay), [`net.setConditions`](#netsetconditions), [`net.start`](#netstart), [`net.stats`](#netstats), [`net.stop`](#netstop), [`net.view`](#netview) |
@@ -64,6 +66,7 @@ optional arguments.
 | `selection` | [`selection.clear`](#selectionclear), [`selection.get`](#selectionget), [`selection.set`](#selectionset) |
 | `settings` | [`settings.get`](#settingsget), [`settings.setEditor`](#settingsseteditor), [`settings.setProject`](#settingssetproject) |
 | `sfx` | [`sfx.edit`](#sfxedit), [`sfx.exportWav`](#sfxexportwav), [`sfx.get`](#sfxget), [`sfx.new`](#sfxnew), [`sfx.open`](#sfxopen), [`sfx.play`](#sfxplay), [`sfx.set`](#sfxset) |
+| `spawner` | [`spawner.get`](#spawnerget), [`spawner.new`](#spawnernew), [`spawner.preview`](#spawnerpreview), [`spawner.set`](#spawnerset) |
 | `sprite` | [`sprite.draw`](#spritedraw), [`sprite.edit`](#spriteedit), [`sprite.get`](#spriteget), [`sprite.importSheet`](#spriteimportsheet), [`sprite.new`](#spritenew), [`sprite.open`](#spriteopen), [`sprite.set`](#spriteset) |
 | `stats` | [`stats.get`](#statsget) |
 | `table` | [`table.edit`](#tableedit), [`table.exportCsv`](#tableexportcsv), [`table.get`](#tableget), [`table.importCsv`](#tableimportcsv), [`table.new`](#tablenew), [`table.open`](#tableopen), [`table.query`](#tablequery), [`table.set`](#tableset) |
@@ -1227,7 +1230,7 @@ Arguments:
 - `connect?`: [{child: string, index?: integer, parent: string}]
 - `disconnect?`: [{child: string, index?: integer, parent: string}]
 - `path?`: string
-- `preset?`: "empty" \| "patrol" \| "guard" \| "chaser" \| "coward"
+- `preset?`: "empty" \| "patrol" \| "guard" \| "chaser" \| "coward" \| "mmoMob"
 - `removeNodes?`: [string]
 - `root?`: string
 - `speed?`: number
@@ -1297,13 +1300,13 @@ Result:
 
 **New Behavior Tree**
 
-Writes a .behavior file in `folder` (default: the Assets root) from a `preset` (empty: a selector with a wait; patrol: walks a square; guard: patrols, chases and attacks the target it sees, flees when hurt; chaser; coward) and imports it. Returns the outline and warnings. Change it with behavior.edit; run it on an entity with behavior.assign. A behavior tree (.behavior) is NPC AI as nodes: `nodes` is a flat list of {id, type, name?, children? [ids], ...parameters}, `root` the root id (default: the first node nobody lists as a child), `blackboard` starting shared values ({"health": 100, "home": [0, 0, 0]}), `speed` (m/s, default 3), `turnSpeed` (rad/s, 10) and `tickRate` (per second, 0 = every frame). Types: composites sequence (memory: resume at running child, default true), selector (re-checks from the first child every tick), parallel (succeedOn all|one, failOn one|all); decorators (one child) invert, repeat (count, 0 = forever; untilFailure), cooldown (seconds), succeed; conditions canSeeTarget (range, fov degrees about -Z, lineOfSight, eyeHeight), withinRange (range), healthBelow (key=health, value), checkBlackboard (key, op == != < <= > >= set unset, value); actions moveTo (position [x,y,z] or key), patrol (points [[x,y,z]...], relative, loop, wait), chase (stopDistance, giveUpDistance), flee (safeDistance), attack (range, damage, cooldown, key, animation), wait (seconds, randomness), playAnimation (animation, fade, duration), setBlackboard (key, value), custom (leaf: a name game code registered with BehaviorTreeLeaves.register). Move nodes take `speed`; target nodes take `target` (a blackboard key, default "target": an entity name, else the BehaviorTreeRunner's target entity). Problems are reported in `warnings`. An entity runs a tree with a BehaviorTreeRunner component (behavior.assign) while playing.
+Writes a .behavior file in `folder` (default: the Assets root) from a `preset` (empty: a selector with a wait; patrol: walks a square; guard: patrols, chases and attacks the target it sees, flees when hurt; chaser; coward; mmoMob: the stock MMO mob tree — leash and evade home, flee, fight the top of its threat table with an ability or melee swings, patrol its .path) and imports it. Returns the outline and warnings. Change it with behavior.edit; run it on an entity with behavior.assign. A behavior tree (.behavior) is NPC AI as nodes: `nodes` is a flat list of {id, type, name?, children? [ids], ...parameters}, `root` the root id (default: the first node nobody lists as a child), `blackboard` starting shared values ({"health": 100, "home": [0, 0, 0]}), `speed` (m/s, default 3), `turnSpeed` (rad/s, 10) and `tickRate` (per second, 0 = every frame). Types: composites sequence (memory: resume at running child, default true), selector (re-checks from the first child every tick), parallel (succeedOn all|one, failOn one|all); decorators (one child) invert, repeat (count, 0 = forever; untilFailure), cooldown (seconds), succeed; conditions canSeeTarget (range, fov degrees about -Z, lineOfSight, eyeHeight), withinRange (range), healthBelow (key=health, value), checkBlackboard (key, op == != < <= > >= set unset, value); actions moveTo (position [x,y,z] or key), patrol (points [[x,y,z]...], relative, loop, wait), chase (stopDistance, giveUpDistance), flee (safeDistance), attack (range, damage, cooldown, key, animation), wait (seconds, randomness), playAnimation (animation, fade, duration), setBlackboard (key, value), custom (leaf: a name game code registered with BehaviorTreeLeaves.register). Move nodes take `speed`; target nodes take `target` (a blackboard key, default "target": an entity name, else the BehaviorTreeRunner's target entity). Problems are reported in `warnings`. An entity runs a tree with a BehaviorTreeRunner component (behavior.assign) while playing.
 
 Arguments:
 
 - `folder?`: string
 - `name?`: string
-- `preset?`: "empty" \| "patrol" \| "guard" \| "chaser" \| "coward"
+- `preset?`: "empty" \| "patrol" \| "guard" \| "chaser" \| "coward" \| "mmoMob"
 
 Result:
 
@@ -2058,6 +2061,30 @@ Arguments: none.
 Undoes the last recorded step (a whole command, gizmo drag or inspector gesture).
 
 Arguments: none.
+
+## encounter
+
+### `encounter.get`
+
+**Get Encounter** · _read-only_, _idempotent_
+
+A boss encounter area (EncounterArea): its settings, the boss, warnings (no boss, doors that aren't named entities with a Door) and, while playing, its phase (waiting, active, won), the players in the fight, the adds it will reset, the health thresholds passed (encounterPhase events for Visual Script) and how many wipes.
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `adds`: [string]
+- `boss?`: string
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `phase?`: string
+- `phasesPassed`: [number]
+- `players`: [string]
+- `settings`: {boss?: string, doors?: [string], height?: number, phases?: [number], pullAdds?: boolean, radius?: number}
+- `warnings`: [string]
+- `wipes`: integer
 
 ## entity
 
@@ -3686,6 +3713,37 @@ Result:
 - `pitch`: number
 - `pivot`: number[3] — [x, y, z]
 - `yaw`: number
+
+## mob
+
+### `mob.get`
+
+**Get Mob** · _read-only_, _idempotent_
+
+An MMO mob's settings (MobBehavior) and, while playing, its state: mode (idle, fighting, fleeing, evading, dead), home and distance from it, why it evades, level, threat victim and table size, and its recent events. With `unit`: its aggro radius against that unit (scaled by level difference), the distance, the reaction (only hostile units are pulled) and whether it would pull it now (in range, in sight).
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `unit?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `aggroRadius?`: number
+- `behavior`: {aggressive?: boolean, aggroMax?: number, aggroMin?: number, aggroOnNPCs?: boolean, aggroPerLevel?: number, aggroRadius?: number, assistRadius?: number, evadeSpeed?: number, evadeTimeout?: number, fleeChance?: number, fleeHealth?: number, fleeHelpRadius?: number, fleeTime?: number, group?: string, leashDistance?: number, leashTime?: number, level?: integer, lineOfSight?: boolean, patrolPath?: string, patrolWait?: number}
+- `distanceFromHome?`: number
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `evadeReason?`: string
+- `events`: [string]
+- `home?`: number[3] — [x, y, z]
+- `level?`: integer
+- `mode?`: "idle" \| "fighting" \| "fleeing" \| "evading" \| "dead"
+- `name`: string
+- `threatCount`: integer
+- `unitDistance?`: number
+- `unitReaction?`: "hostile" \| "neutral" \| "friendly"
+- `victim?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `wouldPull?`: boolean
 
 ## music
 
@@ -5738,6 +5796,117 @@ Result:
 - `path`: string
 - `peaks`: [number]
 - `played?`: boolean
+- `warnings`: [string]
+
+## spawner
+
+### `spawner.get`
+
+**Get Spawner** · _read-only_, _idempotent_
+
+A spawner's settings (from its .spawner file when it uses one), position, spawn spots, warnings (no prefab, prefabs or paths missing from the project, impossible numbers) and, while playing, its live state: spawns alive, each slot (its mob, rare or not, seconds to respawn), players nearby and the respawn time that gives, the rare and its timer.
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `alive?`: integer
+- `asset`: string
+- `currentRespawnTime?`: number
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `name`: string
+- `playersNearby?`: integer
+- `position`: number[3] — [x, y, z]
+- `rareAlive?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `rareReadyIn?`: number
+- `settings`: {behavior?: string, count?: integer, dynamicRespawn?: {minimum?: number, perPlayer?: number, radius?: number, threshold?: integer}, group?: string, maxLevel?: integer, minLevel?: integer, patrolPath?: string, points?: [number[3]], prefab?: string, radius?: number, rare?: {chance?: number, points?: [number[3]], prefab?: string, timer?: number}, respawnTime?: number}
+- `slots?`: [{alive: boolean, entity?: entity id, rare: boolean, respawnIn?: number}]
+- `spots`: [number[3]]
+- `warnings`: [string]
+
+### `spawner.new`
+
+**New Spawner** · _undoable_
+
+Places a spawner in the scene (an entity with a Spawner component at `position`), as one undoable step: while playing it keeps `count` copies of a prefab alive around it, respawning each after it dies (faster with players near), with an optional rare and social pack. Spawned mobs get MobBehavior (aggro, social aggro, leash and evade at 60 m), Threat, Target and the stock "MMO Mob" behavior tree when the prefab has none. `file` also writes the settings to a .spawner file the component uses (shared by many spawners); `asset` uses an existing one. The Scene view shows its radius and points. Returns spawner.get's result. Spawner settings (every key optional): prefab (path under Assets/ or asset:<id>), count (1), radius (5 m; random spots), points ([[x, y, z]] offsets used in turn instead of the radius), respawnTime (300 s), minLevel / maxLevel (0: the prefab's), group (social pack id), patrolPath (a .path), behavior (tree for spawns without one; default "MMO Mob"), rare {prefab, chance (0.1 per (re)spawn once its timer passed), timer (seconds after start or its death), points}, dynamicRespawn {radius (0: off), perPlayer (0.1 faster per player), threshold (1 player), minimum (0.25 of respawnTime)}. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: string
+- `file?`: string
+- `name?`: string
+- `parent?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `position?`: number[3] — [x, y, z]
+- `settings?`: any — Any JSON value.
+
+Result:
+
+- `alive?`: integer
+- `asset`: string
+- `currentRespawnTime?`: number
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `name`: string
+- `playersNearby?`: integer
+- `position`: number[3] — [x, y, z]
+- `rareAlive?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `rareReadyIn?`: number
+- `settings`: {behavior?: string, count?: integer, dynamicRespawn?: {minimum?: number, perPlayer?: number, radius?: number, threshold?: integer}, group?: string, maxLevel?: integer, minLevel?: integer, patrolPath?: string, points?: [number[3]], prefab?: string, radius?: number, rare?: {chance?: number, points?: [number[3]], prefab?: string, timer?: number}, respawnTime?: number}
+- `slots?`: [{alive: boolean, entity?: entity id, rare: boolean, respawnIn?: number}]
+- `spots`: [number[3]]
+- `warnings`: [string]
+
+### `spawner.preview`
+
+**Preview Spawner** · _read-only_, _idempotent_
+
+What a spawner will do, without playing: how many it keeps, where, its respawn time with 0…`players` players near (dynamic respawn), the most kills per hour it allows, its level range, and how long its rare takes to show on average once its timer passed (count spawns respawning, each rolling the chance). The Scene view draws its radius and points (rare points in gold).
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `players?`: integer
+
+Result:
+
+- `count`: integer
+- `killsPerHour`: number
+- `killsPerHourBusy`: number
+- `levels`: string
+- `rare?`: {chance?: number, points?: [number[3]], prefab?: string, timer?: number}
+- `rareExpectedWait?`: number
+- `respawnTimes`: [{players: integer, seconds: number}]
+- `spawner`: {alive?: integer, asset: string, currentRespawnTime?: number, entity: entity id, name: string, playersNearby?: integer, position: number[3], rareAlive?: entity id, rareReadyIn?: number, settings: {behavior?: string, count?: integer, dynamicRespawn?: object, group?: string, maxLevel?: integer, minLevel?: integer, patrolPath?: string, points?: [number[3]], prefab?: string, radius?: number, rare?: object, respawnTime?: number}, slots?: [object], spots: [number[3]], warnings: [string]}
+- `spots`: [number[3]]
+- `warnings`: [string]
+
+### `spawner.set`
+
+**Set Spawner** · _undoable_
+
+Changes some of a spawner's settings (the keys given; others stay) as one undoable step, or points it at a .spawner file with `asset`. A spawner that uses a .spawner file has the file changed instead (every spawner using it picks it up, while playing too). Returns spawner.get's result. Spawner settings (every key optional): prefab (path under Assets/ or asset:<id>), count (1), radius (5 m; random spots), points ([[x, y, z]] offsets used in turn instead of the radius), respawnTime (300 s), minLevel / maxLevel (0: the prefab's), group (social pack id), patrolPath (a .path), behavior (tree for spawns without one; default "MMO Mob"), rare {prefab, chance (0.1 per (re)spawn once its timer passed), timer (seconds after start or its death), points}, dynamicRespawn {radius (0: off), perPlayer (0.1 faster per player), threshold (1 player), minimum (0.25 of respawnTime)}. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: string
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `settings?`: any — Any JSON value.
+
+Result:
+
+- `alive?`: integer
+- `asset`: string
+- `currentRespawnTime?`: number
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `name`: string
+- `playersNearby?`: integer
+- `position`: number[3] — [x, y, z]
+- `rareAlive?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `rareReadyIn?`: number
+- `settings`: {behavior?: string, count?: integer, dynamicRespawn?: {minimum?: number, perPlayer?: number, radius?: number, threshold?: integer}, group?: string, maxLevel?: integer, minLevel?: integer, patrolPath?: string, points?: [number[3]], prefab?: string, radius?: number, rare?: {chance?: number, points?: [number[3]], prefab?: string, timer?: number}, respawnTime?: number}
+- `slots?`: [{alive: boolean, entity?: entity id, rare: boolean, respawnIn?: number}]
+- `spots`: [number[3]]
 - `warnings`: [string]
 
 ## sprite

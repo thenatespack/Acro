@@ -227,6 +227,7 @@ public struct AssetImporterRegistry: Sendable {
         registry.register(DialogueImporter())
         registry.register(AbilityImporter())
         registry.register(AuraImporter())
+        registry.register(SpawnerImporter())
         registry.register(TimelineImporter())
         registry.register(AnimationGraphImporter())
         registry.register(PhysicsMaterialImporter())
