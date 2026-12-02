@@ -5,6 +5,16 @@ Gameplay building blocks that live in `EngineScene/Gameplay` (components and wor
 interaction are described in [Tools.md](../Tools.md) ("Combat and interaction"); this page covers
 stats, abilities, targeting, threat and combat state, items, loot and vendors, MMO NPC behavior (aggro, leash, spawners, encounters), and quests with per-player phasing.
 
+**Networked play:** every service below has a server and a client over typed messages, and hosts
+make them all at once: a dedicated server (`DedicatedServer.gameplay`), GameRunner `--connect`,
+the exported/web client (`NetPlayerGame.gameplay`) and editor network play (`net.start`) each
+make a `NetGameplayServer` or `NetGameplayClient` (EngineNet/Net/GameplayNet.swift;
+[Networking.md](Networking.md#the-gameplay-bundle-enginenetnetgameplaynetswift), [Server.md](Server.md)).
+The server tells each client its player entity and gives `--avatars` characters an Inventory,
+Attributes, Caster, Target and Health; inventories and quest records persist in the server's
+`--save-slot`. A game module picks services, stores, rate limits and the starting kit, or opts
+out, with `GameModule.netGameplay` (ABI 1.7).
+
 ## Stats, attributes and modifiers (ACRO_NEEDS 7)
 
 An `Attributes` component gives an entity named stats (Strength, Agility, crit rating,
@@ -1196,12 +1206,13 @@ Ilsa, turns in to Brann: the server, the store, the client's mirror and its inve
 (the pelts gone, buckler and pack in the bags, 950 xp, 250 reputation), and a replayed request is
 refused.
 
-**Agent playtests:** the playtest framework (docs/Playtesting.md) drives one in-process play
-session; it can't drive a networked one: playtest files record input, frames and assertions (no
-tool calls such as `quest.state`), and editor network play (`net.start`) has no
-`NetServerMessages`, so typed quest requests have nowhere to go. An agent can play quests in a
-play session with `quest.state` (it acts through the same World API the server runs), and the
-networked chain is the test above.
+**Agent playtests:** a playtest can drive editor network play (docs/Playtesting.md "Network
+play"): `tool` steps start it (`net.start`, a server and N clients in the editor, with the
+gameplay services on both sides) and send `quest.state` with `client: 1`, which goes as client
+1's `QuestRequest` to the server's `NetQuestServer`; `expect` checks the reply and the server's
+log. While a playtest records, an agent's `net.*` calls and in-play tool calls with `client` are
+recorded as such steps. `EditorNetPlayTests.aPlaytestDrivesNetworkPlayWithToolSteps` runs one.
+Headless (`GameRunner --playtest`) can't: it has no network play, so tool steps are errors there.
 
 ### Tools
 
@@ -1211,3 +1222,12 @@ totals, quest drops and expected kills, where its names are in the open scene), 
 (Wolf Cull, Pelts for Ilsa, Brann's Delivery, Errands, Escort, Daily Bounty) and while playing
 `quest.state` (a player's log, statuses, flags and events; acts as the player). See
 [MCPTools.md](MCPTools.md).
+
+**In network play** (`net.start`) the in-play tools act on the server's world (the authority) by
+default. With `client: N` these send that client's typed request and step play frames until the
+server answers: `quest.state` (accept, abandon, turnIn, share, interact), `inventory.move`,
+`inventory.equip`, `target.set`, `ability.cast`, `vendor.trade` (it opens the vendor window
+first). The entity must be that client's player (`net.start` and `net.view` return it as `clients[].player`). These stay
+server-side only: `inventory.give`, `inventory.remove`, `inventory.get`, `quest.state` event and
+flag ops, `loot.group`, `loot.state` (roll choices), `target.tab`, `target.click`, `threat.get`,
+`combat.state`, `ability.state`, `ability.log`, and the file tools.

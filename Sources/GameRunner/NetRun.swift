@@ -88,7 +88,8 @@ enum NetRun {
         let transport = try DedicatedServer.makeTransport(options: serverOptions)
         let server = DedicatedServer(world: world, transport: transport, options: serverOptions, name: module.name,
                                      scene: sceneURL?.lastPathComponent, log: log,
-                                     protocolVersion: module.netProtocolVersion ?? 1, registerMessages: module.registerServerMessages)
+                                     protocolVersion: module.netProtocolVersion ?? 1, registerMessages: module.registerServerMessages,
+                                     gameplay: module.gameplayServerConfiguration())
         return try server.run()
     }
 
@@ -111,12 +112,22 @@ enum NetRun {
         return messages
     }
 
+    /// The networked gameplay clients (abilities, targeting, inventory, loot, vendors, quests) on
+    /// `messages`, as the module configures them (`GameModule.netGameplay`); nil when it opts out.
+    static func makeGameplay(messages: NetClientMessages, world: World, module: GameModule) -> NetGameplayClient? {
+        let configuration = module.gameplayClientConfiguration()
+        guard !configuration.services.isEmpty else { return nil }
+        return NetGameplayClient(messages: messages, world: world, configuration: configuration)
+    }
+
     /// A client without a window: prints its stats every two seconds.
     static func runHeadlessClient(module: GameModule, sceneURL: URL?, server: NetServerAddress, options: NetRunOptions) throws {
         let world = try makeWorld(module: module, sceneURL: sceneURL)
         _ = prepare(world, options.replication)
         let client = try makeClient(world: world, server: server, verifyCertificate: options.verifyCertificate, token: options.token)
         let messages = makeMessages(client: client, module: module)
+        let gameplay = makeGameplay(messages: messages, world: world, module: module)
+        gameplay?.onPlayer = { player in if let id = player.flatMap({ world.id(of: $0) }) { log("Player entity: \(id)") } }
         log("Connecting to \(server) (headless\(options.bot ? ", bot" : ""))")
         let dt = 1.0 / 60.0
         let start = Date()
@@ -169,6 +180,7 @@ enum NetRun {
                     log("Avatar: \(avatar!)")
                 }
             }
+            gameplay?.update()
             if let avatar, let entity = world.entity(for: avatar), let position = world.get(Transform.self, for: entity)?.position {
                 if firstSeen == nil { firstSeen = position }
                 if let lastSeen { path += distance(position, lastSeen) }
@@ -217,6 +229,7 @@ final class NetClientGame: Game {
     private var world: World!
     private var client: NetClient!
     private var messages: NetClientMessages!
+    private var gameplay: NetGameplayClient?
     private var renderer: SceneRenderer!
 
     init(module: GameModule, sceneURL: URL?, server: NetServerAddress, options: NetRunOptions) {
@@ -234,6 +247,7 @@ final class NetClientGame: Game {
         _ = NetRun.prepare(world, options.replication)
         client = try NetRun.makeClient(world: world, server: server, verifyCertificate: options.verifyCertificate, token: options.token)
         messages = NetRun.makeMessages(client: client, module: module)
+        gameplay = NetRun.makeGameplay(messages: messages, world: world, module: module)
         // No systems: the client only shows what the server sends (the world still propagates
         // transforms and prepares rendering).
         engine.world = world
@@ -251,6 +265,7 @@ final class NetClientGame: Game {
             case .message: break
             }
         }
+        gameplay?.update()
         if let duration = options.duration, client.time >= duration {
             client.disconnect()
             engine.quit(reason: "--duration elapsed")

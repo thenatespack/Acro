@@ -942,7 +942,9 @@ registered with `messages.register(Chat.self)`.
   (ABI 1.6): the dedicated server (`GameRunner --server`, exported servers; docs/Server.md) and
   GameRunner clients create `NetServerMessages` / `NetClientMessages` with that version and pass
   them to the module (`DedicatedServerTests.moduleRegisteredRequestIsHandledByTheHeadlessServer`).
-- Not done: editor network play doesn't create a `NetServerMessages` for the module; no Visual Script nodes for sending or handling messages;
+  Editor network play (`net.start`) does the same: a `NetServerMessages` on its server and a
+  `NetClientMessages` on each client, with the loaded module's version and handlers.
+- Not done: no Visual Script nodes for sending or handling messages;
   no auto-registration by scanning the game target (registration is one line per type); no
   per-message priority or a separate channel, so a big chunked message delays later messages
   (head-of-line blocking on the one reliable channel); no unreliable typed messages; no
@@ -971,6 +973,29 @@ handles `QuestRequest` (accept, abandon, turnIn with a reward choice, share, int
 `QuestReply`, `QuestOffer` to group members, and to the owner only `QuestLogUpdate`. Phased
 entities (`Phase`) are dropped from each client's snapshots with `world.isVisible(entity,
 toPlayer:)` for its player (see "Interest management").
+
+### The gameplay bundle (EngineNet/Net/GameplayNet.swift)
+
+Hosts don't wire those servers one by one. `NetGameplayServer(messages:world:stores:configuration:)`
+makes the ones its configuration names (`NetGameplayServices`: abilities, targeting, inventory,
+loot, vendors, quests; all by default), chains the item servers to the inventory server, puts the
+stores on the world (`NetGameplayStores.memory()`, `.saveGames(_:slot:)`) and, each `update()`
+(once per tick after `messages.update`), tells every verified client its player entity
+(`NetPlayerAssignment`, from `messages.players`) and runs the servers' updates. `preparePlayer(_:owner:)`
+gives a player entity the Inventory, Attributes, Caster, Target and Health the services need.
+`NetGameplayClient(messages:world:configuration:)` makes the matching clients, follows
+`NetPlayerAssignment` (the entity is resolved once a snapshot brings it) and points the ability,
+target and inventory clients at it; call its `update()` once per frame after `messages.update`.
+Casts aren't checked against the client world by default (`checksCastsLocally`): a client
+world rarely has the server's ability files and caster components.
+
+Who makes them: the dedicated server (`DedicatedServer.gameplay`, docs/Server.md "Gameplay
+services"), GameRunner `--connect`, the exported/web client (`NetPlayerGame.gameplay`) and editor
+network play (`EditorNetPlay.gameplay`, `EditorNetClient.gameplay`). A module changes or drops
+them with `GameModule.netGameplay(server:client:)` (ABI 1.7). Tests: `GameplayNetTests` (a
+GameRunner-style client targets, casts, loots, equips and turns in a quest against an in-process
+`DedicatedServer` with no module code; customizing and opting out), `EditorNetPlayTests` (tools
+acting as a client; a playtest driving network play).
 
 
 ## Phased plan (suggested cards)
