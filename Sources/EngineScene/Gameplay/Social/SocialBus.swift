@@ -150,6 +150,13 @@ public protocol SocialBus: AnyObject {
     func detach(_ node: String)
     /// Sends `envelope` to `envelope.to` (dropped when nobody is attached there).
     func send(_ envelope: SocialEnvelope)
+    /// Delivers what arrived from other processes (a cross-process bus queues it off the main
+    /// actor). `SocialNode.update` calls it every tick; a hub process calls it in its loop.
+    func poll()
+}
+
+extension SocialBus {
+    public func poll() {}
 }
 
 /// The in-process bus: hands envelopes over on the main actor, in order. With `latency` 0 an

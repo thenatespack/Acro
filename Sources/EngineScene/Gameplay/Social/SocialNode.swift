@@ -191,6 +191,24 @@ public final class SocialNode {
         queues[owner] = nil
     }
 
+    /// Forgets `owner` here without telling the hub: it moved to another zone server, whose node
+    /// logs it in there (ACRO_NEEDS 16). Its group, guild and channels stay at the hub.
+    public func forget(_ owner: String) {
+        guard characters[owner] != nil else { return }
+        characters[owner] = nil
+        presences[owner] = nil
+        if let group = groups.removeValue(forKey: owner) { syncLootGroup(owner: owner, group: nil, old: group) }
+        guilds[owner] = nil
+        friends[owner] = nil
+        ignores[owner] = nil
+        channels[owner] = nil
+        mutedUntil[owner] = nil
+        groupInvites[owner] = nil
+        guildInvites[owner] = nil
+        chatLog[owner] = nil
+        queues[owner] = nil
+    }
+
     public func logout(_ entity: Entity) {
         if let owner = characters.first(where: { $0.value == entity })?.key { logout(owner) }
     }
@@ -392,6 +410,7 @@ public final class SocialNode {
                 send(SocialCommand(op: .memberStatus, owner: first, statuses: list))
             }
         }
+        bus?.poll()
         hub?.update()
         (bus as? InProcessSocialBus)?.update(time: now)
     }

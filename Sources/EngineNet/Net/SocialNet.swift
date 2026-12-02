@@ -351,6 +351,18 @@ public final class NetSocialServer {
         if relevance.removeValue(forKey: client) != nil { messages.server.relevantTo[client] = nil }
     }
 
+    /// `client`'s character moved to another zone server (ACRO_NEEDS 16): forget it here without
+    /// logging it out at the hub (the next server's node logs it in).
+    public func handOff(_ client: NetClientID) {
+        guard let owner = owners.removeValue(forKey: client) else { return }
+        if clients[owner] == client { clients[owner] = nil }
+        node.forget(owner)
+        lastRequest[client] = nil
+        bankOpen.remove(client)
+        mailOpen.remove(client)
+        if relevance.removeValue(forKey: client) != nil { messages.server.relevantTo[client] = nil }
+    }
+
     /// Logs players in and out, runs the node, sends what the hub sent and feeds interest
     /// management with group members. Call once per tick.
     public func update() {
