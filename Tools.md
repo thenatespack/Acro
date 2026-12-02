@@ -3075,6 +3075,201 @@ Gaps (honest):
 - Tested with 2 zones, 2 bots, one machine; not under load or across hosts; browsers (WebSocket)
   can use the same `NetZoneClient` but weren't run against zones.
 
+### Sky Builder, time of day and volumetric clouds (`.sky`, `TimeOfDay`, `SkyVolume`, ACRO_NEEDS item 23, Roadmap 4A)
+
+`SkyMode.atmosphere` draws a physically based sky with volumetric clouds; `.sky` profiles (`SkyProfile`:
+`atmosphere`, `clouds`, `tints` by hour, `nightExposure`; `SkyImporter`, presets earth / clear / overcast /
+stormy / pale / red / golden) are named by `SceneEnvironment.skyProfile` and blended by `SkyVolume` zones;
+`TimeOfDay` (EngineScene) moves the sun and moon and drives the first `DirectionalLight`; the server owns the
+clock (`NetTimeOfDayServer` / `NetTimeOfDayClient`, `TimeOfDayMessage`, `NetGameplayServices.timeOfDay`).
+Code: EngineAssets/Rendering/SkyProfile.swift (profiles, `SkyResolver`, the CPU `AtmosphereModel`),
+EngineScene/Gameplay/TimeOfDay.swift, EngineRendering/Rendering/SkyAtmosphere.swift and
+SceneRenderer+Atmosphere.swift, shaders atmosphere.glsl / atmosphere_scatter.glsl / clouds.glsl and
+sky_transmittance, sky_multiscatter, sky_view, sky_aerial, sky_atmosphere.vert/.frag, env_base_atmosphere,
+atmosphere_apply, cloud_noise, clouds, clouds_resolve, cloud_shadow; EngineNet/Net/TimeOfDayNet.swift;
+EditorCore/EditorSkyCommands.swift and SkyWorkspace.swift. Docs: docs/Builders.md "Sky Builder". Demo scene
+`atmosphere` (`DEMO_TIME`, `DEMO_TIME_SPEED`, `DEMO_SKY`, `DEMO_ZONE`, `DEMO_PITCH`, `DEMO_YAW`, `DEMO_HEIGHT`).
+Tests: `SkyTests` (13: sun direction at the equator, 40° N, seasons and the compass; moon phase placement;
+the clock's wrap, days and moon cycle; the system's start time; client easing, midnight wrap, snaps and
+jump detection; a loopback server replicating its clock to two clients, a late joiner and a GM time jump;
+profile decoding, warnings and presets; tint interpolation around midnight; profile blending including a
+cloud layer fading in; `SkyVolume` blending by position; transmittance reddening; day, dusk and moonlit
+night light).
+
+Research (before writing any shader):
+- Hillaire 2020, "A Scalable and Production Ready Sky and Atmosphere Rendering Technique" (EGSR) and his
+  sample code (github.com/sebh/UnrealEngineSkyAtmosphere), what Unreal's SkyAtmosphere ships: transmittance
+  LUT in Bruneton's (r, mu) parameterization, the isotropic multiple-scattering LUT Psi = L2 / (1 - f_ms),
+  a sky-view LUT with latitude packed toward the horizon, aerial perspective froxels (32^3), Earth's
+  coefficients, the energy-conserving segment integration, Cornette-Shanks Mie phase.
+- Bruneton and Neyret 2008, "Precomputed Atmospheric Scattering" (the LUT parameterization and the ground
+  bounce); Hillaire 2016, "Physically Based Sky, Atmosphere and Cloud Rendering in Frostbite" (cloud
+  lighting: Beer, the Wrenninge 2013 multiple-scattering octaves, energy-conserving integration, a
+  two-lobe phase).
+- Schneider and Vos 2015, "The Real-time Volumetric Cloudscapes of Horizon Zero Dawn" (Advances in
+  Real-time Rendering) and Schneider 2017 ("Nubis"): Perlin-Worley shape noise eroded by Worley octaves,
+  a weather map of coverage and type, height gradients per cloud type, a short cone of light samples, the
+  powder term, a quarter-resolution march amortized by temporal reprojection.
+- Cooper 1969 (solar declination) and the standard equatorial-to-horizontal conversion for the sun; Jimenez
+  2014 interleaved gradient noise for the jitter.
+
+How it renders (all fragment passes into 2D targets, so every backend runs it; the device has no 3D
+textures, so the 3D noises are 64^3 / 32^3 slices tiled in atlases with one-texel wrapped borders for
+hardware bilinear filtering, and the aerial perspective froxels are 32 slices side by side): transmittance
+(256 x 64) and multiple-scattering (32 x 32) LUTs when the air changes; the sky-view LUT (256 x 128, world
+azimuth, sun and moon both) every frame; aerial perspective froxels for the camera (1024 x 32, quadratic
+slices to 32 km, world distance times `aerialPerspectiveScale`); clouds marched at a quarter (medium, high)
+or half (ultra) of the render size and resolved against the history by view direction with a 3 x 3
+neighborhood clamp (10% new per frame); a 256 x 256 cloud shadow map over 12 km around the camera. The sky
+pass (sky_atmosphere.frag) adds the limb-darkened sun disk and a sphere-lit moon (phase for free) through
+the view transmittance, stars on a hashed cell grid turned about the celestial pole (at least a pixel wide,
+energy kept, fading in with the night), and the clouds over it; a 1.5/255 relative dither keeps 8-bit
+output from banding. Image-based lighting prefilters an equirectangular image of the sky-view LUT with the
+clouds as an overcast veil (env_base_atmosphere.frag), amortized over three frames once the atlas has a
+first result (base and two prefilter levels; three more; SH and the pack) and only when the sun moved about
+a quarter degree or the light changed by 2% (the key is quantized). Aerial perspective is a post-processing
+scene effect (before volumetric fog) over the camera's depth prepass (shared with contact shadows,
+particles or volumetric fog when they made one). Cloud shadows ride on the contact-shadow mask:
+contact_shadows.comp multiplies the cloud shadow map into each word (and runs with a zero-length march
+when the light has no contact shadow), so the lit mesh shaders did not change at all (adding code to them
+moves pixels of existing scenes under Metal's fast math, see "Light probes"). Units: the engine's lights
+are "a white Lambert surface facing them reflects color x intensity", pi times a physical illuminance, so
+the sky's radiance, the cloud light and the CPU ambient estimates are scaled by pi to match.
+
+Regressions: the `sky`, `pbr` and `shadows` demo scenes render byte-identical to main's build on Metal
+and on Vulkan (high quality, `Scripts/render-scenes.sh` against a release build of main), and Metal and
+Vulkan are byte-identical to each other for those and `atmosphere`. Existing environments (map,
+procedural) take the same passes as before (the amortization applies only to the atmosphere).
+
+Diagnosis while tuning (Metal crops at 3x, 2560 x 1440, release): (1) the first sky was navy and the
+clouds charcoal at noon: the units mismatch above (the sky was pi times too dark next to the lit ground).
+(2) Clouds looked like extruded 2D blobs with flat tops: the weather coverage saturated to 1 inside each
+blob, so the shape noise never showed; coverage now has a wider ramp and drives the cloud's height (domes),
+and the base rounds off by coverage. (3) Horizon clouds showed stair-step streaks: one step budget for
+2.5 km zenith rays and 40 km grazing ones; long rays now get up to twice the samples and the march range
+is 40 km with a distance fade and haze toward the sky behind. (4) The overcast deck was dark navy
+underneath: the only light under a thick deck was the blue zenith sky; the ambient is now desaturated and
+gets a share of the cloud light scattered many times inside the layer (grey bases, as real overcast).
+(5) Sky gradient crops show no banding after the dither; star crops show round 1-2 pixel stars without
+shimmer in stills.
+
+GPU time per pass, Apple M5, 2560 x 1440, release, `ENGINE_SCREENSHOT_FRAME=300 ENGINE_VSYNC=0`, the
+`atmosphere` scene at 15:00 with the clock running (`DEMO_TIME_SPEED=1`), per-pass means (other agents
+building, so +-0.2 ms):
+
+| Tier | sky view | aerial froxels + apply | clouds march + resolve | cloud shadows | per frame (Metal) | Vulkan (MoltenVK) |
+|---|---|---|---|---|---|---|
+| low | 0.16 | off | off | off | 0.16 ms | 0.12 ms |
+| medium | 0.21 | 0.06 + 0.22 | 0.88 + 0.06 | 0.10 | 1.5 ms | 1.0 ms |
+| high | 0.16 | 0.06 + 0.20 | 1.91 + 0.04 | 0.12 | 2.5 ms | 2.1 ms |
+| ultra | 0.20 | 0.07 + 0.20 | 5.30 + 0.14 | 0.12 | 6.0 ms | 5.3 ms |
+
+Plus, when they run: the transmittance and multiple-scattering LUTs once per change of air (0.08 + about
+3 ms on Metal; 2 + 2-3 ms on MoltenVK, the first frame's numbers including pipeline warm-up), the cloud
+noises once (about 11 ms, the first frame only), and the image-based lighting cycle (environment passes
+0.3 + 0.7 + 0.3 ms per frame for three frames on Metal, 0.3 + 0.3 + 0.1 on Vulkan) about once a second with
+a 24-minute day. Medium and high share the depth prepass with contact shadows; on low (no prepass) nothing
+extra is drawn. The sky pass itself is inside the scene pass (2.0-2.3 ms for the whole scene).
+
+Gaps:
+- Aerial perspective is applied only by the game camera's post-processing (`SceneRenderer.prepare`):
+  `renderView` views (the editor's Scene and Game views, the Sky tab, previews, planar reflections and
+  probe captures) show no haze. Transparent surfaces take the haze of what is behind them (the prepass is
+  opaque only), and MSAA edges use the prepass's single sample.
+- Clouds are drawn only behind everything (on sky pixels): terrain or buildings taller than the cloud base
+  don't go into the clouds, and the camera flying through or above the layer is handled by the march but
+  not tuned. No cloud aerial perspective beyond a haze toward the sky color.
+- Quarter-resolution clouds upsampled bilinearly show stair steps on high-contrast edges (sunset silver
+  linings against dark cloud bases, 3x crops); a depth-free bilateral or a checkerboard reconstruction would
+  fix it. Clouds take ~20 frames to converge after a cut (temporal accumulation), so `sky.preview` tiles
+  (three frames) are noisier than the game.
+- Cloud shadows need sun shadows and compute (not WebGL 2), are multiplied into the contact-shadow mask
+  (so they fade where the surface turns away from the sun, like contact shadows) and cover 12 km around the
+  camera; volumetric fog's shafts don't see them.
+- One cloud layer, no cirrus / high clouds, no lightning, no rain shafts (weather is ACRO_NEEDS 25). The
+  weather map is procedural (a seed), not painted; no `.sky` key for a weather texture yet.
+- The multiple-scattering LUT (about 3 ms) is remade whenever the air changes, so walking through a
+  `SkyVolume`'s blend region recomputes it every frame; it should be amortized or its key quantized.
+- Light intensities are game units, not photometric (no physical camera); night exposure is a profile
+  setting, not eye adaptation. The moon has no texture beyond two noise octaves; no planets, no aurora.
+- `TimeOfDay` drives the light from the renderer (the world's `DirectionalLight` component is unchanged), so
+  game code reads `TimeOfDay.sunDirection` / `SceneRenderer.skyState` rather than the light.
+- Clients ease toward the server's clock using half the measured round trip; there is no server timestamp
+  in the message. The time service rides on the gameplay bundle, so a host without `NetGameplayServer` must
+  make `NetTimeOfDayServer` itself.
+- The Sky tab's form is the profile's raw keys (nested groups and the tints list); no curve editor for
+  tints; the Assets panel thumbnail of a `.sky` is the generic material icon.
+- WebGPU and WebGL 2 shader variants compile (Scripts/compile-shaders.sh: no new failures) but were not run
+  in a browser.
+
+### Runtime character creator and equipment visuals (`CharacterAppearance`, `.race`, ACRO_NEEDS item 31)
+
+Characters built while a game runs from a `CharacterAppearance` (race, body type, body sliders
+height / build / head / torso / arms / legs / neck, face sliders eyes / ears / earTips / jaw / nose,
+skin / hair / eye / marking colors, hair, facial hair, part slots, markings; replicated to everyone;
+160-byte compact form for connect tokens) by the "appearance" system (`addCharacterAppearances`; in
+`addGameplay`, `NetPlayerGame`; `buildsCharacters = false` on dedicated servers). `CharacterAssembler`
+(EngineMeshBuild) builds the realistic body once per process (1.7 s release, ~30 s debug) and
+deforms it per appearance: soft face fields in head space, per-bone stretch from the template rig to
+the target rig (linear blend skinning of the rest pose). Races are data (`.race`, `RaceImporter`,
+shipped as written; 8 built-in races x 2 body types: human, elf, dwarf, orc, halfling, troll,
+beastkin, draconid with 4 presets, palettes, scalp hair caps, beard shells, tusks, horns, cat ears,
+tails, painted markings). Equipment: `ItemLook` (item columns `covers`, `shell`, `finish`,
+`hidesHair`, `dye`, `visuals`, `sheath`, with warnings) — covered regions hidden, skinned shells
+(trim band in the second dye), mostly-covered garments dropped whole, helmets hiding hair, per-race
+visuals, held weapons in hand when `EquipmentVisuals.drawn` (server: combat or `setWeaponsDrawn`)
+and on the back / hip when sheathed, instance dye; `attachPrefabEquipment` replaces
+`attachEquipmentVisual` for prefab characters. `World.runtimeMeshes` + `SceneRenderer.syncRuntimeMeshes`.
+`CharacterCreator` (preview with turn and zoom, pickers, sliders, palettes, parts, markings) on the
+account create screen (`AcroLoginGame`, appearance saved as the character's JSON, carried in
+`NetTokenIdentity` v2, applied by `DedicatedServer` through `applyTokenAppearance`).
+`CharacterEquipmentSamples` (plate / leather / mage sets, sword, greatsword, shield, staff). MCP
+`race.list / get / new`, `appearance.set / get`; `CharacterAppearance` icon and Add Component entry;
+`.race` asset icon. Docs: docs/Builders.md "Runtime characters", docs/Gameplay.md "Equipment looks",
+docs/Accounts.md. Tests `CharacterAppearanceTests` (8, one with a server and two clients). Demo
+`characters` (`CHARACTERS_MODE=lineup|armor|weapons|closeup|faces|creator`, `CHARACTERS_TIMING=1`).
+
+Timing (release Demo, Apple M5, 240 slider changes each, `CHARACTERS_TIMING=1`): an unarmored
+character rebuilds (assembly + entity updates, 154k triangles) in a median 7–10 ms (p95 under 12; it varied with load from other builds on the machine);
+in the full plate set (five shells with trim bands) 43–55 ms (p95 up to 57, max 60): at the 50 ms target, not safely under it; the creator's whole update
+after a slider change 4.3 ms median. The GPU upload of the new meshes happens in the next frame's
+render prep and isn't in those numbers. The base body takes 0.9–1.7 s once per process; debug builds
+take about 0.2–0.7 s per change. Screenshots (Metal, 2560x1440): docs/images/characters-lineup.png,
+characters-faces.png, characters-armor.png (+ characters-armor-crop.png: helmets hiding hair),
+characters-weapons.png (sheathed vs drawn), characters-closeup.png, characters-creator-elf.png,
+characters-creator-dwarf.png (the account create screen, `AcroLoginGame.previewCreateScreen`).
+
+Not done:
+- **No blend shapes**: face sliders are procedural scaling fields around fixed feature points of
+  the template head (eyes, ears, jaw, nose); no brow, cheek, mouth or chin shape, no expressions.
+  Big slider values can pinch where the fields fade (ear tips at 1.4).
+- **One body for everyone**: every race is the same realistic distance-field body stretched; body
+  types differ only by proportions (no sex-specific shape, muscle or fat), and huge stretches (dwarf
+  width 1.38) stretch the shirt and its hems too. Clothes are the template's T-shirt, trousers and
+  shoes recolored per race.
+- **Shell edges are ragged**: a region is the set of triangles whose heaviest bones belong to it, so
+  shell borders (and their trim bands) follow the simplified body mesh's triangles: the waist trim and
+  the neck opening show saw-tooth edges up close, and thin hem slivers of the shirt show at the
+  jerkin's elbows. A smooth cut (splitting triangles along a weight iso-line) isn't done.
+- **Armor is procedural**: shells are pushed-out body regions (they follow the body's shape: a
+  cuirass is a thick shirt with a trim band) and rigid visuals don't bend; there is no armor authored
+  on the skeleton, no cloth (robes have no skirts, cloaks aren't done), and no per-item `.meshbuild`
+  shells. A shell is clear of the body in the rest pose; under extreme poses linear blend skinning
+  can still let joints (armpits, elbows) poke through.
+- **Hair** is a scalp cap plus simple mesh build pieces (stylized placeholders); grooms on parts are
+  supported by the data (`groom`) but weren't exercised. Long hair is rigid on the head bone.
+- **Per-character meshes**: every character has its own ~150k-triangle body (no sharing between equal
+  appearances, no LODs), so crowds of player characters cost memory and draw time; the base body is
+  built at first use (1.7 s release) unless `CharacterAssembler.prepare()` runs earlier.
+- **Network**: appearances are trusted from the account service and validated by the game server
+  against its races; there is no barber / appearance-change request, and `drawn` comes only from
+  the server's combat state (no client "draw weapon" request).
+- **Editor**: no Race tab (races are edited as JSON with `race.new` / reimport warnings); the
+  inspector edits `CharacterAppearance` but edit mode doesn't build the character (play mode does;
+  `appearance.get` reports what it would build).
+- The 8 built-in races live in code (`RaceLibrary.builtIn`); `race.new` writes any of them as a
+  `.race` file to change; SampleGame has no `.race` files of its own.
+
 ### Bot clients and load testing (`AcroBots`, ACRO_NEEDS item 34)
 
 docs/Server.md "Load testing". `AcroBots load --bots 300 --world-service …` starts swarm processes

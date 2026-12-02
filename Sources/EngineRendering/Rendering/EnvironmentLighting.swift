@@ -36,6 +36,11 @@ import EngineText
 //
 // Intensity and rotation are applied at lookup, so animating them costs nothing. A procedural
 // sky whose sun moves every frame is precomputed every frame (about a millisecond of GPU time).
+// The atmosphere sky (`SkyMode.atmosphere`, SkyAtmosphere.swift) is amortized instead: its base
+// image comes from the sky-view LUT (env_base_atmosphere.frag), and once the atlas holds a first
+// result, a new one is made over three frames (base and two prefilter levels; the other three;
+// the SH and the pack), so a moving sun costs about a third per frame and the atlas switches
+// whole when the cycle completes.
 
 /// Where `EnvironmentLighting` puts each prefiltered level and the SH coefficients in its atlas.
 /// Must match environment.glsl.
@@ -212,7 +217,16 @@ final class EnvironmentLighting {
     private struct SourceKey: Equatable {
         var map: ObjectIdentifier?
         var procedural: SkyUniforms?
+        var atmosphere: AtmosphereUniforms?
     }
+
+    /// Draws `SkyMode.atmosphere` and makes its base image (set by `SceneRenderer`).
+    weak var atmosphere: AtmosphereRenderer?
+    /// The amortized update's next stage (0: none in progress) and the source it is computing.
+    private var stage = 0
+    private var cycle: SourceKey?
+    /// Updates completed (tests and stats).
+    private(set) var updates = 0
 
     private struct Pipelines {
         var base, prefilter, downsample, sh, pack: RenderPipeline
@@ -257,8 +271,24 @@ final class EnvironmentLighting {
         sky = nil
         lighting = .zero
         wanted = nil
-        guard !failed, environment.sky != .color, environment.sky == .procedural || map != nil else { return }
+        guard !failed, environment.sky != .color, environment.sky != .map || map != nil else { return }
         var u = SkyUniforms()
+        if environment.sky == .atmosphere {
+            guard let atmosphere, let key = atmosphere.environmentKey else { return }
+            u.params = Vec4(2, environment.environmentIntensity, 1, 0)
+            sky = (u, nil)
+            guard environment.imageBasedLighting else { return }
+            do {
+                try makeResources()
+            } catch {
+                print("SceneRenderer: image-based lighting unavailable: \(error)")
+                failed = true
+                return
+            }
+            wanted = SourceKey(atmosphere: key)
+            lighting = Vec4(1, environment.environmentIntensity, 1, 0)
+            return
+        }
         if environment.sky == .map {
             u.params = Vec4(1, environment.environmentIntensity, cosf(environment.environmentRotation), sinf(environment.environmentRotation))
         } else {
@@ -322,8 +352,35 @@ final class EnvironmentLighting {
     /// Records the precomputation passes when the frame's environment differs from what the
     /// atlas holds. Call between `prepare` and the screen pass, outside any pass.
     func render() {
-        guard let wanted, wanted != computed, let pipelines, let targets, let sky else { return }
+        guard let wanted, let pipelines, let targets, let sky else { return }
+        if stage == 0 {
+            guard wanted != computed else { return }
+            cycle = wanted
+        }
+        // The atmosphere, once the atlas holds something: one stage per frame.
+        let amortized = sky.uniforms.params.x > 1.5 && computed != nil
         let levels = targets.levels
+        if sky.uniforms.params.x > 1.5 {
+            if stage == 0 {
+                let pass = device.beginPass(target: levels[0], clearColor: .zero, clearDepth: 1, label: "environment")
+                if atmosphere?.bindEnvironmentBase(in: pass) == true { pass.draw(vertexCount: 3) }
+                device.endPass()
+                prefilter(levels: 1...2, pipelines: pipelines, targets: targets)
+                stage = 1
+                if amortized { return }
+            }
+            if stage == 1 {
+                prefilter(levels: 3...(levels.count - 1), pipelines: pipelines, targets: targets)
+                stage = 2
+                if amortized { return }
+            }
+            finish(pipelines: pipelines, targets: targets)
+            stage = 0
+            computed = cycle
+            updates += 1
+            return
+        }
+        stage = 0
         var base = sky.uniforms
         let width = Float(levels[0].width), height = Float(levels[0].height)
         if let map = sky.map {
@@ -335,7 +392,15 @@ final class EnvironmentLighting {
         fullscreen(into: levels[0], pipeline: pipelines.base, source: sky.map ?? placeholder, sampler: mapSampler) { pass in
             pass.setUniformData(base, index: 2, stage: .fragment)
         }
-        for level in 1..<levels.count {
+        prefilter(levels: 1...(levels.count - 1), pipelines: pipelines, targets: targets)
+        finish(pipelines: pipelines, targets: targets)
+        computed = wanted
+        updates += 1
+    }
+
+    private func prefilter(levels range: ClosedRange<Int>, pipelines: Pipelines, targets: Targets) {
+        let levels = targets.levels
+        for level in range {
             let source = levels[level - 1], target = levels[level]
             fullscreen(into: target, pipeline: pipelines.prefilter, source: source.texture, sampler: pointSampler) { pass in
                 pass.setPushConstants(PrefilterConstants(
@@ -343,6 +408,11 @@ final class EnvironmentLighting {
                     alpha: EnvironmentAtlas.incrementalAlpha(level: level), samples: Int32(Self.prefilterSamples)))
             }
         }
+    }
+
+    /// The SH projection and the pack into the atlas.
+    private func finish(pipelines: Pipelines, targets: Targets) {
+        let levels = targets.levels
         let factor = levels[0].width / targets.reduced.width
         fullscreen(into: targets.reduced, pipeline: pipelines.downsample, source: levels[0].texture, sampler: pointSampler) { pass in
             pass.setPushConstants(SIMD2(Int32(factor), Int32(levels[0].height)))
@@ -364,7 +434,6 @@ final class EnvironmentLighting {
             pass.draw(vertexCount: 3)
         }
         device.endPass()
-        computed = wanted
     }
 
     /// One fullscreen triangle into `target` reading `source` as texture 1.
@@ -392,7 +461,13 @@ final class EnvironmentLighting {
     /// (jittered like the scene). Binds uniform buffer 2, texture 1 and sampler 1.
     /// `encoded` stores c / (1 + c), for the planar reflection pass's 8-bit target.
     func drawSky(in pass: RenderPass, view: Mat4, projection: Mat4, reversedZ: Bool, encoded: Bool = false) {
-        guard let sky, let pipeline = skyPipeline(reversedZ: reversedZ) else { return }
+        guard let sky else { return }
+        if sky.uniforms.params.x > 1.5 {
+            atmosphere?.drawSky(in: pass, view: view, projection: projection, reversedZ: reversedZ, encoded: encoded,
+                                intensity: sky.uniforms.params.y)
+            return
+        }
+        guard let pipeline = skyPipeline(reversedZ: reversedZ) else { return }
         var rotation = view
         rotation.c3 = Vec4(0, 0, 0, 1)
         var u = sky.uniforms

@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 411 tools.
+named by its id (see README › Use the editor › AI control). 425 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -16,6 +16,7 @@ optional arguments.
 | `activity` | [`activity.clear`](#activityclear), [`activity.list`](#activitylist), [`activity.revert`](#activityrevert) |
 | `ai` | [`ai.settings`](#aisettings) |
 | `animGraph` | [`animGraph.assign`](#animgraphassign), [`animGraph.bones`](#animgraphbones), [`animGraph.clipEvents`](#animgraphclipevents), [`animGraph.edit`](#animgraphedit), [`animGraph.get`](#animgraphget), [`animGraph.hitboxes`](#animgraphhitboxes), [`animGraph.new`](#animgraphnew), [`animGraph.open`](#animgraphopen), [`animGraph.set`](#animgraphset), [`animGraph.setClipEvents`](#animgraphsetclipevents) |
+| `appearance` | [`appearance.get`](#appearanceget), [`appearance.set`](#appearanceset) |
 | `asset` | [`asset.applySettings`](#assetapplysettings), [`asset.assign`](#assetassign), [`asset.delete`](#assetdelete), [`asset.extractMaterials`](#assetextractmaterials), [`asset.get`](#assetget), [`asset.import`](#assetimport), [`asset.instantiate`](#assetinstantiate), [`asset.list`](#assetlist), [`asset.move`](#assetmove), [`asset.newFolder`](#assetnewfolder), [`asset.newMaterial`](#assetnewmaterial), [`asset.newProceduralTexture`](#assetnewproceduraltexture), [`asset.openPopOut`](#assetopenpopout), [`asset.reimport`](#assetreimport), [`asset.rename`](#assetrename), [`asset.select`](#assetselect), [`asset.setProceduralTexture`](#assetsetproceduraltexture), [`asset.waitForImports`](#assetwaitforimports) |
 | `attributes` | [`attributes.addModifier`](#attributesaddmodifier), [`attributes.gain`](#attributesgain), [`attributes.get`](#attributesget), [`attributes.newTable`](#attributesnewtable), [`attributes.removeModifiers`](#attributesremovemodifiers), [`attributes.set`](#attributesset), [`attributes.spend`](#attributesspend) |
 | `audio` | [`audio.info`](#audioinfo), [`audio.preview`](#audiopreview) |
@@ -68,12 +69,14 @@ optional arguments.
 | `prefab` | [`prefab.apply`](#prefabapply), [`prefab.create`](#prefabcreate), [`prefab.createVariant`](#prefabcreatevariant), [`prefab.overrides`](#prefaboverrides), [`prefab.revert`](#prefabrevert), [`prefab.unpack`](#prefabunpack) |
 | `project` | [`project.close`](#projectclose), [`project.new`](#projectnew), [`project.open`](#projectopen), [`project.recent.list`](#projectrecentlist), [`project.recent.locate`](#projectrecentlocate), [`project.recent.pin`](#projectrecentpin), [`project.recent.remove`](#projectrecentremove), [`project.recent.reveal`](#projectrecentreveal) |
 | `quest` | [`quest.edit`](#questedit), [`quest.examples`](#questexamples), [`quest.get`](#questget), [`quest.new`](#questnew), [`quest.open`](#questopen), [`quest.preview`](#questpreview), [`quest.set`](#questset), [`quest.state`](#queststate) |
+| `race` | [`race.get`](#raceget), [`race.list`](#racelist), [`race.new`](#racenew) |
 | `scene` | [`scene.discardRecovery`](#scenediscardrecovery), [`scene.hierarchy`](#scenehierarchy), [`scene.listRecovery`](#scenelistrecovery), [`scene.new`](#scenenew), [`scene.open`](#sceneopen), [`scene.raycast`](#sceneraycast), [`scene.recover`](#scenerecover), [`scene.save`](#scenesave), [`scene.saveAs`](#scenesaveas) |
 | `script` | [`script.list`](#scriptlist), [`script.new`](#scriptnew), [`script.open`](#scriptopen), [`script.save`](#scriptsave) |
 | `selection` | [`selection.clear`](#selectionclear), [`selection.get`](#selectionget), [`selection.set`](#selectionset) |
 | `server` | [`server.profile`](#serverprofile) |
 | `settings` | [`settings.get`](#settingsget), [`settings.setEditor`](#settingsseteditor), [`settings.setProject`](#settingssetproject) |
 | `sfx` | [`sfx.edit`](#sfxedit), [`sfx.exportWav`](#sfxexportwav), [`sfx.get`](#sfxget), [`sfx.new`](#sfxnew), [`sfx.open`](#sfxopen), [`sfx.play`](#sfxplay), [`sfx.set`](#sfxset) |
+| `sky` | [`sky.assign`](#skyassign), [`sky.edit`](#skyedit), [`sky.examples`](#skyexamples), [`sky.get`](#skyget), [`sky.new`](#skynew), [`sky.open`](#skyopen), [`sky.preview`](#skypreview), [`sky.set`](#skyset), [`sky.time`](#skytime) |
 | `spawner` | [`spawner.get`](#spawnerget), [`spawner.new`](#spawnernew), [`spawner.preview`](#spawnerpreview), [`spawner.set`](#spawnerset) |
 | `sprite` | [`sprite.draw`](#spritedraw), [`sprite.edit`](#spriteedit), [`sprite.get`](#spriteget), [`sprite.importSheet`](#spriteimportsheet), [`sprite.new`](#spritenew), [`sprite.open`](#spriteopen), [`sprite.set`](#spriteset) |
 | `stats` | [`stats.get`](#statsget) |
@@ -611,6 +614,70 @@ Result:
 - `duration`: number
 - `editable`: boolean
 - `events`: [{name: string, time: number}]
+
+## appearance
+
+### `appearance.get`
+
+**Get Appearance** · _read-only_, _idempotent_
+
+Reads an entity's CharacterAppearance and what it builds: the race, final proportions and face amounts, the skinned meshes (body parts, markings, equipment shells and trims, facial hair), attachments by bone (hair caps, parts, helmets, weapons in hand or sheathed on the back or hip), body regions hidden by equipment (head, torso, upperArms, forearms, hands, thighs, shins, feet), whether a helmet hides the hair, triangles, height and build milliseconds, and warnings.
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `appearance`: {body?: integer, eyeColor?: number[3], facialHair?: string, hair?: string, hairColor?: number[3], markingColor?: number[3], markings?: [string], parts?: object, race?: string, skin?: number[3], sliders?: object}
+- `attachments`: object
+- `buildMilliseconds`: number
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `face`: object
+- `hairHidden`: boolean
+- `height`: number
+- `hiddenRegions`: [string]
+- `meshes`: [string]
+- `proportions`: {arms?: number, head?: number, height?: number, legs?: number, neck?: number, tail?: number, torso?: number, width?: number}
+- `race`: string
+- `triangles`: integer
+- `warnings`: [string]
+
+### `appearance.set`
+
+**Set Appearance** · _undoable_
+
+Gives an entity a CharacterAppearance or changes it (one undo step): a whole `appearance`, or `race` (its default look; race.list), `body` (body type index), `preset` (a preset name of the race), `sliders` (0...1, 0.5 the body type's value: height, build, head, torso, arms, legs, neck; face: eyes, ears, earTips, jaw, nose), `parts` (slot → part id, "" removes), `markings`, and sRGB `skin`, `hairColor`, `eyeColor`. The result is validated against the race (changes listed as warnings). While playing the "appearance" system builds the skinned character and dresses it with the entity's EquipmentVisuals (covered regions hidden, shells, helmets hiding hair, sheathed weapons). Returns appearance.get's result. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `appearance?`: {body?: integer, eyeColor?: number[3], facialHair?: string, hair?: string, hairColor?: number[3], markingColor?: number[3], markings?: [string], parts?: object, race?: string, skin?: number[3], sliders?: object}
+- `body?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `eyeColor?`: number[3] — [x, y, z]
+- `hairColor?`: number[3] — [x, y, z]
+- `markings?`: [string]
+- `parts?`: object
+- `preset?`: string
+- `race?`: string
+- `skin?`: number[3] — [x, y, z]
+- `sliders?`: object
+
+Result:
+
+- `appearance`: {body?: integer, eyeColor?: number[3], facialHair?: string, hair?: string, hairColor?: number[3], markingColor?: number[3], markings?: [string], parts?: object, race?: string, skin?: number[3], sliders?: object}
+- `attachments`: object
+- `buildMilliseconds`: number
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `face`: object
+- `hairHidden`: boolean
+- `height`: number
+- `hiddenRegions`: [string]
+- `meshes`: [string]
+- `proportions`: {arms?: number, head?: number, height?: number, legs?: number, neck?: number, tail?: number, torso?: number, width?: number}
+- `race`: string
+- `triangles`: integer
+- `warnings`: [string]
 
 ## asset
 
@@ -3456,7 +3523,7 @@ Result:
 - `owner`: string
 - `revision`: integer
 - `table`: string
-- `visuals`: [{bone: string, item: string, quality: string (7 cases), slot: string, visual: string}]
+- `visuals`: [{bone?: string, item?: string, look?: object, quality?: string (7 cases), slot?: string, visual?: string}]
 - `warnings`: [string]
 
 ### `inventory.give`
@@ -3534,7 +3601,7 @@ Result:
 
 **New Item Table**
 
-Writes a starter item table (a .table with columns name, description, icon, quality, stackSize, slot, stats, useAbility, consumeOnUse, bind, unique, durability, sellPrice, level, classes, requires, bagSlots, visual, bone; rows: a one-hand sword, a two-hand axe with a level and strength requirement, a buckler, a cap, a class-restricted robe, a unique bind-on-pickup ring, two bags, a potion and trade goods) and imports it. Edit it with table.edit like any data table and point an entity's Inventory.table at it. `stats` is text: "strength +10, critChance +5%, armor x1.1, speed =7" (stat modifiers while equipped). `slot`: none, head, neck, shoulders, back, chest, shirt, tabard, wrists, hands, waist, legs, feet, finger, trinket, oneHand, mainHand, offHand, twoHand, ranged, bag. `bind`: none, pickup, equip, use. `useAbility` is an .ability, `visual` a .meshbuild attached to `bone` when equipped. Warnings report unknown slots, stats that don't parse, missing abilities, icons and visuals, stacking equipment and bags without slots.
+Writes a starter item table (a .table with columns name, description, icon, quality, stackSize, slot, stats, useAbility, consumeOnUse, bind, unique, durability, sellPrice, level, classes, requires, bagSlots, visual, bone, covers, shell, finish, hidesHair, dye, visuals, sheath; rows: a one-hand sword, a two-hand axe with a level and strength requirement, a buckler, a cap, a class-restricted robe, a unique bind-on-pickup ring, two bags, a potion and trade goods) and imports it. Edit it with table.edit like any data table and point an entity's Inventory.table at it. `stats` is text: "strength +10, critChance +5%, armor x1.1, speed =7" (stat modifiers while equipped). `slot`: none, head, neck, shoulders, back, chest, shirt, tabard, wrists, hands, waist, legs, feet, finger, trinket, oneHand, mainHand, offHand, twoHand, ranged, bag. `bind`: none, pickup, equip, use. `useAbility` is an .ability, `visual` a .meshbuild attached to `bone` when equipped. On characters with a CharacterAppearance: `covers` (body regions hidden: head, torso, upperArms, forearms, hands, thighs, shins, feet, arms, legs), `shell` (meters a skinned shell over them stands off), `finish` (cloth, leather, mail, plate), `hidesHair`, `dye` ("primary #8a8f99, trim #c9a640"), `visuals` ("dwarf=Items/HelmDwarf.meshbuild"), `sheath` (none, back, hip). Warnings report unknown slots, stats that don't parse, missing abilities, icons and visuals, stacking equipment and bags without slots.
 
 Arguments:
 
@@ -6301,6 +6368,48 @@ Result:
 - `owner`: string
 - `statuses`: object
 
+## race
+
+### `race.get`
+
+**Get Race** · _read-only_, _idempotent_
+
+Reads a race's whole definition (the .race JSON): template and style, bodyTypes (name, proportions, face amounts: eyes, ears, earTips, jaw, nose), sliders (name → [min, max] at slider 0 and 1; the body type's value sits at 0.5), skinTones / hairColors / eyeColors (sRGB palettes), outfit colors, parts ({id, slot, bone, position, rotation, scale, build (an inline mesh build) or asset (.meshbuild), scalp (a hair cap's thickness), shells (regions of the body pushed out: beards), color: hair|skin|eyes|marking|fixed, bodies}), markings ({id, color, strokes: ellipsoids in a bone's space}), presets and animationGraph, plus warnings.
+
+Arguments:
+
+- `race`: string
+
+Result:
+
+- `info`: {bodyTypes: [string], id: string, markings: [string], name: string, presets: [string], slots: object, source: string, warnings: [string]}
+- `race`: {animationGraph?: string, bodyTypes?: [object], description?: string, eyeColors?: [number[3]], hairColors?: [number[3]], markings?: [object], name?: string, outfit?: {accent?: number[3], body?: number[3], eyes?: number[3], legs?: number[3], skin?: number[3]}, parts?: [object], presets?: [object], skinTones?: [number[3]], sliders?: object, style?: "realistic" \| "toy", template?: "humanoid" \| "quadruped" \| "bird" \| "blob"}
+
+### `race.list`
+
+**List Races** · _read-only_, _idempotent_
+
+Lists the races characters can be: the 8 built-in ones (human, elf, dwarf, orc, halfling, troll, beastkin, draconid, each with two body types) and the project's .race files (a file named like a built-in race replaces it; the id is the file name in lower case). Each with its body types, part ids by slot (hair, facialHair, ears, horns, tusks, tail…), markings, presets and warnings.
+
+Arguments: none.
+
+### `race.new`
+
+**New Race**
+
+Writes a .race file (JSON) copied from a race (`from`, default human; built-in or the project's) to `folder`/`name`.race and imports it; its id is the file name in lower case, so naming it like a built-in race (Elf.race) replaces that race. Edit the JSON (race.get describes the fields) and reimport: warnings list sliders whose range misses a body type's value, unknown bones, parts that show nothing, presets naming parts the race lacks, missing assets.
+
+Arguments:
+
+- `folder?`: string
+- `from?`: string
+- `name?`: string
+
+Result:
+
+- `info`: {bodyTypes: [string], id: string, markings: [string], name: string, presets: [string], slots: object, source: string, warnings: [string]}
+- `race`: {animationGraph?: string, bodyTypes?: [object], description?: string, eyeColors?: [number[3]], hairColors?: [number[3]], markings?: [object], name?: string, outfit?: {accent?: number[3], body?: number[3], eyes?: number[3], legs?: number[3], skin?: number[3]}, parts?: [object], presets?: [object], skinTones?: [number[3]], sliders?: object, style?: "realistic" \| "toy", template?: "humanoid" \| "quadruped" \| "bird" \| "blob"}
+
 ## scene
 
 ### `scene.discardRecovery`
@@ -6799,6 +6908,171 @@ Result:
 - `peaks`: [number]
 - `played?`: boolean
 - `warnings`: [string]
+
+## sky
+
+### `sky.assign`
+
+**Assign Sky** · _undoable_
+
+Uses a .sky profile (or `preset`) for the scene: sets SceneEnvironment.skyProfile and sky = atmosphere on the scene's environment entity (made when missing), or SkyVolume.profile when `entity` has a SkyVolume. Undoable. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `entity?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `path?`: string
+- `preset?`: string
+
+Result:
+
+- `path`: string
+
+### `sky.edit`
+
+**Edit Sky** · _undoable_
+
+Changes some keys of a .sky profile in one undoable step: optionally restart from a `preset`, then merge `changes` (nested objects merge; `tints` replaces the whole list). Returns the full contents and warnings. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `changes?`: any — Any JSON value.
+- `path?`: string
+- `preset?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `path`: string
+- `profile`: {atmosphere?: {aerialPerspectiveScale?: number, atmosphereHeight?: number, groundAlbedo?: number[3], mieAbsorption?: number, mieAnisotropy?: number, mieColor?: number[3], mieScaleHeight?: number, mieScattering?: number, moonColor?: number[3], moonDiameter?: number, moonIlluminance?: number, multipleScattering?: number, nightSkyColor?: number[3], ozoneAbsorption?: number[3], planetRadius?: number, rayleighScaleHeight?: number, rayleighScattering?: number[3], starBrightness?: number, sunColor?: number[3], sunDiameter?: number, sunDiskIntensity?: number, sunIlluminance?: number}, clouds?: {bottom?: number, color?: number[3], coverage?: number, density?: number, detail?: number, enabled?: boolean, seed?: integer, shadowStrength?: number, silverLining?: number, top?: number, type?: number, weatherScale?: number, windDirection?: number[2], windSpeed?: number}, nightExposure?: number, tints?: [object]}
+- `warnings`: [string]
+
+### `sky.examples`
+
+**Sky Examples** · _read-only_, _idempotent_
+
+Lists the sky presets (earth, clear, overcast, stormy, pale: the Pale Reaches, red: the Blackglass Waste, golden) with what each looks like; with `preset`, returns that preset's whole profile to copy into sky.new/sky.set.
+
+Arguments:
+
+- `preset?`: string
+
+### `sky.get`
+
+**Get Sky** · _read-only_, _idempotent_
+
+Reads a .sky profile: every key (defaults included) and warnings about out-of-range values.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `path`: string
+- `profile`: {atmosphere?: {aerialPerspectiveScale?: number, atmosphereHeight?: number, groundAlbedo?: number[3], mieAbsorption?: number, mieAnisotropy?: number, mieColor?: number[3], mieScaleHeight?: number, mieScattering?: number, moonColor?: number[3], moonDiameter?: number, moonIlluminance?: number, multipleScattering?: number, nightSkyColor?: number[3], ozoneAbsorption?: number[3], planetRadius?: number, rayleighScaleHeight?: number, rayleighScattering?: number[3], starBrightness?: number, sunColor?: number[3], sunDiameter?: number, sunDiskIntensity?: number, sunIlluminance?: number}, clouds?: {bottom?: number, color?: number[3], coverage?: number, density?: number, detail?: number, enabled?: boolean, seed?: integer, shadowStrength?: number, silverLining?: number, top?: number, type?: number, weatherScale?: number, windDirection?: number[2], windSpeed?: number}, nightExposure?: number, tints?: [object]}
+- `warnings`: [string]
+
+### `sky.new`
+
+**New Sky**
+
+Writes a .sky profile in `folder` (default: the Assets root) from a `preset` (default earth) with optional `settings` overrides (nested objects merge), and imports it. Returns the asset, its contents and warnings. Use it with sky.assign, tweak it with sky.edit. A .sky profile is the physically based sky of SceneEnvironment.sky = "atmosphere" (every key optional): atmosphere {planetRadius km (6360), atmosphereHeight km (100), rayleighScattering [r,g,b] per Mm (5.802, 13.558, 33.1: a blue sky; more red: a red sky), rayleighScaleHeight km (8), mieScattering per Mm (3.996; higher = hazier, paler), mieAbsorption (0.444; higher = smoggy), mieColor [r,g,b], mieScaleHeight km (1.2), mieAnisotropy (0.8: glow around the sun), ozoneAbsorption [r,g,b], groundAlbedo [r,g,b], multipleScattering (1), sunIlluminance (3 = a bright day, the light's intensity), sunColor, sunDiameter degrees (0.9), sunDiskIntensity, moonIlluminance (0.08), moonColor, moonDiameter degrees, starBrightness, nightSkyColor, aerialPerspectiveScale (4: haze over distant geometry, x world distance)}; clouds {enabled, coverage 0..1, type 0 stratus..1 cumulus, density, bottom/top meters (1500/4000), windDirection [x,z], windSpeed m/s, weatherScale km per weather tile, detail 0..1 (wispy edges), color, shadowStrength 0..1, silverLining, seed}; tints [{hour 0..24, sky, sun, ambient, fog, clouds (rgb multipliers), exposure EV, saturation, contrast, gain [r,g,b]}] interpolated by hour (wrapping at midnight); nightExposure EV (2.5) added at full night. Presets: earth (Earth's air, fair-weather cumulus, warm dawn and dusk grading); clear (Earth's air without clouds); overcast (a low grey stratus deck, soft light, no sun shadows to speak of); stormy (towering dark cumulus, strong wind, dim cold light); pale (the Pale Reaches: thin, hazy, washed-out sky, cold light, low saturation); red (the Blackglass Waste: red dusty air, ash haze, orange sun, red grading); golden (stylized golden hour: warm sun, saturated, soft haze). The scene uses it with SceneEnvironment.skyProfile (path, "asset:<id>" or "preset:<name>"); SkyVolume components (profile, shape box|sphere, size, radius, blendDistance, priority, weight, isGlobal) blend zone skies over it; a TimeOfDay component (time, dayLength s, speed, startTime, latitude, dayOfYear, northAngle, moonPhase, moonCycleDays, drivesLight) moves the sun and moon and drives the first DirectionalLight.
+
+Arguments:
+
+- `folder?`: string
+- `name?`: string
+- `preset?`: string
+- `settings?`: any — Any JSON value.
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `path`: string
+- `profile`: {atmosphere?: {aerialPerspectiveScale?: number, atmosphereHeight?: number, groundAlbedo?: number[3], mieAbsorption?: number, mieAnisotropy?: number, mieColor?: number[3], mieScaleHeight?: number, mieScattering?: number, moonColor?: number[3], moonDiameter?: number, moonIlluminance?: number, multipleScattering?: number, nightSkyColor?: number[3], ozoneAbsorption?: number[3], planetRadius?: number, rayleighScaleHeight?: number, rayleighScattering?: number[3], starBrightness?: number, sunColor?: number[3], sunDiameter?: number, sunDiskIntensity?: number, sunIlluminance?: number}, clouds?: {bottom?: number, color?: number[3], coverage?: number, density?: number, detail?: number, enabled?: boolean, seed?: integer, shadowStrength?: number, silverLining?: number, top?: number, type?: number, weatherScale?: number, windDirection?: number[2], windSpeed?: number}, nightExposure?: number, tints?: [object]}
+- `warnings`: [string]
+
+### `sky.open`
+
+**Open in Sky Builder** · _idempotent_
+
+Opens a .sky file in the editor's Sky tab (a sample plain under the profile, a time-of-day scrubber and Play, presets and the profile's keys) and brings the tab to the front; `time` sets the hour shown. view.screenshot {source: "panel", panel: "skyBuilder"} shows it.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+- `time?`: number
+
+Result:
+
+- `path`: string
+
+### `sky.preview`
+
+**Preview Sky** · _read-only_, _idempotent_, _deferred_
+
+Returns one PNG of a .sky profile (or `preset`) over a sample plain with spheres, pillars and distant mountains, one tile per hour (`hours`, default dawn 6, noon 12, sunset 18.5, night 23; `size` tile width, default 384). Clouds take a few frames to settle, so tiles are a little noisier than the game. Needs the editor window.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `hours?`: [number]
+- `path?`: string
+- `preset?`: string
+- `size?`: integer
+
+Result:
+
+- `image`: {data?: string, height: integer, mimeType: string, width: integer}
+- `summary`: string
+- `warnings`: [string]
+
+### `sky.set`
+
+**Set Sky** · _undoable_, _idempotent_
+
+Replaces a .sky profile's whole contents (`profile`, or a `preset`) and reimports it; scenes and volumes using it update. Undoable. For a few changes, sky.edit is shorter. A .sky profile is the physically based sky of SceneEnvironment.sky = "atmosphere" (every key optional): atmosphere {planetRadius km (6360), atmosphereHeight km (100), rayleighScattering [r,g,b] per Mm (5.802, 13.558, 33.1: a blue sky; more red: a red sky), rayleighScaleHeight km (8), mieScattering per Mm (3.996; higher = hazier, paler), mieAbsorption (0.444; higher = smoggy), mieColor [r,g,b], mieScaleHeight km (1.2), mieAnisotropy (0.8: glow around the sun), ozoneAbsorption [r,g,b], groundAlbedo [r,g,b], multipleScattering (1), sunIlluminance (3 = a bright day, the light's intensity), sunColor, sunDiameter degrees (0.9), sunDiskIntensity, moonIlluminance (0.08), moonColor, moonDiameter degrees, starBrightness, nightSkyColor, aerialPerspectiveScale (4: haze over distant geometry, x world distance)}; clouds {enabled, coverage 0..1, type 0 stratus..1 cumulus, density, bottom/top meters (1500/4000), windDirection [x,z], windSpeed m/s, weatherScale km per weather tile, detail 0..1 (wispy edges), color, shadowStrength 0..1, silverLining, seed}; tints [{hour 0..24, sky, sun, ambient, fog, clouds (rgb multipliers), exposure EV, saturation, contrast, gain [r,g,b]}] interpolated by hour (wrapping at midnight); nightExposure EV (2.5) added at full night. Presets: earth (Earth's air, fair-weather cumulus, warm dawn and dusk grading); clear (Earth's air without clouds); overcast (a low grey stratus deck, soft light, no sun shadows to speak of); stormy (towering dark cumulus, strong wind, dim cold light); pale (the Pale Reaches: thin, hazy, washed-out sky, cold light, low saturation); red (the Blackglass Waste: red dusty air, ash haze, orange sun, red grading); golden (stylized golden hour: warm sun, saturated, soft haze). The scene uses it with SceneEnvironment.skyProfile (path, "asset:<id>" or "preset:<name>"); SkyVolume components (profile, shape box|sphere, size, radius, blendDistance, priority, weight, isGlobal) blend zone skies over it; a TimeOfDay component (time, dayLength s, speed, startTime, latitude, dayOfYear, northAngle, moonPhase, moonCycleDays, drivesLight) moves the sun and moon and drives the first DirectionalLight. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `path?`: string
+- `preset?`: string
+- `profile?`: {atmosphere?: {aerialPerspectiveScale?: number, atmosphereHeight?: number, groundAlbedo?: number[3], mieAbsorption?: number, mieAnisotropy?: number, mieColor?: number[3], mieScaleHeight?: number, mieScattering?: number, moonColor?: number[3], moonDiameter?: number, moonIlluminance?: number, multipleScattering?: number, nightSkyColor?: number[3], ozoneAbsorption?: number[3], planetRadius?: number, rayleighScaleHeight?: number, rayleighScattering?: number[3], starBrightness?: number, sunColor?: number[3], sunDiameter?: number, sunDiskIntensity?: number, sunIlluminance?: number}, clouds?: {bottom?: number, color?: number[3], coverage?: number, density?: number, detail?: number, enabled?: boolean, seed?: integer, shadowStrength?: number, silverLining?: number, top?: number, type?: number, weatherScale?: number, windDirection?: number[2], windSpeed?: number}, nightExposure?: number, tints?: [object]}
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `path`: string
+- `profile`: {atmosphere?: {aerialPerspectiveScale?: number, atmosphereHeight?: number, groundAlbedo?: number[3], mieAbsorption?: number, mieAnisotropy?: number, mieColor?: number[3], mieScaleHeight?: number, mieScattering?: number, moonColor?: number[3], moonDiameter?: number, moonIlluminance?: number, multipleScattering?: number, nightSkyColor?: number[3], ozoneAbsorption?: number[3], planetRadius?: number, rayleighScaleHeight?: number, rayleighScattering?: number[3], starBrightness?: number, sunColor?: number[3], sunDiameter?: number, sunDiskIntensity?: number, sunIlluminance?: number}, clouds?: {bottom?: number, color?: number[3], coverage?: number, density?: number, detail?: number, enabled?: boolean, seed?: integer, shadowStrength?: number, silverLining?: number, top?: number, type?: number, weatherScale?: number, windDirection?: number[2], windSpeed?: number}, nightExposure?: number, tints?: [object]}
+- `warnings`: [string]
+
+### `sky.time`
+
+**Set Time of Day** · _undoable_
+
+Reads or sets the scene's TimeOfDay (made on the environment entity when missing): time (hour 0-24), speed, dayLength (s), latitude, dayOfYear, moonPhase. Returns the clock and the sun's elevation and the sun and moon directions. With no arguments, only reads. Undoable. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `dayLength?`: number
+- `dayOfYear?`: integer
+- `latitude?`: number
+- `moonPhase?`: number
+- `speed?`: number
+- `time?`: number
+
+Result:
+
+- `clock`: {day?: integer, dayLength?: number, dayOfYear?: integer, drivesLight?: boolean, latitude?: number, moonCycleDays?: number, moonPhase?: number, northAngle?: number, speed?: number, startTime?: number, time?: number}
+- `moonDirection`: number[3] — [x, y, z]
+- `sunDirection`: number[3] — [x, y, z]
+- `sunElevation`: number
 
 ## spawner
 

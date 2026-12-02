@@ -84,6 +84,12 @@ import Testing
         let player = NetTokenIdentity(accountID: 7, characterID: 3, realmID: 1, ownerKey: "character-3", characterName: "Ilsa")
         #expect(player.encoded().count == gm.encoded().count - 1)
         #expect(NetTokenIdentity(userData: player.encoded())?.role == .player)
+        // With an appearance (version 2): both travel; a version 2 token from before roles reads as a player's.
+        let look: [UInt8] = [1, 2, 3, 4, 5]
+        let both = NetTokenIdentity(accountID: 7, characterID: 3, realmID: 1, ownerKey: "character-3", characterName: "Ilsa", appearance: look, role: .admin)
+        #expect(NetTokenIdentity(userData: both.encoded()) == both)
+        let lookOnly = NetTokenIdentity(accountID: 7, characterID: 3, realmID: 1, ownerKey: "character-3", characterName: "Ilsa", appearance: look)
+        #expect(NetTokenIdentity(userData: lookOnly.encoded())?.role == .player && NetTokenIdentity(userData: lookOnly.encoded())?.appearance == look)
         #expect(AcroRole(name: "GM") == .gameMaster && AcroRole(name: "game-master") == .gameMaster && AcroRole(name: "mod") == .moderator)
         #expect(AcroRole.admin > .gameMaster && AcroRole.gameMaster > .moderator && AcroRole.moderator.isStaff && !AcroRole.moderator.isGameMaster)
     }

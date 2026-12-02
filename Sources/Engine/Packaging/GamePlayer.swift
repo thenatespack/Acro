@@ -172,7 +172,7 @@ public enum GamePlayer {
                                    SceneEnvironment.self, PostProcessSettings.self, PlanarReflection.self, ReflectionProbe.self, IrradianceVolume.self, MeshRenderer.self, LineRenderer.self, MeshArray.self, MeshLOD.self, Decal.self, Saveable.self,
                                    Sprite.self, SpriteAnimator.self, PrefabInstance.self, Spin.self, FieldAnimator.self, LightFlicker.self,
                                    CameraPath.self, TimelinePlayer.self, PathFollower.self, Animator.self, TilemapMotion.self, UILayoutPlayer.self, GroomRenderer.self,
-                                   VisualScript.self)
+                                   VisualScript.self, SkyVolume.self, PostFXVolume.self)
         PhysicsWorld.registerComponents()
         CameraRig.register()
         PhysicsWorld2D.registerComponents()
@@ -263,7 +263,7 @@ public enum GamePlayer {
         client.deviceName = "desktop"
         let browser = false
         #endif
-        return AcroLoginGame(login: client, title: name) { selection in
+        let loginGame = AcroLoginGame(login: client, title: name) { selection in
             guard let server = selection.server(forBrowser: browser) else {
                 throw GamePlayerError.badArguments("the realm has no address this client can use (\(selection.servers.joined(separator: ", ")))")
             }
@@ -273,6 +273,8 @@ public enum GamePlayer {
             game.token = try selection.connectToken()
             return game
         }
+        loginGame.assets = assets
+        return loginGame
     }
 
     /// How the pack's textures load on `device`: sampled as cooked, or, for the formats of the

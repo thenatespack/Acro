@@ -136,6 +136,8 @@ public final class NetPlayerGame: Game {
         }
         world.assignsEntityIDs = false
         if world.count(of: Replicated.self) == 0 { NetWorld.markReplicated(world) }
+        // Characters with a replicated CharacterAppearance are built and dressed here (ACRO_NEEDS 31).
+        world.addCharacterAppearances(assets: { [assets] in assets })
         self.world = world
         let (transport, serverPeer) = try server.clientTransport(verifyCertificate: verifyCertificate)
         client = NetClient(world: world, transport: transport, server: serverPeer,

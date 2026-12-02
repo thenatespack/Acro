@@ -1072,6 +1072,13 @@ frames, guild roster, channels, invitations, mute, new mail), plus `MailboxUpdat
 `SocialBus` (a hub of the server's own, or one shared by several zone servers; the seam item 16's
 cross-process bus plugs into). It feeds `NetServer.relevantTo` with each client's group members.
 
+The world's clock uses them too (EngineNet/Net/TimeOfDayNet.swift, ACRO_NEEDS 23): `NetTimeOfDayServer`
+advances the server world's `TimeOfDay` and sends `TimeOfDayMessage` (about 40 bytes) to each client when it
+is verified, to everyone every 5 s and at once when the clock jumps (the hour set by hand, a new speed or day
+length); `NetTimeOfDayClient` keeps advancing the client's clock and eases it toward the server's state plus
+the time since it arrived and half the round trip (snapping beyond half an hour), giving a client world
+without a `TimeOfDay` one. Both are made by the gameplay bundle (`NetGameplayServices.timeOfDay`).
+
 ### The gameplay bundle (EngineNet/Net/GameplayNet.swift)
 
 Hosts don't wire those servers one by one. `NetGameplayServer(messages:world:stores:configuration:)`

@@ -61,7 +61,46 @@ extension DataTable {
                            classes: itemText(row, "classes").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty },
                            requires: itemText(row, "requires"), bagSlots: Int(itemNumber(row, "bagSlots")),
                            visual: itemText(row, "visual"), bone: itemText(row, "bone"))
+            .with(look: itemLook(row).look)
         }
+    }
+
+    /// The equipment look of a row from the columns `covers`, `shell`, `finish`, `hidesHair`,
+    /// `dye`, `visuals` and `sheath`, and what didn't parse.
+    func itemLook(_ row: DataTableRow) -> (look: ItemLook, problems: [(column: String, message: String)]) {
+        var problems: [(String, String)] = []
+        var look = ItemLook()
+        let covers = BodyRegion.parse(itemText(row, "covers"))
+        look.covers = covers.regions
+        for name in covers.unknown {
+            problems.append(("covers", "'\(name)' isn't a body region (\(BodyRegion.allCases.map(\.rawValue).joined(separator: ", ")), arms, legs)"))
+        }
+        look.shell = Float(itemNumber(row, "shell"))
+        let finish = itemText(row, "finish")
+        if !finish.isEmpty {
+            if let f = ItemFinish(rawValue: finish) { look.finish = f } else {
+                problems.append(("finish", "finish '\(finish)' isn't one of \(ItemFinish.allCases.map(\.rawValue).joined(separator: ", "))"))
+            }
+        }
+        if column("hidesHair") != nil, row.values["hidesHair"] != nil { look.hidesHair = itemBool(row, "hidesHair", false) }
+        let dye = ItemDyeChannel.parseList(itemText(row, "dye"))
+        look.dye = dye.channels
+        for p in dye.problems { problems.append(("dye", p)) }
+        for raw in itemText(row, "visuals").split(whereSeparator: { $0 == "," || $0 == ";" }) {
+            let entry = raw.trimmingCharacters(in: .whitespaces)
+            guard !entry.isEmpty else { continue }
+            let pieces = entry.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            if pieces.count == 2, !pieces[0].isEmpty, !pieces[1].isEmpty { look.visuals[pieces[0].lowercased()] = pieces[1] } else {
+                problems.append(("visuals", "'\(entry)' isn't race=path (dwarf=Items/HelmDwarf.meshbuild, orc/1=…)"))
+            }
+        }
+        let sheath = itemText(row, "sheath")
+        if !sheath.isEmpty {
+            if let s = ItemSheath(rawValue: sheath) { look.sheath = s } else {
+                problems.append(("sheath", "sheath '\(sheath)' isn't none, back or hip"))
+            }
+        }
+        return (look, problems)
     }
 
     /// The table as an `ItemCatalog` (with its item problems).
@@ -94,10 +133,14 @@ extension DataTable {
             if !d.visual.isEmpty, !d.visual.hasPrefix(AssetReference.scheme), !d.visual.lowercased().hasSuffix(".meshbuild") {
                 issue("visual", "'\(d.visual)' isn't a .meshbuild (equipment visuals are Mesh Builder models attached to a bone)")
             }
+            for problem in itemLook(row).problems { issue(problem.column, problem.message) }
             if let assetExists {
                 for name in ["icon", "useAbility", "visual"] where column(name)?.type != .asset {
                     let value = itemText(row, name)
                     if !value.isEmpty, !assetExists(value) { issue(name, "no asset '\(value)'") }
+                }
+                for (key, path) in d.look.visuals.sorted(by: { $0.key < $1.key }) where !assetExists(path) {
+                    issue("visuals", "\(key): no asset '\(path)'")
                 }
             }
         }
@@ -127,6 +170,13 @@ extension DataTable {
             DataTableColumn(name: "bagSlots", type: .number, min: 0, max: Double(Inventory.maxContainerSize)),
             DataTableColumn(name: "visual", type: .asset),
             DataTableColumn(name: "bone", type: .text),
+            DataTableColumn(name: "covers", type: .text),
+            DataTableColumn(name: "shell", type: .number, min: 0, max: Double(ItemLook.maxShell)),
+            DataTableColumn(name: "finish", type: .choice, defaultValue: .string("cloth"), options: ItemFinish.allCases.map(\.rawValue)),
+            DataTableColumn(name: "hidesHair", type: .bool),
+            DataTableColumn(name: "dye", type: .text),
+            DataTableColumn(name: "visuals", type: .text),
+            DataTableColumn(name: "sheath", type: .text),
         ]
         func row(_ id: String, _ values: [String: Any]) -> DataTableRow {
             DataTableRow(id: id, values: values.compactMapValues { value -> JSONValue? in
@@ -143,11 +193,13 @@ extension DataTable {
             row("copperSword", ["name": "Copper Sword", "slot": "oneHand", "stats": "strength +3, attackPower +5", "bind": "equip",
                                 "durability": 50, "sellPrice": 12, "description": "A plain, sturdy blade."]),
             row("greatAxe", ["name": "Woodsman's Great Axe", "quality": "uncommon", "slot": "twoHand", "stats": "strength +8, attackPower +12, critChance +1%",
-                             "bind": "equip", "durability": 85, "sellPrice": 64, "level": 10, "requires": "strength >= 15"]),
+                             "bind": "equip", "durability": 85, "sellPrice": 64, "level": 10, "requires": "strength >= 15", "sheath": "back"]),
             row("buckler", ["name": "Oak Buckler", "slot": "offHand", "stats": "armor +20", "durability": 40, "sellPrice": 8]),
-            row("leatherCap", ["name": "Leather Cap", "slot": "head", "stats": "armor +6, stamina +1", "durability": 30, "sellPrice": 4]),
+            row("leatherCap", ["name": "Leather Cap", "slot": "head", "stats": "armor +6, stamina +1", "durability": 30, "sellPrice": 4,
+                               "finish": "leather", "dye": "primary #6b4a2e"]),
             row("apprenticeRobe", ["name": "Apprentice Robe", "slot": "chest", "stats": "intellect +4, maxMana +10%", "classes": "mage, priest",
-                                   "durability": 45, "sellPrice": 9]),
+                                   "durability": 45, "sellPrice": 9, "covers": "torso, arms, thighs", "shell": 0.012,
+                                   "dye": "primary #3f3a7a, trim #d4af37"]),
             row("signetRing", ["name": "Signet of the Vale", "quality": "rare", "slot": "finger", "stats": "stamina +5, critRating +12",
                                "unique": true, "bind": "pickup", "sellPrice": 150]),
             row("smallBag", ["name": "Small Pouch", "slot": "bag", "bagSlots": 6, "sellPrice": 3]),
@@ -188,20 +240,33 @@ extension World {
         }
         items.attachVisual = { world, character, visual in
             guard let database = assets() else { return nil }
-            return world.attachEquipmentVisual(visual, to: character, assets: database)
+            return world.attachPrefabEquipment(visual, to: character, assets: database)
         }
     }
 
-    /// Spawns `visual`'s `.meshbuild` under the bone it names (an entity named like the bone
-    /// among `character`'s descendants, else the character itself). The basic hook item 31
-    /// (equipment visuals that hide or cover body regions) will replace. Returns the new entity.
+    /// Equipment on a character without a `CharacterAppearance` (a placed `.character` prefab):
+    /// spawns the `.meshbuild` of `visual` under the bone it names (an entity named like the bone
+    /// among `character`'s descendants, else the character itself) and tints its parts by dye
+    /// channel (a part whose name starts with a channel's name). It can't hide body regions:
+    /// characters built from an appearance get covered regions, skinned shells and sheathed
+    /// weapons from the "appearance" system instead (Engine/Gameplay/CharacterAppearanceSystem.swift).
+    /// Returns the new entity.
     @discardableResult
-    public func attachEquipmentVisual(_ visual: EquippedVisual, to character: Entity, assets: AssetDatabase) -> Entity? {
+    public func attachPrefabEquipment(_ visual: EquippedVisual, to character: Entity, assets: AssetDatabase) -> Entity? {
         guard !visual.visual.isEmpty, let made = try? spawnPrefab(visual.visual, assets: assets) else { return nil }
         let bone = visual.bone.isEmpty ? nil : descendant(of: character, named: visual.bone)
         setParent(made, to: bone ?? character)
         modify(Transform.self, for: made) { $0 = Transform() }
         modify(Name.self, for: made) { $0 = Name("Equipped \(visual.slot)") }
+        if !visual.look.dye.isEmpty {
+            var queue = [made]
+            while let e = queue.popLast() {
+                queue += children(of: e)
+                guard has(MeshRenderer.self, for: e), let name = get(Name.self, for: e)?.value.lowercased(),
+                      let channel = visual.look.dye.first(where: { name.hasPrefix($0.name.lowercased()) }) else { continue }
+                modify(MeshRenderer.self, for: e) { $0.tint = channel.color }
+            }
+        }
         return made
     }
 
