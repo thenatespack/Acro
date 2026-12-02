@@ -6,18 +6,19 @@ import Foundation
 // module (GameModuleBuilder) and runs it; a path to a .dylib / .so loads that instead. A
 // module with a `Game` (`makeGame`) runs it; otherwise the scene file is loaded and drawn by a
 // SceneRenderer with the module's systems running (a scene inside a project gets the project's
-// assets: placed models, characters and their clips, animation graphs). `--server` runs it headless as a UDP server
-// and `--connect host:port` as a client of one (NetRun.swift). `--check` only loads it and
+// assets: placed models, characters and their clips, animation graphs). `--server` runs it headless as a server
+// (UDP, plus WebSocket for browsers) and `--connect host:port | ws://… | wss://…` as a client of one (NetRun.swift). `--check` only loads it and
 // checks that it shares this process's Engine, then exits (no window: CI uses it).
 // `--playtest <file | folder>` replays recorded playtests headless and exits non-zero when one
 // fails; `--mcp` serves the scene headless to an MCP client for agent playtesting (Playtest.swift).
 
 let usage = """
     Usage: GameRunner <target | module.dylib> [scene.json] [--package <folder>] [--no-build] [--backend metal|vulkan|null]
-           GameRunner <target | module.dylib> [scene.json] --server [--port 7777] [--host ::] [--tick-rate 20] [--health-port 8080 | --no-health]
+           GameRunner <target | module.dylib> [scene.json] --server [--port 7777] [--host ::] [--ws-port 7778 | --no-ws] [--cert <pem> --key <pem>]
+                      [--ws-ping 15] [--tick-rate 20] [--health-port 8080 | --no-health]
                       [--log text|json] [--avatars] [--max-clients 16] [--snapshot-rate <hz>] [--save-slot <name>] [--autosave <s>]
                       [--stats-interval <s>] [--bandwidth <bytes/s>]   (a dedicated server: docs/Server.md)
-           GameRunner <target | module.dylib> [scene.json] --connect <host:port> [--headless [--bot]]
+           GameRunner <target | module.dylib> [scene.json] --connect <host:port | ws://host:7778 | wss://host:7778> [--insecure] [--headless [--bot]]
            GameRunner <target | module.dylib> --check
            GameRunner <target | module.dylib | none> [scene.json] --playtest <file.playtest.json | folder> [--playtest …] [--report <out.json>]
            GameRunner <target | module.dylib | none> <scene.json> --mcp
@@ -37,7 +38,8 @@ var positional: [String] = []
 var packagePath: String?
 var build = true
 var server = false
-var connect: (host: String, port: UInt16)?
+var connect: NetServerAddress?
+var insecure = false
 var port: UInt16 = 7777
 var host = "::"
 var headless = false
@@ -78,7 +80,7 @@ while !arguments.isEmpty {
     case "--bot":
         bot = true
     case "--tick-rate", "--snapshot-rate", "--max-clients", "--health-port", "--health-host", "--no-health", "--log", "--avatars",
-         "--stats-interval", "--save-slot", "--autosave", "--bandwidth":
+         "--stats-interval", "--save-slot", "--autosave", "--bandwidth", "--ws-port", "--no-ws", "--cert", "--key", "--ws-ping":
         do {
             _ = try serverOptions.apply(flag: argument) { value(argument) }
         } catch {
@@ -86,10 +88,10 @@ while !arguments.isEmpty {
         }
     case "--connect":
         let address = value("--connect")
-        guard let colon = address.lastIndex(of: ":"), let number = UInt16(address[address.index(after: colon)...]) else {
-            fail("--connect needs host:port")
-        }
-        connect = (String(address[..<colon]), number)
+        guard let parsed = NetServerAddress(address) else { fail("--connect needs host:port (UDP), ws://host:port or wss://host:port, not '\(address)'") }
+        connect = parsed
+    case "--insecure":
+        insecure = true
     case "--headless":
         headless = true
     case "--check":
@@ -255,7 +257,8 @@ MainActor.assumeIsolated {
         let sceneURL = scenePath.map { URL(fileURLWithPath: $0) }
         if server || connect != nil {
             #if canImport(Darwin) || canImport(Glibc)
-            var options = NetRunOptions(role: connect.map { .client(host: $0.host, port: $0.port) } ?? .server)
+            var options = NetRunOptions(role: connect.map { .client($0) } ?? .server)
+            options.verifyCertificate = !insecure
             options.port = port
             options.host = host
             options.headless = headless
@@ -269,13 +272,13 @@ MainActor.assumeIsolated {
                 exit(try NetRun.runServer(module: module, sceneURL: sceneURL, options: options))
             }
             if let connect, headless {
-                try NetRun.runHeadlessClient(module: module, sceneURL: sceneURL, host: connect.host, port: connect.port, options: options)
+                try NetRun.runHeadlessClient(module: module, sceneURL: sceneURL, server: connect, options: options)
                 exit(0)
             }
             if let connect {
-                config.title = "\(module.name) (client of \(connect.host):\(connect.port))"
+                config.title = "\(module.name) (client of \(connect))"
                 let engine = try Engine(config: config)
-                try engine.run(NetClientGame(module: module, sceneURL: sceneURL, host: connect.host, port: connect.port, options: options))
+                try engine.run(NetClientGame(module: module, sceneURL: sceneURL, server: connect, options: options))
                 exit(0)
             }
             #else

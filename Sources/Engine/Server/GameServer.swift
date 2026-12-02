@@ -87,8 +87,7 @@ public enum GameServer {
             throw ServerError("\(pack.name) has no scenes and \(name) has no networked world (GameModule.networkedWorld): nothing to serve")
         }
         world.assignsEntityIDs = false
-        let transport = options.server.host == "::" ? try UDPTransport.dualStack(port: options.server.port)
-            : try UDPTransport(host: options.server.host, port: options.server.port)
+        let transport = try DedicatedServer.makeTransport(options: options.server)
         return DedicatedServer(world: world, transport: transport, options: options.server, name: name, scene: sceneName, log: log,
                                protocolVersion: module.netProtocolVersion ?? 1, registerMessages: module.registerServerMessages)
     }

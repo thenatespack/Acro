@@ -41,6 +41,11 @@ public final class MultiTransport: NetTransport {
         transports[index].send(bytes, to: inner)
     }
 
+    public func closePeer(_ peer: PeerID, reason: NetCloseReason) {
+        guard let (index, inner) = split(peer) else { return }
+        transports[index].closePeer(inner, reason: reason)
+    }
+
     public func receive() -> [NetDatagram] {
         var received: [NetDatagram] = []
         for (index, transport) in transports.enumerated() {
