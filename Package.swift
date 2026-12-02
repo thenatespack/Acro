@@ -196,6 +196,14 @@ let webPackages: [Package.Dependency] = wasmBuild
 // secure servers over wss:// instead (TLS, and the connect token).
 let cryptoPackages: [Package.Dependency] = wasmBuild ? [] : [.package(url: "https://github.com/apple/swift-crypto.git", "3.0.0"..<"6.0.0")]
 let cryptoDependencies: [Target.Dependency] = wasmBuild ? [] : [.product(name: "Crypto", package: "swift-crypto")]
+// CQuic: QUIC for the WebTransport server and native client (docs/Networking.md "WebTransport"),
+// a small C layer over ngtcp2 + ngtcp2_crypto_ossl loaded at run time (vendored headers only), so
+// nothing links them. Not in WebAssembly builds (browsers have WebTransport built in).
+let quicTargets: [Target] = wasmBuild ? [] : [
+    .target(name: "CQuic", exclude: ["vendor/ngtcp2/COPYING"], cSettings: [.headerSearchPath("vendor")],
+            linkerSettings: [.linkedLibrary("dl", .when(platforms: [.linux]))])
+]
+let quicDependencies: [Target.Dependency] = wasmBuild ? [] : ["CQuic"]
 let webDependencies: [Target.Dependency] = wasmBuild
     ? [.product(name: "JavaScriptKit", package: "JavaScriptKit")]
     : []
@@ -235,7 +243,7 @@ let package = Package(
     ],
     dependencies: webPackages + cryptoPackages,
     // `as [Target]`: without it Swift 6.0's type checker gives up on this expression.
-    targets: vulkanTargets + wasmSpikeTargets + wasmCheckTargets + netZoneTargets + wasiFoundationTargets + ([
+    targets: vulkanTargets + wasmSpikeTargets + wasmCheckTargets + netZoneTargets + wasiFoundationTargets + quicTargets + ([
         zlibModule,
         // Vendored stb_truetype (public domain): font parsing, kerning and SDF glyph rasterization.
         .target(name: "CStbTrueType"),
@@ -279,7 +287,7 @@ let package = Package(
         .target(name: "EngineMeshBuild", dependencies: ["EngineAssets"], swiftSettings: engineSwiftSettings,
                 linkerSettings: windowsLinkerSettings),
         // WebAssembly: the browser's WebSocket (JavaScriptKit) is the client transport.
-        .target(name: "EngineNet", dependencies: ["EnginePhysics"] + zlibDependency + webDependencies + cryptoDependencies, swiftSettings: engineSwiftSettings,
+        .target(name: "EngineNet", dependencies: ["EnginePhysics"] + zlibDependency + webDependencies + cryptoDependencies + quicDependencies, swiftSettings: engineSwiftSettings,
                 linkerSettings: windowsLinkerSettings),
         .target(name: "EngineUI", dependencies: ["EngineText", "EngineBackends", "EnginePhysics"], swiftSettings: engineSwiftSettings,
                 linkerSettings: windowsLinkerSettings),

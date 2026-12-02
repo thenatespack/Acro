@@ -92,6 +92,16 @@ public final class NetPlayerGame: Game {
         if let socket = client.transport as? WebSocketClientTransport, let code = socket.closeCode {
             return socket.closeReason.isEmpty ? "closed (\(code))" : "closed (\(code) \(socket.closeReason))"
         }
+        if let session = client.transport as? WebTransportClientTransport {
+            #if os(WASI)
+            if let socket = session.fallback, let code = socket.closeCode {
+                return socket.closeReason.isEmpty ? "closed (\(code))" : "closed (\(code) \(socket.closeReason))"
+            }
+            #endif
+            if let code = session.closeCode {
+                return session.closeReason.isEmpty ? "closed (\(code))" : "closed (\(code) \(session.closeReason))"
+            }
+        }
         #endif
         return nil
     }
@@ -219,7 +229,7 @@ public final class NetPlayerGame: Game {
         if let reason { json += ",\"reason\":\"\(reason.replacingOccurrences(of: "\"", with: "'"))\"" }
         if let position = avatarPosition { json += ",\"avatar\":\(vec(position)),\"walked\":\(Self.number(avatarPath))" }
         json += ",\"players\":[" + players.map { "{\"name\":\"\($0.0)\",\"position\":\(vec($0.1))}" }.joined(separator: ",") + "]"
-        json += ",\"snapshots\":\(report.snapshots)"
+        json += ",\"snapshots\":\(report.snapshots),\"transport\":\"\(transportName)\""
         if let rtt = report.rttMs { json += ",\"rttMs\":\(Self.number(Float(rtt)))" }
         json += "}"
         #if os(WASI)
@@ -227,6 +237,22 @@ public final class NetPlayerGame: Game {
         #else
         if Int(client.time * 2) % 4 == 0 { Self.log("net: \(json)") }  // every 2 s natively
         #endif
+    }
+
+    /// What the client runs over: "udp", "websocket", "webtransport" (or "websocket" after a
+    /// WebTransport fallback).
+    private var transportName: String {
+        #if (os(WASI) && canImport(JavaScriptKit)) || canImport(Darwin) || canImport(Glibc) || canImport(Musl) || os(Windows)
+        if let session = client.transport as? WebTransportClientTransport {
+            #if os(WASI)
+            if session.fallback != nil { return "websocket" }
+            #endif
+            _ = session
+            return "webtransport"
+        }
+        if client.transport is WebSocketClientTransport { return "websocket" }
+        #endif
+        return "udp"
     }
 
     private static func number(_ value: Float) -> String {
