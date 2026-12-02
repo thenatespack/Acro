@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 394 tools.
+named by its id (see README › Use the editor › AI control). 404 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -24,6 +24,7 @@ optional arguments.
 | `builder` | [`builder.select`](#builderselect) |
 | `cameraRig` | [`cameraRig.activate`](#camerarigactivate), [`cameraRig.setTarget`](#camerarigsettarget), [`cameraRig.state`](#camerarigstate) |
 | `character` | [`character.action`](#characteraction), [`character.bones`](#characterbones), [`character.combat`](#charactercombat), [`character.edit`](#characteredit), [`character.get`](#characterget), [`character.ik`](#characterik), [`character.new`](#characternew), [`character.open`](#characteropen), [`character.ragdoll`](#characterragdoll), [`character.set`](#characterset), [`character.state`](#characterstate) |
+| `chat` | [`chat.channel`](#chatchannel), [`chat.friends`](#chatfriends), [`chat.log`](#chatlog), [`chat.mute`](#chatmute), [`chat.send`](#chatsend) |
 | `combat` | [`combat.inspect`](#combatinspect), [`combat.overlay`](#combatoverlay), [`combat.simulateHit`](#combatsimulatehit), [`combat.state`](#combatstate) |
 | `component` | [`component.add`](#componentadd), [`component.remove`](#componentremove), [`component.setField`](#componentsetfield), [`component.types`](#componenttypes) |
 | `diagnostics` | [`diagnostics.get`](#diagnosticsget) |
@@ -37,6 +38,8 @@ optional arguments.
 | `game` | [`game.build`](#gamebuild), [`game.buildServer`](#gamebuildserver), [`game.info`](#gameinfo), [`game.load`](#gameload), [`game.reload`](#gamereload), [`game.unload`](#gameunload) |
 | `gridMap` | [`gridMap.edit`](#gridmapedit), [`gridMap.erase`](#gridmaperase), [`gridMap.fill`](#gridmapfill), [`gridMap.get`](#gridmapget), [`gridMap.new`](#gridmapnew), [`gridMap.open`](#gridmapopen), [`gridMap.paint`](#gridmappaint), [`gridMap.set`](#gridmapset) |
 | `groom` | [`groom.apply`](#groomapply), [`groom.edit`](#groomedit), [`groom.examples`](#groomexamples), [`groom.get`](#groomget), [`groom.new`](#groomnew), [`groom.open`](#groomopen), [`groom.presets`](#groompresets), [`groom.preview`](#groompreview), [`groom.set`](#groomset) |
+| `group` | [`group.state`](#groupstate) |
+| `guild` | [`guild.bank`](#guildbank), [`guild.state`](#guildstate) |
 | `input` | [`input.action`](#inputaction), [`input.actions`](#inputactions), [`input.bindings.get`](#inputbindingsget), [`input.bindings.reset`](#inputbindingsreset), [`input.bindings.set`](#inputbindingsset), [`input.clear`](#inputclear), [`input.gamepad`](#inputgamepad), [`input.inject`](#inputinject), [`input.state`](#inputstate) |
 | `interaction` | [`interaction.list`](#interactionlist), [`interaction.use`](#interactionuse) |
 | `inventory` | [`inventory.equip`](#inventoryequip), [`inventory.get`](#inventoryget), [`inventory.give`](#inventorygive), [`inventory.move`](#inventorymove), [`inventory.remove`](#inventoryremove) |
@@ -46,6 +49,7 @@ optional arguments.
 | `lighting` | [`lighting.bake`](#lightingbake), [`lighting.debug`](#lightingdebug) |
 | `log` | [`log.clear`](#logclear), [`log.read`](#logread) |
 | `loot` | [`loot.edit`](#lootedit), [`loot.examples`](#lootexamples), [`loot.get`](#lootget), [`loot.group`](#lootgroup), [`loot.new`](#lootnew), [`loot.preview`](#lootpreview), [`loot.set`](#lootset), [`loot.state`](#lootstate) |
+| `mail` | [`mail.send`](#mailsend), [`mail.state`](#mailstate) |
 | `material` | [`material.get`](#materialget), [`material.set`](#materialset) |
 | `materialGraph` | [`materialGraph.assign`](#materialgraphassign), [`materialGraph.edit`](#materialgraphedit), [`materialGraph.get`](#materialgraphget), [`materialGraph.new`](#materialgraphnew), [`materialGraph.nodes`](#materialgraphnodes), [`materialGraph.open`](#materialgraphopen), [`materialGraph.set`](#materialgraphset) |
 | `meshBuild` | [`meshBuild.compare`](#meshbuildcompare), [`meshBuild.edit`](#meshbuildedit), [`meshBuild.examples`](#meshbuildexamples), [`meshBuild.get`](#meshbuildget), [`meshBuild.new`](#meshbuildnew), [`meshBuild.open`](#meshbuildopen), [`meshBuild.preview`](#meshbuildpreview), [`meshBuild.set`](#meshbuildset), [`meshBuild.viewCamera`](#meshbuildviewcamera) |
@@ -1721,6 +1725,177 @@ Result:
 - `verticalVelocity`: number
 - `wallNormal?`: number[3] — [x, y, z]
 
+## chat
+
+### `chat.channel`
+
+**Chat Channel**
+
+While playing: custom chat channels as a player. op join (channel, password: a new channel is created with it, its joiner the owner), leave, password (owner or moderator; "" removes it), moderator / unmoderator / owner (the owner; name), kick / ban / unban (owner or moderator; name). Without op it reports the player's channels (members online, moderators). Joined channels are stored and rejoined at login. With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
+
+Arguments:
+
+- `channel?`: string
+- `client?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `name?`: string
+- `op?`: string
+- `password?`: string
+
+Result:
+
+- `bank?`: {guild: string, log: [object], money: integer, revision: integer, tabs: [object], withdrawals: object}
+- `channels?`: [{hasPassword: boolean, members: integer, moderators: [string], name: string, online: [string], owner: string}]
+- `chat?`: [string]
+- `failure?`: string
+- `friends?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `group?`: {id: string, leader: string, lootMode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", masterLooter: string, members: [object], raid: boolean, readyCheck?: {answers: object, by: string, expires: number, finished: boolean, id: integer, started: number}, threshold: string (7 cases)}
+- `groupInvite?`: string
+- `guild?`: {id: string, info: string, leader: string, members: [object], motd: string, name: string, permissions: integer, rank: integer, ranks: [object]}
+- `guildInvite?`: string
+- `ignores?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `mailbox?`: [{body: string, cod: integer, expires: number, from: string, fromName: string, id: string, items: [object], kind: string, money: integer, read: boolean, returned: boolean, revision: integer, sent: number, subject: string, to: string, toName: string}]
+- `members?`: [{dead: boolean, entity?: entity id, health: number, healthMax: number, level: integer, name: string, node: string, online: boolean, owner: string, position: [number], power: number, powerMax: number, powerType: string, zone: string}]
+- `message`: string
+- `messages?`: [{channel: string (12 cases), channelName: string, echo: boolean, gameMaster: boolean, id: integer, links: [object], scrambled: boolean, sender: string, senderFaction: string, senderOwner: string, target: string, text: string, time: number}]
+- `mutedUntil?`: number
+- `ok`: boolean
+- `owner`: string
+
+### `chat.friends`
+
+**Friends and Ignores**
+
+While playing: a player's friend list (name, note, online, level, class, zone) and ignore list. op add (name, note), remove, note, ignore, unignore by character name (online or stored). Friends hear when the other comes online or goes offline; an ignored character's chat, whispers and invitations never reach the player (the server drops them). With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
+
+Arguments:
+
+- `client?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `name?`: string
+- `note?`: string
+- `op?`: string
+
+Result:
+
+- `bank?`: {guild: string, log: [object], money: integer, revision: integer, tabs: [object], withdrawals: object}
+- `channels?`: [{hasPassword: boolean, members: integer, moderators: [string], name: string, online: [string], owner: string}]
+- `chat?`: [string]
+- `failure?`: string
+- `friends?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `group?`: {id: string, leader: string, lootMode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", masterLooter: string, members: [object], raid: boolean, readyCheck?: {answers: object, by: string, expires: number, finished: boolean, id: integer, started: number}, threshold: string (7 cases)}
+- `groupInvite?`: string
+- `guild?`: {id: string, info: string, leader: string, members: [object], motd: string, name: string, permissions: integer, rank: integer, ranks: [object]}
+- `guildInvite?`: string
+- `ignores?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `mailbox?`: [{body: string, cod: integer, expires: number, from: string, fromName: string, id: string, items: [object], kind: string, money: integer, read: boolean, returned: boolean, revision: integer, sent: number, subject: string, to: string, toName: string}]
+- `members?`: [{dead: boolean, entity?: entity id, health: number, healthMax: number, level: integer, name: string, node: string, online: boolean, owner: string, position: [number], power: number, powerMax: number, powerType: string, zone: string}]
+- `message`: string
+- `messages?`: [{channel: string (12 cases), channelName: string, echo: boolean, gameMaster: boolean, id: integer, links: [object], scrambled: boolean, sender: string, senderFaction: string, senderOwner: string, target: string, text: string, time: number}]
+- `mutedUntil?`: number
+- `ok`: boolean
+- `owner`: string
+
+### `chat.log`
+
+**Chat Log** · _read-only_
+
+While playing: the chat lines a player got (newest last; channel, sender, text, scrambled, echo, links, time) and its friends, channels, group and guild. With `client`, what that network play client received.
+
+Arguments:
+
+- `client?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `limit?`: integer
+
+Result:
+
+- `bank?`: {guild: string, log: [object], money: integer, revision: integer, tabs: [object], withdrawals: object}
+- `channels?`: [{hasPassword: boolean, members: integer, moderators: [string], name: string, online: [string], owner: string}]
+- `chat?`: [string]
+- `failure?`: string
+- `friends?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `group?`: {id: string, leader: string, lootMode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", masterLooter: string, members: [object], raid: boolean, readyCheck?: {answers: object, by: string, expires: number, finished: boolean, id: integer, started: number}, threshold: string (7 cases)}
+- `groupInvite?`: string
+- `guild?`: {id: string, info: string, leader: string, members: [object], motd: string, name: string, permissions: integer, rank: integer, ranks: [object]}
+- `guildInvite?`: string
+- `ignores?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `mailbox?`: [{body: string, cod: integer, expires: number, from: string, fromName: string, id: string, items: [object], kind: string, money: integer, read: boolean, returned: boolean, revision: integer, sent: number, subject: string, to: string, toName: string}]
+- `members?`: [{dead: boolean, entity?: entity id, health: number, healthMax: number, level: integer, name: string, node: string, online: boolean, owner: string, position: [number], power: number, powerMax: number, powerType: string, zone: string}]
+- `message`: string
+- `messages?`: [{channel: string (12 cases), channelName: string, echo: boolean, gameMaster: boolean, id: integer, links: [object], scrambled: boolean, sender: string, senderFaction: string, senderOwner: string, target: string, text: string, time: number}]
+- `mutedUntil?`: number
+- `ok`: boolean
+- `owner`: string
+
+### `chat.mute`
+
+**Mute Character**
+
+While playing: mutes (or with unmute: true, unmutes) a character by name for `seconds` (300), as the server itself (a game master). A muted character's chat is refused (muted) until then; the mute is stored with its social record.
+
+Arguments:
+
+- `name`: string
+- `reason?`: string
+- `seconds?`: integer
+- `unmute?`: boolean
+
+Result:
+
+- `bank?`: {guild: string, log: [object], money: integer, revision: integer, tabs: [object], withdrawals: object}
+- `channels?`: [{hasPassword: boolean, members: integer, moderators: [string], name: string, online: [string], owner: string}]
+- `chat?`: [string]
+- `failure?`: string
+- `friends?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `group?`: {id: string, leader: string, lootMode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", masterLooter: string, members: [object], raid: boolean, readyCheck?: {answers: object, by: string, expires: number, finished: boolean, id: integer, started: number}, threshold: string (7 cases)}
+- `groupInvite?`: string
+- `guild?`: {id: string, info: string, leader: string, members: [object], motd: string, name: string, permissions: integer, rank: integer, ranks: [object]}
+- `guildInvite?`: string
+- `ignores?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `mailbox?`: [{body: string, cod: integer, expires: number, from: string, fromName: string, id: string, items: [object], kind: string, money: integer, read: boolean, returned: boolean, revision: integer, sent: number, subject: string, to: string, toName: string}]
+- `members?`: [{dead: boolean, entity?: entity id, health: number, healthMax: number, level: integer, name: string, node: string, online: boolean, owner: string, position: [number], power: number, powerMax: number, powerType: string, zone: string}]
+- `message`: string
+- `messages?`: [{channel: string (12 cases), channelName: string, echo: boolean, gameMaster: boolean, id: integer, links: [object], scrambled: boolean, sender: string, senderFaction: string, senderOwner: string, target: string, text: string, time: number}]
+- `mutedUntil?`: number
+- `ok`: boolean
+- `owner`: string
+
+### `chat.send`
+
+**Send Chat**
+
+While playing: says `text` on `channel` as a player: say (30 m), yell (150 m), emote, whisper (target: a character name, on any zone server), party, raid, guild, officer, zone, trade or custom (target: a channel joined with chat.channel). The server checks mutes, the rate limit (2 lines a second, bursts of 8), repeats, the length (255), ignores; the other faction hears say and yell as gibberish. Returns the result and the speaker's last chat lines. With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
+
+Arguments:
+
+- `channel`: "say" \| "yell" \| "emote" \| "whisper" \| "party" \| "raid" \| "guild" \| "officer" \| "zone" \| "trade" \| "custom" \| "system"
+- `client?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `links?`: [{data: string, id: string, kind: string, text: string}]
+- `target?`: string
+- `text`: string
+
+Result:
+
+- `bank?`: {guild: string, log: [object], money: integer, revision: integer, tabs: [object], withdrawals: object}
+- `channels?`: [{hasPassword: boolean, members: integer, moderators: [string], name: string, online: [string], owner: string}]
+- `chat?`: [string]
+- `failure?`: string
+- `friends?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `group?`: {id: string, leader: string, lootMode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", masterLooter: string, members: [object], raid: boolean, readyCheck?: {answers: object, by: string, expires: number, finished: boolean, id: integer, started: number}, threshold: string (7 cases)}
+- `groupInvite?`: string
+- `guild?`: {id: string, info: string, leader: string, members: [object], motd: string, name: string, permissions: integer, rank: integer, ranks: [object]}
+- `guildInvite?`: string
+- `ignores?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `mailbox?`: [{body: string, cod: integer, expires: number, from: string, fromName: string, id: string, items: [object], kind: string, money: integer, read: boolean, returned: boolean, revision: integer, sent: number, subject: string, to: string, toName: string}]
+- `members?`: [{dead: boolean, entity?: entity id, health: number, healthMax: number, level: integer, name: string, node: string, online: boolean, owner: string, position: [number], power: number, powerMax: number, powerType: string, zone: string}]
+- `message`: string
+- `messages?`: [{channel: string (12 cases), channelName: string, echo: boolean, gameMaster: boolean, id: integer, links: [object], scrambled: boolean, sender: string, senderFaction: string, senderOwner: string, target: string, text: string, time: number}]
+- `mutedUntil?`: number
+- `ok`: boolean
+- `owner`: string
+
 ## combat
 
 ### `combat.inspect`
@@ -2890,6 +3065,123 @@ Result:
 - `style`: "shell" \| "cards" \| "strands"
 - `warnings`: [string]
 
+## group
+
+### `group.state`
+
+**Group State**
+
+While playing: a player's group or raid (leader, members with subgroup, assistant and online state, loot mode and threshold, ready check), the members' frames (health, power, position, zone, zone server) and a pending invitation. op invite (name), accept, decline, leave, kick (name), promote (name: the new leader), assistant (name, flag; raids), convertToRaid, move (name, subgroup: 1-8; a full subgroup swaps), lootMode (mode, threshold, name: master looter; the world's LootGroup follows, so loot rolls use it), readyCheck, ready (flag). A party holds 5, a raid 8 × 5. With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
+
+Arguments:
+
+- `client?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `flag?`: boolean
+- `mode?`: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed"
+- `name?`: string
+- `op?`: string
+- `subgroup?`: integer
+- `threshold?`: "poor" \| "common" \| "uncommon" \| "rare" \| "epic" \| "legendary" \| "artifact"
+
+Result:
+
+- `bank?`: {guild: string, log: [object], money: integer, revision: integer, tabs: [object], withdrawals: object}
+- `channels?`: [{hasPassword: boolean, members: integer, moderators: [string], name: string, online: [string], owner: string}]
+- `chat?`: [string]
+- `failure?`: string
+- `friends?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `group?`: {id: string, leader: string, lootMode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", masterLooter: string, members: [object], raid: boolean, readyCheck?: {answers: object, by: string, expires: number, finished: boolean, id: integer, started: number}, threshold: string (7 cases)}
+- `groupInvite?`: string
+- `guild?`: {id: string, info: string, leader: string, members: [object], motd: string, name: string, permissions: integer, rank: integer, ranks: [object]}
+- `guildInvite?`: string
+- `ignores?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `mailbox?`: [{body: string, cod: integer, expires: number, from: string, fromName: string, id: string, items: [object], kind: string, money: integer, read: boolean, returned: boolean, revision: integer, sent: number, subject: string, to: string, toName: string}]
+- `members?`: [{dead: boolean, entity?: entity id, health: number, healthMax: number, level: integer, name: string, node: string, online: boolean, owner: string, position: [number], power: number, powerMax: number, powerType: string, zone: string}]
+- `message`: string
+- `messages?`: [{channel: string (12 cases), channelName: string, echo: boolean, gameMaster: boolean, id: integer, links: [object], scrambled: boolean, sender: string, senderFaction: string, senderOwner: string, target: string, text: string, time: number}]
+- `mutedUntil?`: number
+- `ok`: boolean
+- `owner`: string
+
+## guild
+
+### `guild.bank`
+
+**Guild Bank**
+
+While playing: a player's guild bank (tabs of slots, money, today's withdrawals per member, the log). op deposit (location: a bag slot "0:3", tab, slot), withdraw (tab, slot, count: within the rank's stacks a day for that tab), money (positive deposits, negative withdraws within the rank's money a day). Each moves the item or money between the inventory and the bank in one store transaction (refused with no permission, a full tab, a bound item, a stale slot). With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
+
+Arguments:
+
+- `client?`: integer
+- `count?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `location?`: string
+- `money?`: integer
+- `op?`: string
+- `slot?`: integer
+- `tab?`: integer
+
+Result:
+
+- `bank?`: {guild: string, log: [object], money: integer, revision: integer, tabs: [object], withdrawals: object}
+- `channels?`: [{hasPassword: boolean, members: integer, moderators: [string], name: string, online: [string], owner: string}]
+- `chat?`: [string]
+- `failure?`: string
+- `friends?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `group?`: {id: string, leader: string, lootMode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", masterLooter: string, members: [object], raid: boolean, readyCheck?: {answers: object, by: string, expires: number, finished: boolean, id: integer, started: number}, threshold: string (7 cases)}
+- `groupInvite?`: string
+- `guild?`: {id: string, info: string, leader: string, members: [object], motd: string, name: string, permissions: integer, rank: integer, ranks: [object]}
+- `guildInvite?`: string
+- `ignores?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `mailbox?`: [{body: string, cod: integer, expires: number, from: string, fromName: string, id: string, items: [object], kind: string, money: integer, read: boolean, returned: boolean, revision: integer, sent: number, subject: string, to: string, toName: string}]
+- `members?`: [{dead: boolean, entity?: entity id, health: number, healthMax: number, level: integer, name: string, node: string, online: boolean, owner: string, position: [number], power: number, powerMax: number, powerType: string, zone: string}]
+- `message`: string
+- `messages?`: [{channel: string (12 cases), channelName: string, echo: boolean, gameMaster: boolean, id: integer, links: [object], scrambled: boolean, sender: string, senderFaction: string, senderOwner: string, target: string, text: string, time: number}]
+- `mutedUntil?`: number
+- `ok`: boolean
+- `owner`: string
+
+### `guild.state`
+
+**Guild State**
+
+While playing: a player's guild as it sees it (name, message of the day, info, ranks with permissions and bank limits, the roster with rank, online state, level, class, zone, notes; officer notes only with viewOfficerNote; its own rank and permissions) and a pending invitation. op create (text: a unique name, 3-24 letters), invite (name), accept, decline, leave, kick (name), promote / demote (name: one rank, only below the actor's), setLeader (name), motd / info (text), note / officerNote (name, text), setRank (rank, rankName, permissions, tabWithdrawalsPerDay, moneyPerDay), addRank (text), removeRank (the lowest, empty), disband (the guild master; the bank must be empty). The bank is guild.bank. With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
+
+Arguments:
+
+- `client?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `moneyPerDay?`: integer
+- `name?`: string
+- `op?`: string
+- `permissions?`: [string]
+- `rank?`: integer
+- `rankName?`: string
+- `tabWithdrawalsPerDay?`: [integer]
+- `text?`: string
+
+Result:
+
+- `bank?`: {guild: string, log: [object], money: integer, revision: integer, tabs: [object], withdrawals: object}
+- `channels?`: [{hasPassword: boolean, members: integer, moderators: [string], name: string, online: [string], owner: string}]
+- `chat?`: [string]
+- `failure?`: string
+- `friends?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `group?`: {id: string, leader: string, lootMode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", masterLooter: string, members: [object], raid: boolean, readyCheck?: {answers: object, by: string, expires: number, finished: boolean, id: integer, started: number}, threshold: string (7 cases)}
+- `groupInvite?`: string
+- `guild?`: {id: string, info: string, leader: string, members: [object], motd: string, name: string, permissions: integer, rank: integer, ranks: [object]}
+- `guildInvite?`: string
+- `ignores?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `mailbox?`: [{body: string, cod: integer, expires: number, from: string, fromName: string, id: string, items: [object], kind: string, money: integer, read: boolean, returned: boolean, revision: integer, sent: number, subject: string, to: string, toName: string}]
+- `members?`: [{dead: boolean, entity?: entity id, health: number, healthMax: number, level: integer, name: string, node: string, online: boolean, owner: string, position: [number], power: number, powerMax: number, powerType: string, zone: string}]
+- `message`: string
+- `messages?`: [{channel: string (12 cases), channelName: string, echo: boolean, gameMaster: boolean, id: integer, links: [object], scrambled: boolean, sender: string, senderFaction: string, senderOwner: string, target: string, text: string, time: number}]
+- `mutedUntil?`: number
+- `ok`: boolean
+- `owner`: string
+
 ## input
 
 ### `input.action`
@@ -3443,7 +3735,7 @@ Result:
 
 **Set Loot Group**
 
-While playing: makes a loot group (members are Inventory owners; a member leaves any other group), its mode (freeForAll, roundRobin, masterLooter, needBeforeGreed) and quality threshold, or removes it with empty `members`. Groups proper are ACRO_NEEDS 18; this is the minimal LootGroup they will own. Returns loot.state.
+While playing: makes a loot group (members are Inventory owners; a member leaves any other group), its mode (freeForAll, roundRobin, masterLooter, needBeforeGreed) and quality threshold, or removes it with empty `members`. Social groups (group.state, ACRO_NEEDS 18) set their members' LootGroup themselves; this sets one by hand (tests, games without the social services). Returns loot.state.
 
 Arguments:
 
@@ -3549,6 +3841,79 @@ Result:
 - `events`: [string]
 - `groups`: [{id: string, masterLooter: string, members: [string], mode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", nextRoundRobin: integer, threshold: string (7 cases)}]
 - `rolls`: [{choices: object, eligible: [string], id: integer, item: string, quality: string, secondsLeft: number}]
+
+## mail
+
+### `mail.send`
+
+**Send Mail**
+
+While playing: sends a letter from a player to a character by name (online or not, on any zone server): subject, body, items (bag slots "0:3"; whole unbound stacks, up to 12), money and an optional cod (cash on delivery, with items). Postage is 30 plus 30 per item. The items and money leave the inventory in the same store transaction that stores the letter; letters go back to their sender after 30 days. Returns the sender's mailbox. With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
+
+Arguments:
+
+- `body?`: string
+- `client?`: integer
+- `cod?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `items?`: [string]
+- `money?`: integer
+- `subject?`: string
+- `to`: string
+
+Result:
+
+- `bank?`: {guild: string, log: [object], money: integer, revision: integer, tabs: [object], withdrawals: object}
+- `channels?`: [{hasPassword: boolean, members: integer, moderators: [string], name: string, online: [string], owner: string}]
+- `chat?`: [string]
+- `failure?`: string
+- `friends?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `group?`: {id: string, leader: string, lootMode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", masterLooter: string, members: [object], raid: boolean, readyCheck?: {answers: object, by: string, expires: number, finished: boolean, id: integer, started: number}, threshold: string (7 cases)}
+- `groupInvite?`: string
+- `guild?`: {id: string, info: string, leader: string, members: [object], motd: string, name: string, permissions: integer, rank: integer, ranks: [object]}
+- `guildInvite?`: string
+- `ignores?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `mailbox?`: [{body: string, cod: integer, expires: number, from: string, fromName: string, id: string, items: [object], kind: string, money: integer, read: boolean, returned: boolean, revision: integer, sent: number, subject: string, to: string, toName: string}]
+- `members?`: [{dead: boolean, entity?: entity id, health: number, healthMax: number, level: integer, name: string, node: string, online: boolean, owner: string, position: [number], power: number, powerMax: number, powerType: string, zone: string}]
+- `message`: string
+- `messages?`: [{channel: string (12 cases), channelName: string, echo: boolean, gameMaster: boolean, id: integer, links: [object], scrambled: boolean, sender: string, senderFaction: string, senderOwner: string, target: string, text: string, time: number}]
+- `mutedUntil?`: number
+- `ok`: boolean
+- `owner`: string
+
+### `mail.state`
+
+**Mailbox**
+
+While playing: a player's mailbox (letters newest first: sender, subject, body, items, money, cod, sent, expires, read, returned). op read, takeItem (mail, index: into the bags; an unpaid cod is paid first and sent to the sender as a letter), takeMoney, delete (an empty letter), return (back to its sender). With `client` (network play: net.start) it is sent as that client's typed request through its networked gameplay services (its player must be `entity`): the tool steps play frames until the server answers (at most 10 s) and returns the server's state; without it the tool acts on the server's world directly. 
+
+Arguments:
+
+- `client?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `index?`: integer
+- `mail?`: string
+- `op?`: string
+
+Result:
+
+- `bank?`: {guild: string, log: [object], money: integer, revision: integer, tabs: [object], withdrawals: object}
+- `channels?`: [{hasPassword: boolean, members: integer, moderators: [string], name: string, online: [string], owner: string}]
+- `chat?`: [string]
+- `failure?`: string
+- `friends?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `group?`: {id: string, leader: string, lootMode: "freeForAll" \| "roundRobin" \| "masterLooter" \| "needBeforeGreed", masterLooter: string, members: [object], raid: boolean, readyCheck?: {answers: object, by: string, expires: number, finished: boolean, id: integer, started: number}, threshold: string (7 cases)}
+- `groupInvite?`: string
+- `guild?`: {id: string, info: string, leader: string, members: [object], motd: string, name: string, permissions: integer, rank: integer, ranks: [object]}
+- `guildInvite?`: string
+- `ignores?`: [{characterClass: string, level: integer, name: string, note: string, online: boolean, owner: string, zone: string}]
+- `mailbox?`: [{body: string, cod: integer, expires: number, from: string, fromName: string, id: string, items: [object], kind: string, money: integer, read: boolean, returned: boolean, revision: integer, sent: number, subject: string, to: string, toName: string}]
+- `members?`: [{dead: boolean, entity?: entity id, health: number, healthMax: number, level: integer, name: string, node: string, online: boolean, owner: string, position: [number], power: number, powerMax: number, powerType: string, zone: string}]
+- `message`: string
+- `messages?`: [{channel: string (12 cases), channelName: string, echo: boolean, gameMaster: boolean, id: integer, links: [object], scrambled: boolean, sender: string, senderFaction: string, senderOwner: string, target: string, text: string, time: number}]
+- `mutedUntil?`: number
+- `ok`: boolean
+- `owner`: string
 
 ## material
 

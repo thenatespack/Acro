@@ -5,6 +5,8 @@ Gameplay building blocks that live in `EngineScene/Gameplay` (components and wor
 interaction are described in [Tools.md](../Tools.md) ("Combat and interaction"); this page covers
 stats, abilities, targeting, threat and combat state, items, loot and vendors, MMO NPC behavior (aggro, leash, spawners, encounters), quests with per-player phasing, the HUD that shows them (HUD bindings) and the keybinds that drive it (Keybinds, at the end).
 
+stats, abilities, targeting, threat and combat state, items, loot and vendors, MMO NPC behavior (aggro, leash, spawners, encounters), quests with per-player phasing, social services (chat, friends, groups, guilds, mail) and the HUD that shows them (HUD bindings, at the end).
+
 **Networked play:** every service below has a server and a client over typed messages, and hosts
 make them all at once: a dedicated server (`DedicatedServer.gameplay`), GameRunner `--connect`,
 the exported/web client (`NetPlayerGame.gameplay`) and editor network play (`net.start`) each
@@ -848,9 +850,12 @@ has `looters`, `personal`, `locked` (instances being rolled for or held for the 
 
 ### Group loot
 
-`LootGroup {id, members (inventory owners), mode, threshold (uncommon), masterLooter}`: a minimal
-group the social item (ACRO_NEEDS 18: invites, leaders, raids) will own; until then the game or
-`loot.group` sets it with `world.setLootGroup` (a member is in one group).
+`LootGroup {id, members (inventory owners), mode, threshold (uncommon), masterLooter}` is the group
+as loot sees it. It is derived from the social group (see "Social services" below: invites, a
+leader who sets the loot mode and threshold, raids): each zone server's `world.social` writes the
+world's `LootGroup` whenever the hub sends a group change, keeping its round-robin turn. A game
+without the social services (or a test) can still set one with `world.setLootGroup` or
+`loot.group` (a member is in one group).
 
 | Mode | Shared items | At or above `threshold` |
 |---|---|---|
@@ -1171,8 +1176,8 @@ and kill credit from `mobs.onDeath` (keeping a hook set before). Each frame it c
 players' collected items, places and escorts. Events: `world.quests.events` (accepted, abandoned,
 progress, ready, failed, turnedIn, offered, flag, refused).
 
-**Groups**: shared kill credit and sharing use the loot code's `LootGroup` until the social item
-(ACRO_NEEDS 18) owns groups.
+**Groups**: shared kill credit and sharing use the world's `LootGroup`, which the social services
+derive from the player's group (see "Social services").
 
 ### Dialogue
 
@@ -1268,6 +1273,250 @@ server-side only: `inventory.give`, `inventory.remove`, `inventory.get`, `quest.
 flag ops, `loot.group`, `loot.state` (roll choices), `target.tab`, `target.click`, `threat.get`,
 `combat.state`, `ability.state`, `ability.log`, and the file tools.
 
+## Social services: chat, friends, groups, guilds, mail (ACRO_NEEDS 18)
+
+Chat channels with ranges, faction languages, ignore lists, rate limits and mutes; friend lists
+with online notices; groups and raids; guilds with ranks, a roster, a message of the day and a
+bank; mail with items, money and cash on delivery; custom channels. Everything is decided on the
+server and persisted in the gameplay stores. Sources: `EngineScene/Gameplay/Social/`
+(`SocialTypes.swift` the data, `SocialHub.swift` the authority, `SocialNode.swift` a zone server's
+side, `SocialItems.swift` mail and the guild bank, `SocialBus.swift` the seam between processes,
+`SocialStore.swift` persistence, `SocialSettings.swift` limits and faction languages),
+`EngineNet/Net/SocialNet.swift`, tools in `EditorCore/EditorSocialCommands.swift`. Tests:
+`SocialTests`, `SocialNetTests`, `SocialToolsTests`, `PostgresSocialStoreTests`.
+
+### Hub, nodes and the bus
+
+Two roles, so the services can span zone servers (item 16):
+
+- The **social hub** (`SocialHub`) is the one owner of presence (who is online on which zone
+  server), chat routing and moderation, friend and ignore lists, groups and raids, guild rosters
+  and ranks, and custom channels. It is the single writer of characters' social records, guilds
+  and channels; groups live in its memory.
+- A **zone node** (`world.social`, a `SocialNode`) hosts the characters playing in one world: it
+  logs them in and out of the hub, sends their requests, keeps what the hub sends back per
+  character (chat log, friends, group, guild, channels, invitations, mute), and does what only the
+  zone server can: say / yell / emote audiences by distance, group frames (`GroupMemberStatus`:
+  health, power, level, position, zone, its entity), the world's `LootGroup`s, and mail and guild
+  bank operations, which move items between an inventory and a stored record in one transaction.
+
+They talk only through a `SocialBus` (`attach(node, receive)`, `detach`, `send(SocialEnvelope)`):
+a node sends `SocialCommand`s to the hub (`socialHubAddress`), the hub answers with
+`SocialDelivery`s (events for a character) to the node hosting each recipient. Envelopes are
+Codable. `InProcessSocialBus` hands them over on the main actor (through JSON by default, as a
+process boundary would, and with an optional `latency` released by `update(time:)`). Item 16
+replaces it with a bus between processes (Postgres LISTEN/NOTIFY or a small broker) with the same
+three calls, the hub in the world service; nothing else changes. Mail and guild bank operations
+don't need the hub: the node commits them against the shared store (revision checks make two zone
+servers taking the same letter conflict) and tells the hub, which notifies the other characters.
+
+```swift
+// One server (what NetGameplayServer does by default): a hub of its own on an in-process bus.
+world.social.startLocalHub(id: "zone")
+world.social.login(player)                                     // its Inventory.owner is the character; its Name the name
+world.social.chat(.say, "Well met!", from: "character-42")
+world.social.request(.groupInvite, as: "character-42", target: "Ilsa")
+world.social.perform(.guildCreate, as: "character-42", text: "Ember Knights")   // the result when the hub answered at once
+world.social.sendMail(from: player, to: "Ilsa", subject: "Pelts", items: [TradeItem(.bag(0, 1))], money: 50, cod: 0)
+
+// Several zone servers in one process (now) or across processes (item 16): one hub, one bus.
+let bus = InProcessSocialBus(latency: 0.005)
+let hub = SocialHub(bus: bus, store: store)
+zoneA.social.connect(bus: bus, id: "zone-a")
+zoneB.social.connect(bus: bus, id: "zone-b")
+```
+
+Call `world.social.update()` each tick (`NetSocialServer` does): it logs out characters whose
+entities are gone, sends presence changes (zone, level) and group frames (every
+`memberStatusInterval`, 0.25 s, only changes go on), and runs a local hub's timers (invitation and
+ready check timeouts, the mail sweep).
+
+### Chat
+
+`ChatChannel`: `say` (within `sayRange` 30 m of the speaker on its zone server), `yell` (150 m),
+`emote` (30 m: "Doug waves."), `whisper` (a character by name, on any zone server), `party` (the
+group; a raid's whole raid), `raid`, `guild` and `officer` (by rank permission), `zone` (everyone
+online in the speaker's zone), `trade` (the same, minus those who left it: `leaveTrade` /
+`joinTrade`), `custom` (a joined channel) and `system` (server notices; nobody may send one).
+
+A line is a `ChatMessage`, the model the chat UI (item 28) renders: `id` (the hub's sequence),
+`channel`, `channelName` (custom channel, guild or zone), `sender` and `senderOwner`,
+`senderFaction`, `target` (a whisper's recipient on the sender's `echo` copy), `text`, `time`
+(server wall clock), `links` (`ChatLink {kind, id, text, data}`, opaque to the server apart from
+sizes: at most 8), `scrambled`, `echo`, `gameMaster`; `plainText` formats it ("[Party] Doug: hi").
+
+The hub checks, in order: a mute (`mutedUntil` on the character's record, by a game master or the
+spam filter), control characters (become spaces), empty and too long lines (255 characters), links,
+the rate limit (a token bucket: `chatPerSecond` 2, `chatBurst` 8), repeats (the same line on the
+same channel within `repeatWindow` 3 s is `spam`); refusals for rate, spam and length count as
+strikes, and `autoMuteAfter` (12) within a minute mutes for `autoMuteSeconds` (60). Game masters
+(`SocialPresence.gameMaster`, `world.social.isGameMaster`, `hub.isGameMaster`) skip the limits and
+may `mute` / `unmute` others; `world.social.mute(name, seconds:)` mutes as the server itself.
+Recipients who ignore the speaker are dropped on the server (never sent), a whisper to one is
+refused (`ignored`), and so are its group and guild invitations.
+
+**Faction languages:** `hub.understands(listener, speaker)` (the default wiring sets it from the
+world's faction table: friendly factions understand each other; without a table, the same faction
+or none). Say and yell reach listeners who don't understand as deterministic gibberish of the same
+shape (`SocialLanguage.scramble`: each word maps by a hash of word and language to syllables, so
+the same words always read the same, case and punctuation kept, links dropped), emotes as "makes
+some strange gestures."; whispers between factions are refused (`notAllowed`); game masters are
+understood by everyone.
+
+### Friends and ignores
+
+`addFriend` (name, note), `removeFriend`, `friendNote`, `addIgnore`, `removeIgnore`, by character
+name, online or stored (the hub's directory: every character's social record, indexed by its
+lowercased name). Up to `maxFriends` (100) and `maxIgnores` (50). The lists come back as
+`FriendView`s (name, note, online, level, class, zone); friends get "Ilsa has come online." /
+"… gone offline." and a fresh list.
+
+### Groups and raids
+
+`groupInvite` (the leader, or a raid assistant; refused when the target is in a group, ignores
+the inviter or the group is full), `groupAccept` (a new group of two, or a seat in the inviter's),
+`groupDecline`, `groupLeave`, `groupKick`, `groupPromote` (a new leader), `groupAssistant` (raids),
+`groupConvertToRaid`, `groupMove` (a raid subgroup 1-`raidGroups`; a full one swaps), `groupLootMode`
+(text: the `LootMode`, value: the threshold's quality rank + 1, target: the master looter),
+`groupReadyCheck` and `groupReadyAnswer` (flag). A party holds `partySize` (5), a raid
+`raidGroups` × `partySize` (8 × 5). Invitations last 60 s, ready checks 30 s; when everyone
+answered, or time ran out, every member gets "Everyone is ready." or "Not ready: …" and the last
+group update carries the finished check. A leader who logs out hands the lead to the next online
+member; members who log out stay in the group, offline; the group ends when its last online member
+leaves.
+
+A `SocialGroup` (id, leader, members with subgroup, assistant and online state, raid, loot mode,
+threshold, master looter, ready check) reaches every member; each zone node turns it into the
+world's `LootGroup` (`group.lootGroup(nextRoundRobin:)`), so loot rolls, money shares, round robin,
+master looting and quest group credit follow the leader's settings. Group frames: each node sends
+its grouped characters' `GroupMemberStatus` to the hub, which forwards changed ones to the group;
+`world.social.groupView(for:)` and the HUD's party and raid frames read them, and
+`world.social.groupEntities(of:)` is what feeds interest management (below).
+
+### Guilds
+
+`guildCreate` (text: the name, 3-24 letters, spaces, ' and -; unique, case-insensitively, in the
+store), `guildInvite`, `guildAccept` (joins at the lowest rank), `guildDecline`, `guildLeave` (the
+guild master can't, except as the last member), `guildKick`, `guildPromote` / `guildDemote` (one
+rank; only members below the actor's rank, and promotion only to ranks below it, except by the
+guild master), `guildSetLeader`, `guildMotd` and `guildInfo` (255 characters), `guildNote` (a
+member's own, or anyone's with `editPublicNote`) and `guildOfficerNote`, `guildSetRank` (value:
+the rank index, rank: a `GuildRank`), `guildAddRank`, `guildRemoveRank` (the lowest, when nobody
+holds it), `guildDisband` (the guild master; the bank must be empty).
+
+Ranks (`GuildRank {name, permissions, tabWithdrawalsPerDay, moneyPerDay}`, index 0 the guild
+master's; defaults Guild Master, Officer, Veteran, Member, Initiate; up to 10) carry
+`GuildPermissions`: guildChatListen, guildChatSpeak, officerChatListen, officerChatSpeak, invite,
+remove, promote, demote, setMotd, editPublicNote, viewOfficerNote, editOfficerNote, bankDeposit,
+bankWithdrawItems, bankWithdrawMoney, editRanks. Members get a `GuildView`: the roster (rank,
+online, level, class, zone, notes; officer notes only with viewOfficerNote; last online), the
+ranks, the message of the day, their own rank and permissions; it is sent again when anything in
+it changes, and the message of the day comes as a system line at login.
+
+**Guild bank** (`GuildBank`: tabs of 28 slots, money, each member's withdrawals today, a log of the
+last 200 actions; its own record, so roster edits on the hub and deposits on a zone server don't
+conflict): `world.social.depositToGuildBank(from: location, expect:, tab:, slot:, by:)` (a whole
+unbound bag stack; into the slot, the first free one, or onto a stack of the same item that has
+room), `withdrawFromGuildBank(tab:slot:count:expect:by:)` (within the rank's stacks a day for that
+tab; the guild master is unlimited; part of a stack gets a new instance id) and
+`moveGuildMoney(_:by:)` (positive deposits, negative withdraws within `moneyPerDay`). Each is one
+`commitInventory` with the bank record in the same transaction; another zone server's change in
+between makes it fail (`bankBusy`) instead of overwriting. Permissions are those the hub last sent
+the node (`world.social.guilds[owner]`).
+
+### Mail
+
+`world.social.sendMail(from:to:subject:body:items:money:cod:)`: to a character by name (online or
+not, any zone server), up to 12 whole unbound bag stacks, money, and a cash-on-delivery price (with
+items); postage is 30 plus 30 per item. The items and money leave the inventory in the same
+transaction that stores the letter (`Mail`, one record per letter, indexed by recipient), and the
+recipient hears `mailArrived` wherever it is. `mailbox(of:)`, `readMail`, `takeMailItem(_:index:by:)`
+(into the bags; an unpaid COD is paid first and sent to the sender as a "codPayment" letter, all in
+one transaction), `takeMailMoney` (refused while the COD is unpaid), `deleteMail` (empty letters),
+`returnMail`. Letters expire after `mailLifetime` (30 days): the hub's sweep sends a player's
+letter back to its sender (`returned`), and deletes a returned letter, a COD payment or an empty
+one (what a deleted letter held is gone: `hub.stats.mailItemsDestroyed`). A full mailbox (100)
+refuses new letters.
+
+### Custom channels
+
+`channelJoin` (target: the name, 2-31 letters, digits, - and _, not a reserved one such as "say" or
+"general"; text: the password; joining one that doesn't exist creates it, the joiner owning it),
+`channelLeave` (the owner's leaving hands it to a moderator or member; the last one deletes it),
+`channelPassword`, `channelModerator` / `channelUnmoderator` / `channelOwner` (the owner),
+`channelKick`, `channelBan`, `channelUnban` (owner or moderators). Channels and their members are
+stored, so joined channels come back at login. Members get `ChannelView`s (owner, moderators,
+online members, whether it has a password). Passwords are stored salted and hashed (not a
+password-grade hash: they keep strangers out of a room, they aren't account secrets).
+
+### Persistence
+
+Social records are keyed JSON with a revision and a search index (`SocialRecord`;
+`SocialStore`: `loadSocial`, `findSocial(kind:index:)`, `expiredSocial(kind:before:limit:)`,
+`commitSocial`): `social.character` (friends, ignores, channels, mute, guild; indexed by name),
+`social.guild` (indexed by name: unique), `social.guildBank`, `social.mail` (indexed by recipient,
+with an expiry), `social.channel`. A commit is all or nothing; a record that moved on from the
+revision its writer read, or a unique name already taken, refuses it. `GameplayTransaction.social`
+puts them in the same transaction as inventories:
+
+- `MemoryGameStore` and `PostgresGameStore` (EngineDB migration 2: `acro_social`, with a unique
+  name index and the letters' and banks' items in `acro_item_instances` under "social.mail/<id>" or
+  "social.guildBank/<guild>", so an instance can't be in a letter and an inventory at once) are
+  social stores too, so mail and bank operations are one transaction with the inventory;
+- `SaveGameSocialStore(saves:slot:)` (a dedicated server's `<slot>.social`) commits on its own:
+  items leaving an inventory are committed there first, items entering one are taken out of the
+  record first, and a failed second commit puts the first back (a crash in between can lose an
+  item, never duplicate it);
+- `MemorySocialStore` for tests and hubs without persistence.
+
+`world.social.store` is the node's (default: the inventory store when it is a `SocialStore`);
+`NetGameplayStores.social` / `GameplayStores.social` set it on servers.
+
+### Networking
+
+`NetSocialServer` (a `NetGameplayServer` service, `.social`, on by default; rate limit 10 requests a
+second) logs each verified client's player in (name: the connect token's character name, else
+its `Name`) and out, and handles `ChatSend {request, channel, target, text, links}`,
+`SocialRequest {request, op, target, text, value, flag, rank}` (every `SocialOp` a client may
+send), `MailRequest {request, op (list, send, read, takeItem, takeMoney, delete, returnToSender),
+mail, to, subject, body, items: [MailAttachment], money, cod, index}` and `GuildBankRequest
+{request, op (open, close, deposit, withdraw, money), tab, slot, location, expect, count, money}`.
+Request numbers must increase (a replay is refused as `duplicateRequest`); each gets a
+`SocialReply {request, accepted, failure, message}` once the hub (or the node) answered. What the hub
+sends a character goes to its client as a `SocialUpdate {owner, node, events}` (in order, sent as
+soon as the bus delivers it), the mailbox as `MailboxUpdate` (after mail requests, and when a
+letter arrives while it looks) and an open bank as `GuildBankWindow` (refreshed when anyone changes
+it). Each client's group members on this server are put in `NetServer.relevantTo[client]`, so they
+stay replicated at any distance.
+
+`NetSocialClient` (`NetGameplayClient.social`) sends (`say`, `whisper`, `request`, `sendMail`,
+`mail`, `bank`) and keeps `chat` (the last 500 lines), `friends`, `ignores`, `group`, `statuses`,
+`guild`, `channels`, `groupInvite`, `guildInvite`, `mutedUntil`, `mailbox`, `unreadMail`,
+`newMail`, `bank`, `replies`; it also applies the events to the client world's `world.social`, so
+the HUD's party and raid frames work there.
+
+`SocialNetTests`: three clients at 50 ms latency with relevance at 50 m: say reaches the player 10
+m away and not the one 200 m away, a whisper does; a group of three is invited and accepted over the
+network, the 200 m member enters the leader's relevance through `relevantTo` and shows on its HUD
+party frames with its health, the loot mode reaches the server's `LootGroup`, a ready check
+completes; mail with a pelt and money is taken into the recipient's inventory mirror; a guild's
+chat and bank work through `GuildBankRequest`s. Then **two zone servers in one process** share a hub
+on an `InProcessSocialBus` with 5 ms per hop: 20 whispers between a player on each, with 30 ms
+links each way, 20 Hz server ticks and 60 Hz client frames, arrive in 135 ms on average, 150 ms at
+worst (the ticks are most of it: a server reads requests and sends replies once per tick); the
+routing itself (node → JSON → hub → JSON → node) takes about 60-90 µs. A group across the two
+servers shows the other server's member on the HUD from its frames, guild chat crosses, and a
+sword mailed on zone A is taken on zone B with its instance id.
+
+### Tools
+
+`chat.send` (a line on a channel as a player), `chat.log` (the lines it got), `chat.mute`,
+`chat.channel` (join, leave, password, moderators, kick, ban), `chat.friends` (friends and ignores),
+`group.state`, `guild.state`, `guild.bank`, `mail.send` and `mail.state` (list, read, take, delete,
+return). In play mode they act as the player through `world.social` (a hub of the world's own when
+there is no network play); with `client: N` in network play they send that client's typed request
+and wait for the reply, and playtests record them as tool steps. See [MCPTools.md](MCPTools.md).
+
 ## HUD bindings (ACRO_NEEDS 27)
 
 The MMO HUD widgets of `.ui` layouts (action bars, unit frames, cast bars, auras, bags, lists,
@@ -1295,6 +1544,9 @@ It writes only the keys the attached layouts read (a layout without nameplates c
 | `player`, `target`, `targetTarget`, `focus`, `pet` | A unit (below); `{exists: false}` when there is none | `world.target(of:)`, `targetOfTarget(of:)`, `focusTarget(of:)`, `pets(of:)` |
 | `party`, `raid`, `inParty`, `inRaid` | The other group members (up to 4) / everyone (over 5 members is a raid) | The player's `LootGroup` (`world.lootGroup(of:)`; the social item 18 will own groups) |
 | `actionBar1` … `actionBar5` | 12 slots each: `{ability \| item, name, icon, keybind, cooldown, cooldownDuration, gcd, gcdDuration, charges, maxCharges, count, usable, inRange, enoughResource, active, tooltip}` | `cooldownRemaining`, `CasterTimers.cooldownDurations` / `gcd` / `gcdDurations`, `charges(of:for:)`, `castFailure` (the tints) |
+
+| `party`, `raid`, `inParty`, `inRaid` | The other group members (up to 4) / every member by subgroup (a raid), each a unit plus `online`, `subgroup`, `leader`, `assistant`, `zone` | The player's social group (`world.social.groupView(for:)`: on a client the `NetSocialClient` mirror): a member this world has (replicated, or on this server) is its entity's unit, one elsewhere (another zone server, out of relevance) comes from the frames its server sends (`GroupMemberStatus`: health, power, level, dead). Without one, the `LootGroup` |
+| `actionBar1` … `actionBar5` | 12 slots each: `{ability \| item, name, icon, cooldown, cooldownDuration, gcd, gcdDuration, charges, maxCharges, count, usable, inRange, enoughResource, active, tooltip}` | `cooldownRemaining`, `CasterTimers.cooldownDurations` / `gcd` / `gcdDurations`, `charges(of:for:)`, `castFailure` (the tints) |
 | `spellbook` | `{ability, name, icon, rank, rankText, tooltip}` | The player's `Caster.abilities` |
 | `bags`, `equipment`, `money`, `moneyText` | Cells `{location ("0:3" or "mainHand"), slot, item, name, icon, quality, count, equippable, empty, tooltip}` | The player's `Inventory` (the client's mirror) and the item definitions |
 | `stats` | `{stat, name, value}` | `Attributes.values`, `statBreakdown` display names |

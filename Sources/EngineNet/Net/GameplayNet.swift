@@ -34,11 +34,14 @@ public struct NetGameplayServices: OptionSet, Sendable, Hashable, Codable {
     public static let loot = NetGameplayServices(rawValue: 1 << 3)
     public static let vendors = NetGameplayServices(rawValue: 1 << 4)
     public static let quests = NetGameplayServices(rawValue: 1 << 5)
-    public static let all: NetGameplayServices = [.abilities, .targeting, .inventory, .loot, .vendors, .quests]
+    /// Chat, friends, groups, guilds, channels, mail (ACRO_NEEDS 18).
+    public static let social = NetGameplayServices(rawValue: 1 << 6)
+    public static let all: NetGameplayServices = [.abilities, .targeting, .inventory, .loot, .vendors, .quests, .social]
 
-    /// The services by name ("abilities", "targeting", "inventory", "loot", "vendors", "quests").
+    /// The services by name ("abilities", "targeting", "inventory", "loot", "vendors", "quests", "social").
     public static let names: [(String, NetGameplayServices)] = [
         ("abilities", .abilities), ("targeting", .targeting), ("inventory", .inventory), ("loot", .loot), ("vendors", .vendors), ("quests", .quests),
+        ("social", .social),
     ]
 
     /// The names of the services in this set.
@@ -58,22 +61,29 @@ public struct NetPlayerAssignment: NetMessage, Equatable {
 public struct NetGameplayStores {
     public var inventory: (any InventoryStore)?
     public var quests: (any QuestStore)?
+    /// Mail, guild banks, guilds, friends, channels (nil: the inventory store when it is a
+    /// `SocialStore`, so mail and bank items move in one transaction, else memory).
+    public var social: (any SocialStore)?
 
-    public init(inventory: (any InventoryStore)? = nil, quests: (any QuestStore)? = nil) {
+    public init(inventory: (any InventoryStore)? = nil, quests: (any QuestStore)? = nil, social: (any SocialStore)? = nil) {
         self.inventory = inventory
         self.quests = quests
+        self.social = social
     }
 
-    /// Fresh in-memory stores (a server without persistence, editor network play, tests).
+    /// Fresh in-memory stores (a server without persistence, editor network play, tests): one
+    /// `MemoryGameStore` for all of them, with transactions.
     public static func memory() -> NetGameplayStores {
-        NetGameplayStores(inventory: MemoryInventoryStore(), quests: MemoryQuestStore())
+        let store = MemoryGameStore()
+        return NetGameplayStores(inventory: store, quests: store, social: store)
     }
 
     /// Stores in save game slots `<slot>.inventories` and `<slot>.quests` of `saves` (a dedicated
     /// server's `--save-slot`, under its user data folder). Throws for a damaged slot.
     public static func saveGames(_ saves: SaveGames, slot: String) throws -> NetGameplayStores {
         NetGameplayStores(inventory: try SaveGameInventoryStore(saves: saves, slot: "\(slot).inventories"),
-                          quests: try SaveGameQuestStore(saves: saves, slot: "\(slot).quests"))
+                          quests: try SaveGameQuestStore(saves: saves, slot: "\(slot).quests"),
+                          social: try SaveGameSocialStore(saves: saves, slot: "\(slot).social"))
     }
 }
 
@@ -85,6 +95,8 @@ public struct NetGameplayRateLimits: Sendable, Equatable {
     public var loot = NetRateLimit(perSecond: 20, burst: 40)
     public var vendors = NetRateLimit(perSecond: 20, burst: 40)
     public var quests = NetRateLimit(perSecond: 10, burst: 20)
+    /// Network requests per second (chat has the hub's own limit on top: `SocialSettings.chatPerSecond`).
+    public var social = NetRateLimit(perSecond: 10, burst: 20)
     public init() {}
 
     /// No limits (tests, editor network play).
@@ -96,6 +108,7 @@ public struct NetGameplayRateLimits: Sendable, Equatable {
         limits.loot = .unlimited
         limits.vendors = .unlimited
         limits.quests = .unlimited
+        limits.social = .unlimited
         return limits
     }
 }
@@ -114,6 +127,14 @@ public final class NetGameplayServer {
         /// are save game slots under `--save-slot`, else memory).
         public var inventoryStore: (any InventoryStore)?
         public var questStore: (any QuestStore)?
+        public var socialStore: (any SocialStore)?
+        /// The social bus to join (another server's hub on it owns the social state: several zone
+        /// servers in one process now, across processes with item 16). Nil: this server makes its
+        /// own hub on an in-process bus.
+        public var socialBus: (any SocialBus)?
+        /// This server's address on the social bus.
+        public var socialNode = "zone"
+        public var socialSettings = SocialSettings()
         /// Give each player entity (a dedicated server's `--avatars` characters) the components
         /// the services need when it lacks them: `Inventory` (owner from the connection),
         /// `Attributes`, `Caster`, `Target` and `Health` (team "players").
@@ -136,6 +157,9 @@ public final class NetGameplayServer {
     public let loot: NetLootServer?
     public let vendors: NetVendorServer?
     public let quests: NetQuestServer?
+    public let social: NetSocialServer?
+    /// The social hub this server made (nil when it joined another's bus, or runs no social service).
+    public var socialHub: SocialHub? { social == nil ? nil : world.social.hub }
     /// The services running.
     public var services: NetGameplayServices { configuration.services }
 
@@ -160,6 +184,25 @@ public final class NetGameplayServer {
         loot = services.contains(.loot) ? NetLootServer(messages: messages, world: world, inventory: inventory, rateLimit: limits.loot) : nil
         vendors = services.contains(.vendors) ? NetVendorServer(messages: messages, world: world, inventory: inventory, rateLimit: limits.vendors) : nil
         quests = services.contains(.quests) ? NetQuestServer(messages: messages, world: world, inventory: inventory, rateLimit: limits.quests) : nil
+        if services.contains(.social) {
+            let node = world.social
+            node.settings = configuration.socialSettings
+            if let store = configuration.socialStore ?? stores.social { node.store = store }
+            if let bus = configuration.socialBus {
+                node.connect(bus: bus, id: configuration.socialNode)
+            } else {
+                let hub = node.startLocalHub(id: configuration.socialNode)
+                hub.understands = Self.languageRule(world)
+            }
+            let server = NetSocialServer(messages: messages, world: world, inventory: inventory, rateLimit: limits.social)
+            // A connect token from the account service names the character.
+            server.characterName = { [unowned messages] client in
+                messages.server.connectToken(of: client).flatMap { NetTokenIdentity(userData: $0.userData)?.characterName }
+            }
+            social = server
+        } else {
+            social = nil
+        }
         configuration.didCreate?(self)
     }
 
@@ -174,6 +217,17 @@ public final class NetGameplayServer {
         loot?.update()
         vendors?.update()
         quests?.update()
+        social?.update()
+    }
+
+    /// Faction languages from the world's faction table: friendly factions understand each other
+    /// (`SocialHub.understands`); without a table, the same faction (or none) does.
+    public static func languageRule(_ world: World) -> (String, String) -> Bool {
+        { [weak world] listener, speaker in
+            if listener == speaker || listener.isEmpty || speaker.isEmpty { return true }
+            guard let table = world?.targeting.factionTable(), let reaction = table.reaction(listener, speaker) else { return false }
+            return reaction == .friendly
+        }
     }
 
     /// Tells each verified client its player entity when it changed (or it just connected).
@@ -213,6 +267,7 @@ public final class NetGameplayServer {
     public func playerLeft(_ player: Entity?) {
         guard let player, let owner = world.get(Inventory.self, for: player)?.owner, !owner.isEmpty else { return }
         world.quests.unload(owner)
+        world.social.logout(owner)
     }
 
     /// The owner name a connection's player gets: `player-<token client id>` with a connect
@@ -257,6 +312,7 @@ public final class NetGameplayClient {
     public let loot: NetLootClient?
     public let vendors: NetVendorClient?
     public let quests: NetQuestClient?
+    public let social: NetSocialClient?
 
     /// The player entity the server assigned (nil: none yet).
     public private(set) var playerID: EntityID?
@@ -278,6 +334,7 @@ public final class NetGameplayClient {
         loot = services.contains(.loot) ? NetLootClient(messages: messages, world: world) : nil
         vendors = services.contains(.vendors) ? NetVendorClient(messages: messages, world: world) : nil
         quests = services.contains(.quests) ? NetQuestClient(messages: messages, world: world) : nil
+        social = services.contains(.social) ? NetSocialClient(messages: messages, world: world) : nil
         messages.on(NetPlayerAssignment.self) { [unowned self] assignment in
             playerID = assignment.entity
             resolvePlayer()

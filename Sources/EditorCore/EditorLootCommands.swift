@@ -515,7 +515,7 @@ public enum LootGroupCommand: EditorCommand {
 
     public static let id: CommandID = "loot.group"
     public static let title = "Set Loot Group"
-    public static let doc = "While playing: makes a loot group (members are Inventory owners; a member leaves any other group), its mode (freeForAll, roundRobin, masterLooter, needBeforeGreed) and quality threshold, or removes it with empty `members`. Groups proper are ACRO_NEEDS 18; this is the minimal LootGroup they will own. Returns loot.state."
+    public static let doc = "While playing: makes a loot group (members are Inventory owners; a member leaves any other group), its mode (freeForAll, roundRobin, masterLooter, needBeforeGreed) and quality threshold, or removes it with empty `members`. Social groups (group.state, ACRO_NEEDS 18) set their members' LootGroup themselves; this sets one by hand (tests, games without the social services). Returns loot.state."
     public static func isAvailable(in session: EditorSession) -> Bool { session.isPlaying }
     public static func unavailableReason(in session: EditorSession) -> String? { session.isPlaying ? nil : "Loot groups live in play mode (play.start first)" }
     public static func run(_ arguments: Arguments, in session: EditorSession) throws -> LootStateResult {
