@@ -9,7 +9,7 @@ import Foundation
 // as they come (drained each frame by `poll`), and the command finishes with the output path.
 
 public enum EditorBuildCommands {
-    public static let all: [any EditorCommand.Type] = [GameBuildCommand.self]
+    public static let all: [any EditorCommand.Type] = [GameBuildCommand.self, GameBuildServerCommand.self]
 }
 
 /// `game.build`'s result.
@@ -23,6 +23,76 @@ public struct GameBuildResult: Codable, Equatable, Sendable {
     public var buildSeconds: Double?
     public var totalSeconds: Double
     public var summary: String
+    /// `game.buildServer`: each architecture's server folder (the fields above are the first's).
+    public var servers: [GameServerBuildOutput]?
+    /// `game.buildServer`: problems worth knowing before the server runs (what replicates,
+    /// what characters stand on, whether game code is linked).
+    public var warnings: [String]?
+}
+
+/// One architecture of a `game.buildServer` export.
+public struct GameServerBuildOutput: Codable, Equatable, Sendable {
+    public var architecture: BuildArchitecture
+    /// The server folder (`<Name>Server/`: executable, pack, run.sh, README.txt, Dockerfile on Linux).
+    public var outputPath: String
+    public var executablePath: String
+    public var executableBytes: Int
+    /// The Docker image built from it (`image: true`), e.g. "samplegame-server:arm64".
+    public var image: String?
+}
+
+public enum GameBuildServerCommand: EditorDeferredCommand {
+    public struct Arguments: Codable, Equatable, Sendable {
+        /// `x86_64`, `arm64`, or both (in that order). Default: this machine's architecture.
+        public var architectures: [BuildArchitecture]?
+        /// `linux` (the default) or `macos` (a server to test on this Mac).
+        public var platform: CookPlatform?
+        /// `release` (the default) or `debug`.
+        public var configuration: BuildConfiguration?
+        /// Scenes to cook, the start scene first. Default: Project.json's `build.scenes`, else the open scene's file.
+        public var scenes: [String]?
+        /// The folder the per-architecture folders go in, relative to the project folder. Default: `build.output` or `Build`.
+        public var output: String?
+        /// Also build each Linux folder's Docker image (`<name>-server:<amd64|arm64>`).
+        public var image: Bool?
+
+        public init(architectures: [BuildArchitecture]? = nil, platform: CookPlatform? = nil, configuration: BuildConfiguration? = nil,
+                    scenes: [String]? = nil, output: String? = nil, image: Bool? = nil) {
+            self.architectures = architectures
+            self.platform = platform
+            self.configuration = configuration
+            self.scenes = scenes
+            self.output = output
+            self.image = image
+        }
+    }
+
+    public typealias Result = GameBuildResult
+
+    public static let id: CommandID = "game.buildServer"
+    public static let title = "Build Server"
+    public static let doc = """
+        Exports the project's dedicated server (docs/Server.md): the game module and Engine built headless (no window, GPU, \
+        audio, Vulkan or X11: runs on a GPU-less Linux machine), linked into one executable that loads the cooked start \
+        scene with the module's systems and serves it over UDP at a fixed tick (20 Hz by default), with GET /healthz, JSON \
+        logs and a graceful shutdown on SIGTERM. One folder per architecture, <output>/<platform>-<arch>[-debug]-server/<Name>Server/, \
+        with the executable, the pack (textures as imported: the server never samples them), run.sh, README.txt and, for \
+        Linux, a Dockerfile; `image: true` also runs docker build (tag <name>-server:<amd64|arm64>). Linux is built in a \
+        Docker container unless this is a Linux machine of that architecture (Docker must be running; the first build \
+        compiles Engine: many minutes, more for the emulated architecture). `architectures` defaults to this machine's; \
+        pass ["x86_64", "arm64"] for both. Runs in the background; progress goes to the console. Returns each folder, the \
+        pack's contents and `warnings` (scenes with nothing marked Replicated send every entity; scenes without colliders \
+        leave --avatars characters floating; a project without game code runs only the engine's play systems).
+        """
+    public static func isAvailable(in session: EditorSession) -> Bool {
+        unavailableReason(in: session) == nil
+    }
+    public static func unavailableReason(in session: EditorSession) -> String? {
+        GameBuildCommand.unavailableReason(in: session)
+    }
+    public static func start(_ arguments: Arguments, in session: EditorSession) throws -> CommandFuture<GameBuildResult> {
+        try session.gameExport.startServer(arguments)
+    }
 }
 
 public enum GameBuildCommand: EditorDeferredCommand {
@@ -189,6 +259,70 @@ public final class EditorGameExport {
                                        executablePath: report.executablePath, buildSeconds: report.buildSeconds,
                                        totalSeconds: report.totalSeconds, summary: report.summary)
             }
+        }
+        return future
+    }
+
+    func startServer(_ arguments: GameBuildServerCommand.Arguments) throws -> CommandFuture<GameBuildResult> {
+        guard let assets = session.assets, let project = session.project else { throw CommandError.failed("No project is open") }
+        var request = GameServerExportRequest()
+        request.platform = arguments.platform ?? .linux
+        request.architectures = arguments.architectures.map { Array(Set($0)).sorted { $0.rawValue > $1.rawValue } } ?? [.current]
+        if request.architectures.isEmpty { request.architectures = [.current] }
+        request.configuration = arguments.configuration ?? .release
+        request.image = arguments.image ?? false
+        var scenes = arguments.scenes ?? project.settings.build?.scenes ?? []
+        if scenes.isEmpty, let url = session.document.url { scenes = [project.assetPath(for: url) ?? url.path] }
+        request.scenes = scenes.isEmpty ? nil : scenes
+        request.output = arguments.output.map { URL(fileURLWithPath: $0, relativeTo: project.root).standardizedFileURL }
+        let game = session.gameModule.settings
+        var prepared: [(BuildArchitecture, GameExporter)] = []
+        for architecture in request.architectures {
+            if let reason = GameServerExport.unbuildableReason(platform: request.platform, architecture: architecture) {
+                throw CommandError.failed(reason)
+            }
+            let options = try GameServerExport.options(for: project, request: request, architecture: architecture, game: game,
+                                                       gameBase: game != nil ? session.gameModule.baseURL : nil)
+            guard session.checkFileAccess(options.output, GameBuildServerCommand.title) else {
+                throw CommandError.failed("The output is outside the project folder")
+            }
+            assets.waitForAll()
+            prepared.append((architecture, try GameExporter.prepare(database: assets, options: options)))
+        }
+        let sceneOnly = prepared.first?.1.options.sceneOnly ?? false
+        let warnings = GameServerExport.warnings(scenes: GameServerExport.sceneFiles(for: project, scenes: request.scenes), sceneOnly: sceneOnly)
+        for warning in warnings { session.log.warning("Build Server: \(warning)") }
+        session.log.info("Build Server: exporting \(prepared.first?.1.options.name ?? "the server") for \(request.platform.rawValue) "
+                         + prepared.map(\.0.rawValue).joined(separator: ", "))
+        let start = Date()
+        let future = CommandFuture<GameBuildResult>()
+        let job = ExportJob()
+        let image = request.image && request.platform == .linux
+        let exporters = prepared
+        run(job, future: future) { progress in
+            var outputs: [GameServerBuildOutput] = []
+            var first: GameExportReport?
+            for (architecture, exporter) in exporters {
+                let report = try exporter.run(progress: progress)
+                first = first ?? report
+                var output = GameServerBuildOutput(architecture: architecture, outputPath: report.outputPath, executablePath: report.executablePath,
+                                                   executableBytes: report.executableBytes)
+                if image {
+                    let tag = GameServerExport.imageTag(name: exporter.options.name, architecture: architecture)
+                    progress("Building the Docker image \(tag)")
+                    let built = GameServerExport.buildImage(folder: URL(fileURLWithPath: report.outputPath), tag: tag, architecture: architecture)
+                    guard built.succeeded else { throw CommandError.failed("docker build failed: \(built.output.suffix(2000))") }
+                    output.image = tag
+                }
+                outputs.append(output)
+            }
+            guard let first else { throw CommandError.failed("Nothing was built") }
+            let summary = outputs.map { "\($0.architecture.rawValue): \($0.outputPath)\($0.image.map { " (image \($0))" } ?? "")" }.joined(separator: "; ")
+            var result = GameBuildResult(outputPath: first.outputPath, packPath: first.packPath, cook: first.cook, executablePath: first.executablePath,
+                                         buildSeconds: first.buildSeconds, totalSeconds: Date().timeIntervalSince(start), summary: summary)
+            result.servers = outputs
+            result.warnings = warnings
+            return result
         }
         return future
     }

@@ -10,7 +10,7 @@ let usage = """
     Usage: Editor [scene.json] [--project <folder>] [--launcher] [--game <target | module.dylib>] [--game-watch | --no-game-watch]
                   [--backend metal|vulkan] [--mcp [--mcp-new-editor]] [--headless] [--mcp-port <port>] [--mcp-http | --no-mcp-http] [--mcp-read-only]
            Editor --mcp-tool-docs
-           Editor --cook <project> [...] | --build-game <project> [...]   (see Editor --cook --help)
+           Editor --cook <project> [...] | --build-game <project> [...] | --build-server <project> [...]   (see Editor --cook --help)
 
     Opens the scene file, or starts with a new scene; --project opens a project (Project.json,
     Assets/, Library/) and imports its assets. Without either the editor starts on the launcher

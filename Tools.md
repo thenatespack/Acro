@@ -1975,8 +1975,9 @@ to one / a set, `broadcast`, `update(time:)`, `players`, `stats`, `onProblem`),
 `NetMessageRejected`, `NetCompactEncoder` / `NetCompactDecoder`. See docs/Networking.md, "Typed
 gameplay messages". Tests: `NetMessagesTests` (round trip, 48 KB chunked under loss, version
 mismatch, rate limit, 100k-frame fuzz).
-Not done: no game module ABI hook, so `GameRunner --server` and editor network play don't set up
-message handlers for a module (needs the headless-server work); no Visual Script nodes; no
+Since item 1 (dedicated server): game modules register handlers with `GameModule.netMessages`
+(ABI 1.6), used by `GameRunner --server`, exported servers and GameRunner clients.
+Not done: editor network play doesn't set up message handlers for a module; no Visual Script nodes; no
 auto-registration scan (one line per type); one reliable channel, so a large chunked message
 holds up later ones and throughput is about one 1000-byte frame per update; no unreliable typed
 messages or payload compression; the protocol version is a single number the game must bump (no
@@ -2051,6 +2052,32 @@ server's value only); no Visual Script nodes or UI widget bindings for stats and
 inspector editor for the `base` / `resistanceStats` dictionaries beyond existing keys (scene files
 and `attributes.set` can add them); stat values are `Float`; no playtest covers it (agents use
 the `attributes.*` tools while playing).
+
+### Dedicated server (`DedicatedServer`, `game.buildServer`, ACRO_NEEDS item 1)
+
+Not a content builder (no asset or editor tab: a server is an export of the game). Code and tools:
+`GraphicsBackend.null` (`NullRenderDevice`, `HeadlessWindow`), `ENGINE_HEADLESS=1` builds without
+Vulkan / GLFW / X11, `DedicatedServer` + `DedicatedServerOptions` (fixed tick, default 20 Hz;
+`GET /healthz`; JSON logs; graceful SIGTERM / SIGINT shutdown; save slot; avatars; the module's
+typed messages through `GameModule.netMessages`, ABI 1.6), `GameServer.main` (the exported
+server), `GameRunner --server` with the same flags and `--connect … --headless --bot` test
+clients. MCP `game.buildServer` and `Editor --build-server` export it for Linux x86_64 / arm64
+(Docker) or macOS with a Dockerfile, `--image` / `image` builds the image; warnings for scenes
+with nothing `Replicated`, scenes without colliders and projects without game code. See
+docs/Server.md. Tests: `DedicatedServerTests` (module-registered request handled by the server,
+version mismatch, avatars moved by input and despawned, graceful shutdown, real-time tick rate and
+health over TCP, option parsing and JSON lines, the server export's package and Dockerfile, a game
+on the null backend). Measured: the arm64 image (318 MB) in Docker with no GPU, 2 bot clients from the Mac connecting, walking,
+disconnecting and reconnecting (4 sessions), then a 10-minute idle soak: CPU 0.9% mean of one core,
+memory flat (container 6-7 MiB, RSS 34.2 MB), 20.0 ticks/s, 0 overruns, healthy, graceful stop
+exit 0.
+Not done: the 24-hour run on a real $20 VPS (commands in docs/Server.md); lobbies / matchmaking /
+relays (rest of 8B); Windows servers (no Winsock) and IPv6; scene switching on a running server;
+textures are still cooked into the server pack (as imported, never loaded); no Prometheus metrics,
+no TLS or auth on the health endpoint; avatars are a stock cube character (GameRunner clients
+don't predict them); editor network play doesn't use `DedicatedServer` or the module's message
+handlers; no Acro playtest covers the server (playtests are single-client); the amd64 image was
+only checked under emulation on the Mac (built, ran the same client test, healthy), not natively.
 
 ## Follow-ups
 

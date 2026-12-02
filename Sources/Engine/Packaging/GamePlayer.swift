@@ -36,7 +36,7 @@ import EngineUI
 //
 // Options: `--pack <file>` (default: the one `.pack` in the app's Resources folder or next to
 // the executable; `ENGINE_PACK` too), `--scene <path>` (a cooked scene other than the start
-// scene), `--backend metal|vulkan`, `--size <w>x<h>`, `--version` (prints the engine version).
+// scene), `--backend metal|vulkan|null`, `--size <w>x<h>`, `--version` (prints the engine version).
 // A pack cooked by another engine version gets a warning on stderr and is played anyway.
 //
 // In a browser (WASI), `main` returns once the game has started instead of running the loop,
@@ -60,7 +60,7 @@ public enum GamePlayer {
 
         public init() {}
 
-        public static let usage = "Usage: <game> [--pack <file.pack>] [--scene <path>] [--backend metal|vulkan] [--size <w>x<h>] [--version]"
+        public static let usage = "Usage: <game> [--pack <file.pack>] [--scene <path>] [--backend metal|vulkan|null] [--size <w>x<h>] [--version]"
 
         /// Parses `arguments` (without the program name).
         public static func parse(_ arguments: [String]) throws -> Options {
