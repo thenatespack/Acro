@@ -71,6 +71,10 @@ public enum GameServer {
         let assets = AssetDatabase(mounting: pack)
         let name = module.name.isEmpty ? pack.manifest.name : module.name
         let world = DedicatedServer.numberedWorld()
+        // Headless: pose only the bones gameplay reads; trees far from players slow down and sleep.
+        world.animationPoses = .gameplay
+        world.behaviorLOD = BehaviorLODSettings()
+        world.allowsHitStop = false
         var sceneName: String?
         if let start = options.scene ?? pack.manifest.startScene {
             let context = GameContext(input: Input())

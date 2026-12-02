@@ -58,7 +58,11 @@ public final class SocialNode {
     public var onEvent: ((String, SocialEvent) -> Void)?
 
     // Hosted characters
-    public private(set) var characters: [String: Entity] = [:]
+    public private(set) var characters: [String: Entity] = [:] {
+        didSet { ownerByEntity = nil }
+    }
+    /// `characters` the other way round (built on the first say / yell after a change).
+    private var ownerByEntity: [Entity: String]?
     private var presences: [String: SocialPresence] = [:]
 
     // What the hub sent, per hosted character
@@ -243,7 +247,16 @@ public final class SocialNode {
         if [.say, .yell, .emote].contains(channel), let speaker = characters[owner] {
             let range = channel == .yell ? settings.yellRange : settings.sayRange
             let here = position(speaker)
-            audience = characters.filter { $0.key != owner && world.isAlive($0.value) && length(position($0.value) - here) <= range }.keys.sorted()
+            // Characters near the speaker from the unit grid (ACRO_NEEDS 6), plus any without
+            // `Health` (not units, so not in the grid).
+            let byEntity = ownerByEntity ?? Dictionary(characters.map { ($0.value, $0.key) }, uniquingKeysWith: { a, _ in a })
+            ownerByEntity = byEntity
+            var near = Set(world.unitsNear(here, radius: range).compactMap { byEntity[$0] })
+            for (name, entity) in characters where !world.has(Health.self, for: entity) { near.insert(name) }
+            audience = near.filter { name in
+                guard name != owner, let entity = characters[name], world.isAlive(entity) else { return false }
+                return length(position(entity) - here) <= range
+            }.sorted()
         }
         return send(SocialCommand(op: .chat, owner: owner, target: target, chat: ChatMessage(channel: channel, text: text, links: links), audience: audience))
     }

@@ -112,6 +112,9 @@ extension World {
                 clips.append(clipCache.clips(for: entity, animator, in: world, library: library))
                 animators[i] = animator
             }
+            // A headless server poses only what gameplay reads (hit boxes on bones).
+            let posed: [Bool] = world.animationPoses == .all ? Array(repeating: true, count: animators.count)
+                : animators.map { animator in animator.targets.contains { world.has(Hitbox.self, for: $0) || world.has(Hurtbox.self, for: $0) } }
             // Any thread: advance and sample.
             let count = animators.count
             poses = Array(repeating: AnimationPose([]), count: count)
@@ -121,7 +124,7 @@ extension World {
                         jobs.parallelFor(0..<count, batchSize: 4, name: "sceneAnimators") { range in
                             for i in range {
                                 let set = clips[i]
-                                poses[i] = animators[i].update(dt: dt) { set[$0] }
+                                poses[i] = animators[i].update(dt: dt, clip: { set[$0] }, pose: posed[i])
                             }
                         }
                     }

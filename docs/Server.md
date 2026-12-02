@@ -107,6 +107,28 @@ one core; `memoryMB` is the current resident size on Linux (/proc/self/statm) an
 macOS. It is served from the tick (non-blocking accept and reads, at most 32 waiting connections,
 4 KB requests, 2 s to send one), so it needs no thread; a check is answered within one tick.
 
+### Profiling
+
+`DedicatedServer.profiler` (`ServerProfiler`, EngineNet) keeps the last 200 ticks (10 s at 20 Hz)
+of the tick's time, its phases and every system's, as mean / p95 / max milliseconds per tick:
+
+- **Phases:** `simulation` (`world.update`: every system, physics in its fixed steps), then the
+  network's `receive` (packets, timeouts), `capture` (the replicated state, once for everyone),
+  `relevance` (each client's view), `encode` (each client's delta, bandwidth budget and encoding)
+  and `send` (fragments to the transport), and `other` (typed messages, events, the rest).
+  `NetServer.lastTimings` (`NetServerTimings`) has one update's.
+- **Systems:** each `World.addSystem` name, from `World.systemTimer` (`WorldSystemTimer`, nil
+  and free unless a profiler installed one).
+
+`/healthz` carries a summary as `profile` (`tickMsMean`, `tickMsP95`, `tickMsMax`, `phasesMs`,
+the five slowest systems in `slowestSystemsMs`, `threads`); `GET /profile` answers the whole
+report (`ServerProfileReport`). In the editor, network play has the same profiler: MCP
+`server.profile {reset?}`.
+
+```sh
+curl -s localhost:8080/profile | jq '.phases[] | "\(.name) \(.meanMs) / \(.p95Ms)"'
+```
+
 ### Logs
 
 One JSON object per line on standard output:
@@ -356,6 +378,68 @@ CPU. That run needs a VPS; what was measured instead, on an M5 Mac with Docker D
 So the done-when's numbers hold locally with a wide margin: idle CPU around 1% of one core
 (the budget is 5%), memory flat. A $20 VPS has 2-4 vCPUs of similar or slower speed; expect a
 few percent at worst. The local run is not the 24 hours on a VPS: run that with the commands below.
+
+## Zone scale (ACRO_NEEDS item 6)
+
+The "done when": one zone server holds 150 players and 800 NPCs (100 in combat) at a steady
+20 Hz on 2 vCPUs. `ZoneBenchmark` (Sources/Engine/Server/ZoneBenchmark.swift) builds that in one
+process on a `LoopbackNetwork` (30 ms latency):
+
+```sh
+swift run -c release GameRunner --zone-benchmark [--players 150] [--camps 40] [--per-camp 20] [--map 800]
+                                [--seconds 30] [--warmup 10] [--physics] [--no-lod] [--json]
+ENGINE_JOB_THREADS=2 .build/release/GameRunner --zone-benchmark      # the job system on 2 threads
+```
+
+- **Server:** the real gameplay systems (`addGameplay`: attributes, abilities, targeting and
+  threat, mobs, items, loot, quests…), behavior trees with the LOD (`World.behaviorLOD`), hit
+  stop off and poses for gameplay only (as `GameServer` sets them), a `NetServer` with interest
+  management (100 m) and a 6,000 B/s budget, `NetAbilityServer` and `NetTargetServer`, the
+  server profiler. `--physics`: a ground collider, a `PhysicsWorld`, a `CharacterController` on
+  every player and mob, and the navmesh the behavior trees bake (paths for chases and returns).
+- **Mobs:** 40 spawners of 20 wolves (250 hp, aggro 5 m, leash 40 m) on the stock MMO Mob tree, 20 s respawns,
+  dynamic respawn within 40 m, on a grid over an 800 m map.
+- **Players:** 150 bots, each a `NetClient` with its own world, `NetTargetClient` and
+  `NetAbilityClient`, moving by `NetCharacterInput`s (7 m/s). 100 fighters walk to a camp,
+  tab-target the nearest mob within 30 m and cast an instant bolt each global cooldown and an
+  area nova (5 m) every 8 s; 50 travelers cross the map. About 140 mobs are in combat at any time
+  (fighting, fleeing or evading; `--map 2000` gives ~100), ~56 casts a second are accepted.
+- **Measured:** the server's tick (inputs, `world.update`, `NetServer.update`, typed messages
+  and the ability and target servers' events), not the bots (they stand for 150 machines).
+
+Results (M5 Mac, 30 s after 10 s of joining, load 3-4 from other agents' builds; the container
+runs the same Linux arm64 release build in Docker Desktop's VM):
+
+| Run | Tick mean | p95 | max | Ticks over 50 ms | simulation | network (capture / relevance / encode) |
+|---|---|---|---|---|---|---|
+| Mac, 2 threads | 10.1 ms | 10.9 ms | 31 ms | 0 / 600 | 4.2 ms | 1.9 / 0.4 / 2.6 ms |
+| Mac, 1 thread | 12.5 ms | 17.4 ms | 34 ms | 0 / 600 | 4.5 ms | 2.0 / 0.4 / 4.4 ms |
+| Mac, all 10 threads (before the event fan-out fix below) | 9.2 ms | 9.9 ms | 63 ms | 3 / 600 | 4.7 ms | 2.0 / 0.3 / 1.1 ms |
+| Mac, 2 threads, `--physics` (navmesh, 950 character controllers; before the fan-out fix) | 12.3 ms | 13.2 ms | 68 ms | 3 / 600 | 6.1 ms | 2.0 / 0.3 / 2.6 ms |
+| Linux container pinned to 2 CPUs (`--cpuset-cpus=0,1`), 2 threads | 12.8 ms | 15.6 ms | 37 ms | 0 / 600 | 5.6 ms | 2.6 / 0.4 / 2.8 ms |
+| The same, `--physics` | 15.9 ms | 23.3 ms | 43 ms | 0 / 600 | 7.9 ms | 2.8 / 0.4 / 3.2 ms |
+| Linux container `--cpus=2` (a CPU quota over 10 cores), 2 threads | 23.4 ms | 33.7 ms | 78 ms | 14 / 600 | 9.3 ms | 4.8 / 0.8 / 6.1 ms |
+
+The bots run in the same process and CPU budget as the server (between its ticks), so the
+container numbers are pessimistic; with `--cpus=2` the quota is spent by bots and server
+together and the throttling shows as the late ticks. Slowest systems (Mac, 2 threads):
+`behaviorTrees` 2.4 ms, `mobs` 1.4 ms, `targeting` 0.2 ms, the rest under 0.1 ms; with
+`--physics` `character` adds 1.4-1.7 ms and the trees ask for ~7 paths a tick (0.07 ms).
+Each client gets 41 kbit/s.
+
+What it took, besides replication on the job system (docs/Networking.md "On the job system"):
+
+- **Hit stop off on servers.** Every mob swing froze the whole world's game time for a moment
+  (`World.hitStop`), so with 140 fights the zone ran at a fraction of real time: cooldowns and
+  global cooldowns ran down too slowly and most casts were refused. `World.allowsHitStop` is
+  false on `GameServer`, GameRunner `--server` and the benchmark.
+- **The unit grid** (docs/Gameplay.md "At server scale") instead of scans of every unit; also for
+  the typed-message handlers of one update (`NetServerMessages` handles them as one stage run),
+  where 100 area casts in one tick rebuilt it 100 times.
+- **Cheaper event fan-out:** `NetServerMessages.verifiedClients` is cached (it copied every
+  peer's inbox per send), and instant casts' events go at `NetAbilityServer.update()` instead of
+  with each request: the ticks where the benchmark's 100 novas land together went from 60 ms to
+  about 30 ms.
 
 ## The real VPS run
 
