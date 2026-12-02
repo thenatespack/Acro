@@ -30,7 +30,18 @@ public final class AcroLoginGame: Game {
     /// The game's name over the login form.
     public var title: String
     /// Races and classes offered on the create screen (the service may restrict them further).
+    /// With the character creator (the default) the races are its races: the built-in ones and
+    /// the `.race` files in `assets`.
     public var races = ["Human", "Elf", "Dwarf", "Orc"]
+    /// The create screen shows the character creator: a 3D preview with race, body type and
+    /// preset pickers, sliders, colors and parts; the appearance is saved with the character.
+    public var showsCharacterCreator = true
+    /// The game's assets (its `.race` files); nil: the built-in races.
+    public var assets: AssetDatabase?
+    /// The creator while the create screen is open.
+    public private(set) var creator: CharacterCreator?
+    private var sceneRenderer: SceneRenderer?
+    private var backdrop: VStack!
     public var classes = ["Warrior", "Mage", "Ranger", "Priest"]
     /// The game that runs after selection.
     public private(set) var game: (any Game)?
@@ -53,7 +64,7 @@ public final class AcroLoginGame: Game {
 
     public func setup(engine: Engine) throws {
         self.engine = engine
-        let backdrop = VStack(spacing: 0, alignment: .center, name: "login.backdrop")
+        backdrop = VStack(spacing: 0, alignment: .center, name: "login.backdrop")
         backdrop.justify = .center
         backdrop.style.position = .absolute(.fill())
         backdrop.background = ui.theme.fieldBackground
@@ -86,22 +97,34 @@ public final class AcroLoginGame: Game {
         }
         login.poll()
         ui.update(engine: engine, dt: dt)
+        if screen == "create", let creator {
+            creator.update(input: engine.input, dt: dt, aspect: engine.aspectRatio, pointerFree: !ui.wantsPointer)
+        }
     }
 
     public func renderOffscreen(engine: Engine, frame: Frame) {
         if let game {
             game.renderOffscreen(engine: engine, frame: frame)
         } else {
+            if screen == "create", let creator { creator.renderOffscreen(engine: engine, frame: frame) }
             ui.draw(into: engine.ui)
         }
     }
 
-    public func render(engine: Engine, pass: RenderPass) { game?.render(engine: engine, pass: pass) }
+    public func render(engine: Engine, pass: RenderPass) {
+        if let game { return game.render(engine: engine, pass: pass) }
+        if screen == "create", let creator { creator.draw(pass) }
+    }
 
     // MARK: Screens
 
     private func setPanel(_ screen: String, _ children: [Widget], focus: Widget? = nil) {
         self.screen = screen
+        // The create screen with the creator: the panel on the left, the preview behind it.
+        let besidePreview = screen == "create" && creator != nil
+        panel.style.position = besidePreview ? .absolute(Anchors(left: 24, top: 24, bottom: 24)) : .flow
+        panel.style.width = besidePreview ? 430 : 480
+        backdrop.background = besidePreview ? nil : ui.theme.fieldBackground
         panel.removeAllChildren()
         panel.addChildren([Label(title, role: .heading, name: "login.title")] + children + [statusLabel])
         ui.focus(focus)
@@ -189,19 +212,35 @@ public final class AcroLoginGame: Game {
         setStatus(message, error: !message.isEmpty)
     }
 
+    /// Opens the create screen for `realms` without logging in (screenshots and tests of the
+    /// screen; creating still needs a session).
+    public func previewCreateScreen(realms: [AcroRealm]) {
+        self.realms = realms
+        showCreate()
+    }
+
     private func showCreate(message: String = "") {
+        if showsCharacterCreator, creator == nil, let engine {
+            if sceneRenderer == nil { sceneRenderer = try? SceneRenderer(engine: engine) }
+            creator = CharacterCreator(renderer: sceneRenderer, assets: assets)
+        }
         let open = realms.filter { $0.status != "closed" }
         let name = TextField(placeholder: "Name", name: "login.create.name")
         name.maxLength = 16
         let realm = Dropdown(options: open.isEmpty ? ["(no realms)"] : open.map { "\($0.name) (\($0.status), \($0.load))" }, name: "login.create.realm")
-        let race = Dropdown(options: races, name: "login.create.race")
+        let race = Dropdown(options: creator.map { c in c.races.ids.map { c.races[$0]?.name ?? $0 } } ?? races, name: "login.create.race")
         let characterClass = Dropdown(options: classes, name: "login.create.class")
         let create = { [unowned self, unowned name, unowned realm, unowned race, unowned characterClass] in
             guard !busy, open.indices.contains(realm.selectedIndex) else { return }
             busy = true
             setStatus("Creating \(name.text)…")
-            let new = AcroNewCharacter(realmID: open[realm.selectedIndex].id, name: name.text, race: race.selectedOption?.lowercased() ?? "",
+            var new = AcroNewCharacter(realmID: open[realm.selectedIndex].id, name: name.text, race: race.selectedOption?.lowercased() ?? "",
                                        characterClass: characterClass.selectedOption?.lowercased() ?? "")
+            if let creator {
+                // The appearance from the creator (its race picker is the race).
+                new.race = creator.appearance.race
+                new.appearance = creator.appearanceJSON
+            }
             login.createCharacter(new) { [weak self] result in
                 guard let self else { return }
                 busy = false
@@ -223,8 +262,15 @@ public final class AcroLoginGame: Game {
         var buttons: [Widget] = [Button("Create", role: .primary, name: "login.create.submit") { create() }]
         if !characters.isEmpty { buttons.append(Button("Back", name: "login.create.back") { [unowned self] in showCharacters() }) }
         else { buttons.append(Button("Log out", name: "login.logout") { [unowned self] in logOut() }) }
-        setPanel("create", [Label("Make a character.", role: .secondary), row("Name", name), row("Realm", realm), row("Race", race),
-                            row("Class", characterClass), HStack(spacing: 8, buttons)], focus: name)
+        var rows: [Widget] = [Label("Make a character.", role: .secondary), row("Name", name), row("Realm", realm)]
+        if let creator {
+            creator.panel.style.grow = 1
+            creator.panel.style.shrink = 1
+            rows += [row("Class", characterClass), creator.panel]
+        } else {
+            rows += [row("Race", race), row("Class", characterClass)]
+        }
+        setPanel("create", rows + [HStack(spacing: 8, buttons)], focus: name)
         setStatus(message, error: !message.isEmpty)
     }
 

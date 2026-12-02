@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 420 tools.
+named by its id (see README › Use the editor › AI control). 425 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -16,6 +16,7 @@ optional arguments.
 | `activity` | [`activity.clear`](#activityclear), [`activity.list`](#activitylist), [`activity.revert`](#activityrevert) |
 | `ai` | [`ai.settings`](#aisettings) |
 | `animGraph` | [`animGraph.assign`](#animgraphassign), [`animGraph.bones`](#animgraphbones), [`animGraph.clipEvents`](#animgraphclipevents), [`animGraph.edit`](#animgraphedit), [`animGraph.get`](#animgraphget), [`animGraph.hitboxes`](#animgraphhitboxes), [`animGraph.new`](#animgraphnew), [`animGraph.open`](#animgraphopen), [`animGraph.set`](#animgraphset), [`animGraph.setClipEvents`](#animgraphsetclipevents) |
+| `appearance` | [`appearance.get`](#appearanceget), [`appearance.set`](#appearanceset) |
 | `asset` | [`asset.applySettings`](#assetapplysettings), [`asset.assign`](#assetassign), [`asset.delete`](#assetdelete), [`asset.extractMaterials`](#assetextractmaterials), [`asset.get`](#assetget), [`asset.import`](#assetimport), [`asset.instantiate`](#assetinstantiate), [`asset.list`](#assetlist), [`asset.move`](#assetmove), [`asset.newFolder`](#assetnewfolder), [`asset.newMaterial`](#assetnewmaterial), [`asset.newProceduralTexture`](#assetnewproceduraltexture), [`asset.openPopOut`](#assetopenpopout), [`asset.reimport`](#assetreimport), [`asset.rename`](#assetrename), [`asset.select`](#assetselect), [`asset.setProceduralTexture`](#assetsetproceduraltexture), [`asset.waitForImports`](#assetwaitforimports) |
 | `attributes` | [`attributes.addModifier`](#attributesaddmodifier), [`attributes.gain`](#attributesgain), [`attributes.get`](#attributesget), [`attributes.newTable`](#attributesnewtable), [`attributes.removeModifiers`](#attributesremovemodifiers), [`attributes.set`](#attributesset), [`attributes.spend`](#attributesspend) |
 | `audio` | [`audio.info`](#audioinfo), [`audio.preview`](#audiopreview) |
@@ -68,6 +69,7 @@ optional arguments.
 | `prefab` | [`prefab.apply`](#prefabapply), [`prefab.create`](#prefabcreate), [`prefab.createVariant`](#prefabcreatevariant), [`prefab.overrides`](#prefaboverrides), [`prefab.revert`](#prefabrevert), [`prefab.unpack`](#prefabunpack) |
 | `project` | [`project.close`](#projectclose), [`project.new`](#projectnew), [`project.open`](#projectopen), [`project.recent.list`](#projectrecentlist), [`project.recent.locate`](#projectrecentlocate), [`project.recent.pin`](#projectrecentpin), [`project.recent.remove`](#projectrecentremove), [`project.recent.reveal`](#projectrecentreveal) |
 | `quest` | [`quest.edit`](#questedit), [`quest.examples`](#questexamples), [`quest.get`](#questget), [`quest.new`](#questnew), [`quest.open`](#questopen), [`quest.preview`](#questpreview), [`quest.set`](#questset), [`quest.state`](#queststate) |
+| `race` | [`race.get`](#raceget), [`race.list`](#racelist), [`race.new`](#racenew) |
 | `scene` | [`scene.discardRecovery`](#scenediscardrecovery), [`scene.hierarchy`](#scenehierarchy), [`scene.listRecovery`](#scenelistrecovery), [`scene.new`](#scenenew), [`scene.open`](#sceneopen), [`scene.raycast`](#sceneraycast), [`scene.recover`](#scenerecover), [`scene.save`](#scenesave), [`scene.saveAs`](#scenesaveas) |
 | `script` | [`script.list`](#scriptlist), [`script.new`](#scriptnew), [`script.open`](#scriptopen), [`script.save`](#scriptsave) |
 | `selection` | [`selection.clear`](#selectionclear), [`selection.get`](#selectionget), [`selection.set`](#selectionset) |
@@ -612,6 +614,70 @@ Result:
 - `duration`: number
 - `editable`: boolean
 - `events`: [{name: string, time: number}]
+
+## appearance
+
+### `appearance.get`
+
+**Get Appearance** · _read-only_, _idempotent_
+
+Reads an entity's CharacterAppearance and what it builds: the race, final proportions and face amounts, the skinned meshes (body parts, markings, equipment shells and trims, facial hair), attachments by bone (hair caps, parts, helmets, weapons in hand or sheathed on the back or hip), body regions hidden by equipment (head, torso, upperArms, forearms, hands, thighs, shins, feet), whether a helmet hides the hair, triangles, height and build milliseconds, and warnings.
+
+Arguments:
+
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+
+Result:
+
+- `appearance`: {body?: integer, eyeColor?: number[3], facialHair?: string, hair?: string, hairColor?: number[3], markingColor?: number[3], markings?: [string], parts?: object, race?: string, skin?: number[3], sliders?: object}
+- `attachments`: object
+- `buildMilliseconds`: number
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `face`: object
+- `hairHidden`: boolean
+- `height`: number
+- `hiddenRegions`: [string]
+- `meshes`: [string]
+- `proportions`: {arms?: number, head?: number, height?: number, legs?: number, neck?: number, tail?: number, torso?: number, width?: number}
+- `race`: string
+- `triangles`: integer
+- `warnings`: [string]
+
+### `appearance.set`
+
+**Set Appearance** · _undoable_
+
+Gives an entity a CharacterAppearance or changes it (one undo step): a whole `appearance`, or `race` (its default look; race.list), `body` (body type index), `preset` (a preset name of the race), `sliders` (0...1, 0.5 the body type's value: height, build, head, torso, arms, legs, neck; face: eyes, ears, earTips, jaw, nose), `parts` (slot → part id, "" removes), `markings`, and sRGB `skin`, `hairColor`, `eyeColor`. The result is validated against the race (changes listed as warnings). While playing the "appearance" system builds the skinned character and dresses it with the entity's EquipmentVisuals (covered regions hidden, shells, helmets hiding hair, sheathed weapons). Returns appearance.get's result. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `appearance?`: {body?: integer, eyeColor?: number[3], facialHair?: string, hair?: string, hairColor?: number[3], markingColor?: number[3], markings?: [string], parts?: object, race?: string, skin?: number[3], sliders?: object}
+- `body?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `eyeColor?`: number[3] — [x, y, z]
+- `hairColor?`: number[3] — [x, y, z]
+- `markings?`: [string]
+- `parts?`: object
+- `preset?`: string
+- `race?`: string
+- `skin?`: number[3] — [x, y, z]
+- `sliders?`: object
+
+Result:
+
+- `appearance`: {body?: integer, eyeColor?: number[3], facialHair?: string, hair?: string, hairColor?: number[3], markingColor?: number[3], markings?: [string], parts?: object, race?: string, skin?: number[3], sliders?: object}
+- `attachments`: object
+- `buildMilliseconds`: number
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `face`: object
+- `hairHidden`: boolean
+- `height`: number
+- `hiddenRegions`: [string]
+- `meshes`: [string]
+- `proportions`: {arms?: number, head?: number, height?: number, legs?: number, neck?: number, tail?: number, torso?: number, width?: number}
+- `race`: string
+- `triangles`: integer
+- `warnings`: [string]
 
 ## asset
 
@@ -3457,7 +3523,7 @@ Result:
 - `owner`: string
 - `revision`: integer
 - `table`: string
-- `visuals`: [{bone: string, item: string, quality: string (7 cases), slot: string, visual: string}]
+- `visuals`: [{bone?: string, item?: string, look?: object, quality?: string (7 cases), slot?: string, visual?: string}]
 - `warnings`: [string]
 
 ### `inventory.give`
@@ -3535,7 +3601,7 @@ Result:
 
 **New Item Table**
 
-Writes a starter item table (a .table with columns name, description, icon, quality, stackSize, slot, stats, useAbility, consumeOnUse, bind, unique, durability, sellPrice, level, classes, requires, bagSlots, visual, bone; rows: a one-hand sword, a two-hand axe with a level and strength requirement, a buckler, a cap, a class-restricted robe, a unique bind-on-pickup ring, two bags, a potion and trade goods) and imports it. Edit it with table.edit like any data table and point an entity's Inventory.table at it. `stats` is text: "strength +10, critChance +5%, armor x1.1, speed =7" (stat modifiers while equipped). `slot`: none, head, neck, shoulders, back, chest, shirt, tabard, wrists, hands, waist, legs, feet, finger, trinket, oneHand, mainHand, offHand, twoHand, ranged, bag. `bind`: none, pickup, equip, use. `useAbility` is an .ability, `visual` a .meshbuild attached to `bone` when equipped. Warnings report unknown slots, stats that don't parse, missing abilities, icons and visuals, stacking equipment and bags without slots.
+Writes a starter item table (a .table with columns name, description, icon, quality, stackSize, slot, stats, useAbility, consumeOnUse, bind, unique, durability, sellPrice, level, classes, requires, bagSlots, visual, bone, covers, shell, finish, hidesHair, dye, visuals, sheath; rows: a one-hand sword, a two-hand axe with a level and strength requirement, a buckler, a cap, a class-restricted robe, a unique bind-on-pickup ring, two bags, a potion and trade goods) and imports it. Edit it with table.edit like any data table and point an entity's Inventory.table at it. `stats` is text: "strength +10, critChance +5%, armor x1.1, speed =7" (stat modifiers while equipped). `slot`: none, head, neck, shoulders, back, chest, shirt, tabard, wrists, hands, waist, legs, feet, finger, trinket, oneHand, mainHand, offHand, twoHand, ranged, bag. `bind`: none, pickup, equip, use. `useAbility` is an .ability, `visual` a .meshbuild attached to `bone` when equipped. On characters with a CharacterAppearance: `covers` (body regions hidden: head, torso, upperArms, forearms, hands, thighs, shins, feet, arms, legs), `shell` (meters a skinned shell over them stands off), `finish` (cloth, leather, mail, plate), `hidesHair`, `dye` ("primary #8a8f99, trim #c9a640"), `visuals` ("dwarf=Items/HelmDwarf.meshbuild"), `sheath` (none, back, hip). Warnings report unknown slots, stats that don't parse, missing abilities, icons and visuals, stacking equipment and bags without slots.
 
 Arguments:
 
@@ -6301,6 +6367,48 @@ Result:
 - `ok`: boolean
 - `owner`: string
 - `statuses`: object
+
+## race
+
+### `race.get`
+
+**Get Race** · _read-only_, _idempotent_
+
+Reads a race's whole definition (the .race JSON): template and style, bodyTypes (name, proportions, face amounts: eyes, ears, earTips, jaw, nose), sliders (name → [min, max] at slider 0 and 1; the body type's value sits at 0.5), skinTones / hairColors / eyeColors (sRGB palettes), outfit colors, parts ({id, slot, bone, position, rotation, scale, build (an inline mesh build) or asset (.meshbuild), scalp (a hair cap's thickness), shells (regions of the body pushed out: beards), color: hair|skin|eyes|marking|fixed, bodies}), markings ({id, color, strokes: ellipsoids in a bone's space}), presets and animationGraph, plus warnings.
+
+Arguments:
+
+- `race`: string
+
+Result:
+
+- `info`: {bodyTypes: [string], id: string, markings: [string], name: string, presets: [string], slots: object, source: string, warnings: [string]}
+- `race`: {animationGraph?: string, bodyTypes?: [object], description?: string, eyeColors?: [number[3]], hairColors?: [number[3]], markings?: [object], name?: string, outfit?: {accent?: number[3], body?: number[3], eyes?: number[3], legs?: number[3], skin?: number[3]}, parts?: [object], presets?: [object], skinTones?: [number[3]], sliders?: object, style?: "realistic" \| "toy", template?: "humanoid" \| "quadruped" \| "bird" \| "blob"}
+
+### `race.list`
+
+**List Races** · _read-only_, _idempotent_
+
+Lists the races characters can be: the 8 built-in ones (human, elf, dwarf, orc, halfling, troll, beastkin, draconid, each with two body types) and the project's .race files (a file named like a built-in race replaces it; the id is the file name in lower case). Each with its body types, part ids by slot (hair, facialHair, ears, horns, tusks, tail…), markings, presets and warnings.
+
+Arguments: none.
+
+### `race.new`
+
+**New Race**
+
+Writes a .race file (JSON) copied from a race (`from`, default human; built-in or the project's) to `folder`/`name`.race and imports it; its id is the file name in lower case, so naming it like a built-in race (Elf.race) replaces that race. Edit the JSON (race.get describes the fields) and reimport: warnings list sliders whose range misses a body type's value, unknown bones, parts that show nothing, presets naming parts the race lacks, missing assets.
+
+Arguments:
+
+- `folder?`: string
+- `from?`: string
+- `name?`: string
+
+Result:
+
+- `info`: {bodyTypes: [string], id: string, markings: [string], name: string, presets: [string], slots: object, source: string, warnings: [string]}
+- `race`: {animationGraph?: string, bodyTypes?: [object], description?: string, eyeColors?: [number[3]], hairColors?: [number[3]], markings?: [object], name?: string, outfit?: {accent?: number[3], body?: number[3], eyes?: number[3], legs?: number[3], skin?: number[3]}, parts?: [object], presets?: [object], skinTones?: [number[3]], sliders?: object, style?: "realistic" \| "toy", template?: "humanoid" \| "quadruped" \| "bird" \| "blob"}
 
 ## scene
 

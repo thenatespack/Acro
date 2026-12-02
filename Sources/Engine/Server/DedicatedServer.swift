@@ -707,6 +707,12 @@ public final class DedicatedServer {
             Replicated(components: [Transform.componentName, CharacterController.componentName, Name.componentName, MeshRenderer.componentName]
                            + (gameplay == nil ? [] : [Health.componentName, Target.componentName]),
                        transform: .exact))
+        // The character's look from the account service (ACRO_NEEDS 31): clients build it.
+        world.appearances.buildsCharacters = false
+        if world.applyTokenAppearance(entity, token: net.connectToken(of: client)) != nil {
+            world.remove(MeshRenderer.self, from: entity)
+            world.modify(Replicated.self, for: entity) { $0.components.removeAll { $0 == MeshRenderer.componentName } }
+        }
         avatars[client] = entity
         avatarInputTime[client] = time
         guard let id = world.ensureID(of: entity) else { return }
