@@ -853,15 +853,10 @@ def eye_parts():
         q = add(p, mul(d, 0.0004))
         lash.append([round(-q[0], 5), round(q[1] + 0.0002, 5), round(q[2], 5)])
     return [
+        # One sphere per eye with the eye look: the engine's eye shading draws the iris (refracted under a
+        # wet cornea, with a pupil and a darker limbal ring), the veined sclera and the glint.
         {"name": "Eye Left", "shape": "sphere", "parent": "Head", "position": [ex, ey, ez], "size": [2 * EYE_R] * 3,
-         "mirror": "x", "segments": 40, "color": [0.86, 0.82, 0.78], "roughness": 0.3},
-        {"name": "Iris Left", "shape": "sphere", "parent": "Eye Left", "position": [0, 0, -0.0108],
-         "size": [0.0116, 0.0116, 0.0030], "segments": 32, "color": [0.46, 0.31, 0.15], "roughness": 0.35},
-        {"name": "Pupil Left", "shape": "sphere", "parent": "Eye Left", "position": [0, 0, -0.0124],
-         "size": [0.0048, 0.0048, 0.0012], "segments": 24, "color": [0.012, 0.01, 0.008], "roughness": 0.2},
-        {"name": "Cornea Left", "shape": "sphere", "parent": "Eye Left", "position": [0, 0, -0.0057],
-         "size": [0.0158, 0.0158, 0.0158], "segments": 40, "color": [0.6, 0.6, 0.6], "opacity": 0.06,
-         "roughness": 0.02},
+         "mirror": "x", "segments": 40, "look": "eye", "eye": {"iris": IRIS, "pupilSize": 0.38}},
         {"name": "Lashes Left", "shape": "sweep", "parent": "Head", "mirror": "x", "path": lash, "radius": 0.0006,
          "radii": [0.4, 0.8, 1, 1, 1, 1, 1, 0.9, 0.5], "color": [0.07, 0.05, 0.04], "roughness": 0.7},
     ]
@@ -1578,7 +1573,12 @@ def part(name, cage, color, roughness, levels=None, mirror=True, parent=None, ex
 
 
 SKIN = [0.8, 0.6, 0.49]   # a warm light-medium tone
-SKIN_ROUGHNESS = 0.55
+SKIN_ROUGHNESS = 0.5
+# Skin parts use the engine's skin shading (subsurface scattering, two specular lobes, pores); the lips
+# the lips preset (smoother, glossier, finer creases).
+SKIN_LOOK = {"look": "skin"}
+LIPS_LOOK = {"look": "lips"}
+IRIS = [0.46, 0.31, 0.15]  # a hazel brown (sRGB)
 HAIR = [0.2, 0.14, 0.095]
 LIPS = [0.7, 0.47, 0.43]  # a deeper, desaturated rose near the skin
 BROWS = [0.24, 0.17, 0.12]
@@ -1599,11 +1599,12 @@ def build():
         face = math.exp(-((p[0] / 0.05) ** 2 + ((p[1] - 1.59) / 0.055) ** 2)) if p[2] < -0.05 else 0.0
         return 0.35 + 0.65 * face
     fit_limit(head, rounds=int(FIT_ROUNDS), rate=0.8, weight=detail)
-    parts.append(part("Head", head, SKIN, SKIN_ROUGHNESS, levels=2))
-    parts.append(part("Upper Lip", lip_cage(UPPER_LIP, 0.0038), LIPS, 0.45, parent="Head", levels=2))
-    parts.append(part("Lower Lip", lip_cage(LOWER_LIP, 0.0048), LIPS, 0.45, parent="Head", levels=2))
+    parts.append(part("Head", head, SKIN, SKIN_ROUGHNESS, levels=2, extra=SKIN_LOOK))
+    parts.append(part("Upper Lip", lip_cage(UPPER_LIP, 0.0038), LIPS, 0.4, parent="Head", levels=2, extra=LIPS_LOOK))
+    parts.append(part("Lower Lip", lip_cage(LOWER_LIP, 0.0048), LIPS, 0.4, parent="Head", levels=2, extra=LIPS_LOOK))
     parts += eye_parts()
-    parts.append(part("Ear Left", flip_x(ear_cage()), SKIN, SKIN_ROUGHNESS, parent="Head", weld=False, levels=1))
+    parts.append(part("Ear Left", flip_x(ear_cage()), SKIN, SKIN_ROUGHNESS, parent="Head", weld=False, levels=1,
+                       extra=SKIN_LOOK))
     parts.append(part("Brow Left", flip_x(brow_cage()), BROWS, 0.85, parent="Head", weld=False, levels=1))
     parts.append(part("Hair", hair_cage(), HAIR, 0.62, parent="Head"))
     shirt = shirt_cage()
@@ -1611,7 +1612,7 @@ def build():
     pants = pants_cage()
     parts.append(part("Trousers", pants, JEANS, 0.85))
     parts.append(part("Sleeve Left", flip_x(sleeve_cage()), SHIRT, 0.9, weld=False))
-    parts.append(part("Arm Left", flip_x(arm_cage()), SKIN, SKIN_ROUGHNESS, weld=False, levels=2))
+    parts.append(part("Arm Left", flip_x(arm_cage()), SKIN, SKIN_ROUGHNESS, weld=False, levels=2, extra=SKIN_LOOK))
     parts.append(part("Shoe Left", flip_x(shoe_cage()), LEATHER, 0.45, weld=False))
     parts.append(part("Sole Left", flip_x(sole_cage()), SOLE, 0.8, parent="Shoe Left", mirror=False, levels=1))
     return {"ao": True, "parts": parts}
@@ -1630,7 +1631,8 @@ ABOUT = (
     "almond hole whose lid margins turn in behind themselves round the eyeball, with the rings round it pulled into "
     "ellipses and the upper lid's crease sunk; the neck runs on into the shirt's collar. The lips are welded cages "
     "sunk into the face so the vermilion border is a clean line (the upper one with a cupid's bow); the eyes are "
-    "spheres with an iris, a pupil, a clear cornea dome for the glint and a lash line `sweep`; ears are ring cages (helix rim, antihelix, concha); the hair is a shell that "
+    "spheres with the `eye` look (the eye shader draws the iris under a wet cornea, the pupil, the limbal ring, the "
+    "veined white and the glint) and a lash line `sweep`; ears are ring cages (helix rim, antihelix, concha); the hair is a shell that "
     "follows the scalp with clump ripples and comb grooves, closed at the crown by a quad grid (no pole) and its edge "
     "tucked under the skin. The T-shirt (collar "
     "hugging the neck, hem turned in; chest, deltoids, trapezius and shoulder blades in its loops), the trousers (one "
@@ -1638,8 +1640,9 @@ ABOUT = (
     "cage (the palm's end row splits into four finger extrusions with knuckle loops and rounded tips, the thumb "
     "grows from the palm's side near the wrist, the forearm runs into the hand without a seam), "
     "the sleeves and the shoes (a sole with a raised arch) are cages too. The head, "
-    "lips and arms are at `levels` 2, the rest at 1 (about 126k triangles). Skin is "
-    "plain PBR (a warm light-medium tone, roughness 0.55): a part can't take the subsurface skin preset. The "
+    "lips and arms are at `levels` 2, the rest at 1 (about 126k triangles). The head, ears and arms use the `skin` "
+    "look in a warm light-medium tone (subsurface scattering, two specular lobes, "
+    "pores) and the lips the `lips` look (smoother and glossier). The "
     "nostrils are pockets pushed into the nose's underside; the lips are sunk with a mouth-corner fold"
 )
 
