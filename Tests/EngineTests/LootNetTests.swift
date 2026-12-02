@@ -313,6 +313,8 @@ import Testing
             let expected = (item == "token" ? 40 : 0) + (s.bought[item] ?? 0) - (s.costTaken[item] ?? 0) - (s.discarded[item] ?? 0)
             #expect(held == expected, "\(item): \(held) vs \(expected)")
         }
+        print("Vendor fuzz: \(s.purchases) purchases, \(s.sales) sales, \(s.buybacks) buybacks, \(s.repairs) repairs, \(s.refused) refused, "
+              + "\(h.vendorServer.stats.duplicates) duplicates (\(replays) replays sent), money \(inventory.money), \(String(format: "%.0f", h.time)) s simulated")
         let ids = inventory.allItems.map(\.item.id) + buyback.map(\.item.id)
         #expect(Set(ids).count == ids.count, "instance ids unique")
         // The client's mirror (money included) and window match the server.

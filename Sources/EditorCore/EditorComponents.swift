@@ -135,6 +135,8 @@ public enum EditorComponentCatalog {
         register(Inventory.self) { Inventory() }
         register(EquipmentVisuals.self) { EquipmentVisuals() }
         register(Loot.self) { Loot() }
+        register(LootDropper.self) { LootDropper(table: "Loot/Wolf.loot") }
+        register(Vendor.self) { Vendor(file: "Vendors/General Goods.vendor") }
         // MMO NPCs (Gameplay/NPC): a mob's aggro, leash and flee settings; a spawner; a boss encounter area.
         register(MobBehavior.self) { MobBehavior() }
         register(Spawner.self) { Spawner(SpawnerDefinition(count: 3)) }

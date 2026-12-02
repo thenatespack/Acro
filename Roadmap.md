@@ -114,6 +114,12 @@ Table and Visual Script.
   `SaveGame` stores, `inventory.*` tools. Still to do: crafting recipes, weight, Visual Script
   nodes, the default inventory `.ui` layout, and `Pickup` / `Container` interactables granting
   real items.
+- **Status (2026-12-02):** loot tables and vendors done (ACRO_NEEDS 11, docs/Gameplay.md "Loot
+  tables, group loot and vendors"): `.loot` tables (nested, chances, weights, counts, conditions,
+  per-player quest drops, money) with previews, corpse loot by tagger and group with need / greed /
+  pass rolls, round robin and master looter, `.vendor` files with stock, buyback and repair,
+  `Inventory.money`, typed net messages, `loot.*` / `vendor.*` tools. Still to do: a loot window and
+  roll `.ui`, a vendor `.ui`, Visual Script nodes, several currencies, persisted buyback and stock.
 
 ### 5C. Game UI and accessibility kit
 
