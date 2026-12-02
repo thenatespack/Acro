@@ -1,8 +1,17 @@
 #!/usr/bin/env python3
-"""Draws the Stylized Human example's reference silhouettes (front and right side, orthographic,
-filled, transparent background) from a stylized proportion chart, with only the standard library.
+"""Draws the Stylized Human and Realistic Human examples' reference silhouettes (front and right
+side, orthographic, filled, transparent background) from proportion charts, with only the
+standard library.
 
     Scripts/make-human-reference.py Projects/SampleGame/References/StylizedHuman
+    Scripts/make-human-reference.py --realistic Projects/SampleGame/References/RealisticHuman
+
+--realistic draws an average adult man instead (see REALISTIC below): 1.75 m, about 7.5 heads,
+after John Richer's average figure (Proko, "Human Proportions - Average Figure",
+https://www.proko.com/course-lesson/human-proportions-average-figure/notes): one head down from
+the chin to the nipples, another to the navel, another to the crotch, the pubis near half the
+height, the knee about halfway between the hip joint and the soles (the thigh a little longer
+than the shin). Arms in an A-pose, 45 degrees out, the elbow slightly bent.
 
 Proportions (meters, 1.765 m to the top of the hair, about 6.5 heads): a stylized game
 character, not an anatomical figure. They follow the usual stylization of the classic 8-head
@@ -67,6 +76,47 @@ TORSO = [(0.80, 0.15, -0.09, 0.10), (0.92, 0.165, -0.10, 0.125), (1.02, 0.145, -
          (1.46, 0.05, -0.04, 0.05)]
 
 
+# The Realistic Human: an average adult man, 1.75 m to the top of the (short) hair, the skull's
+# top at 1.743, the chin at 1.51 (head 0.233 m = 1/7.5 of the height). Chin -1 head: nipples
+# (1.28); -2: navel (1.04); -3: crotch (0.81); pubis ~0.87 (half the height). Shoulder joint
+# 1.43, upper arm 0.31 m (45 degrees out), forearm 0.255 m (40 degrees), hand 0.19 m. Hip joint
+# 0.91, knee 0.48 (thigh 0.43 m, shin + ankle 0.405 m), ankle 0.08.
+R_SHOULDER = (-0.178, 1.43, 0.005)
+R_UPPER = normalize((-math.sin(math.radians(45)), -math.cos(math.radians(45)), 0.0))
+R_ELBOW = add(R_SHOULDER, R_UPPER, 0.31)
+R_LOWER = normalize((-math.sin(math.radians(40)), -math.cos(math.radians(40)), -0.12))
+R_WRIST = add(R_ELBOW, R_LOWER, 0.255)
+R_HAND_END = add(R_WRIST, R_LOWER, 0.19)
+
+REALISTIC = [
+    ("ellipsoid", (0, 1.653, 0.006), (0.077, 0.09, 0.1)),         # cranium (top 1.743)
+    ("ellipsoid", (0, 1.567, -0.022), (0.061, 0.058, 0.077)),     # face and jaw (chin 1.509)
+    ("ellipsoid", (0, 1.668, 0.012), (0.081, 0.082, 0.104)),      # short hair (top 1.75)
+    ("ellipsoid", (0, 1.598, -0.103), (0.012, 0.026, 0.016)),     # nose
+    ("ellipsoid", (-0.074, 1.61, 0.018), (0.012, 0.033, 0.02)),   # ear
+    ("capsule", (0, 1.43, 0.018), (0, 1.54, 0.008), 0.058, 0.054),  # neck
+    ("ellipsoid", (-0.188, 1.42, 0.004), (0.05, 0.062, 0.058)),   # deltoid
+    ("capsule", R_SHOULDER, R_ELBOW, 0.047, 0.036),               # upper arm
+    ("capsule", R_ELBOW, R_WRIST, 0.039, 0.027),                  # forearm
+    ("hand", R_WRIST, R_HAND_END, 0.017, 0.044),                  # hand, palm toward the thigh
+    ("ellipsoid", (-0.07, 0.9, 0.062), (0.075, 0.095, 0.07)),     # buttock
+    ("capsule", (-0.093, 0.88, 0.008), (-0.098, 0.49, -0.004), 0.083, 0.054),   # thigh
+    ("capsule", (-0.1, 0.4, 0.022), (-0.103, 0.22, 0.015), 0.056, 0.043),       # calf
+    ("capsule", (-0.098, 0.48, -0.004), (-0.104, 0.09, 0.008), 0.05, 0.032),     # shin
+    ("ellipsoid", (-0.106, 0.055, 0.0), (0.045, 0.055, 0.08)),    # shoe: heel and instep
+    ("ellipsoid", (-0.106, 0.034, -0.12), (0.048, 0.034, 0.085)), # shoe: toe box
+    ("box", (-0.106, 0.012, -0.062), (0.047, 0.012, 0.142)),      # sole (heel z 0.08, toe -0.204)
+]
+
+# Torso rings: y, half width (x), front (z, negative), back (z).
+REALISTIC_TORSO = [(0.83, 0.16, -0.08, 0.095), (0.9, 0.176, -0.095, 0.118), (0.96, 0.17, -0.1, 0.11),
+                   (1.04, 0.148, -0.104, 0.084), (1.1, 0.144, -0.104, 0.076), (1.18, 0.154, -0.11, 0.08),
+                   (1.26, 0.165, -0.122, 0.096), (1.33, 0.17, -0.116, 0.1), (1.4, 0.176, -0.096, 0.094),
+                   (1.45, 0.17, -0.07, 0.075), (1.48, 0.12, -0.042, 0.06), (1.505, 0.07, -0.032, 0.05)]
+
+FIGURES = {"stylized": (PRIMITIVES, TORSO), "realistic": (REALISTIC, REALISTIC_TORSO)}
+
+
 def project(p, view):
     # Front from -Z: image u grows toward -x. Right from +X: image u grows toward -z.
     return (-p[0], p[1]) if view == "front" else (-p[2], p[1])
@@ -79,9 +129,10 @@ def mirrored(prim):
     return (kind, (-prim[1][0], prim[1][1], prim[1][2]), prim[2])
 
 
-def shapes(view):
+def shapes(view, figure):
     out = []
-    for prim in PRIMITIVES:
+    primitives, torso = FIGURES[figure]
+    for prim in primitives:
         kind = prim[0]
         copies = [prim] + ([mirrored(prim)] if abs(prim[1][0]) > 1e-6 else [])
         for c in copies:
@@ -96,7 +147,7 @@ def shapes(view):
                 r = c[3] if view == "front" else c[4]
                 end = add(c[2], normalize(tuple(b - a for a, b in zip(c[1], c[2]))), -r * 0.85)
                 out.append(("capsule", project(c[1], view), project(end, view), r, r * 0.85))
-    for a, b in zip(TORSO, TORSO[1:]):
+    for a, b in zip(torso, torso[1:]):
         if view == "front":
             poly = [(-a[1], a[0]), (a[1], a[0]), (b[1], b[0]), (-b[1], b[0])]
         else:
@@ -146,8 +197,8 @@ def bounds(shape):
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def render(view, path, color):
-    items = shapes(view)
+def render(view, path, color, figure="stylized"):
+    items = shapes(view, figure)
     boxes = [bounds(s) for s in items]
     margin = 0.05
     x0 = min(b[0] for b in boxes) - margin
@@ -183,7 +234,10 @@ def render(view, path, color):
 
 
 if __name__ == "__main__":
-    folder = sys.argv[1] if len(sys.argv) > 1 else "."
+    args = sys.argv[1:]
+    figure = "realistic" if "--realistic" in args else "stylized"
+    args = [a for a in args if a != "--realistic"]
+    folder = args[0] if args else "."
     os.makedirs(folder, exist_ok=True)
-    render("front", os.path.join(folder, "front.png"), (40, 44, 52))
-    render("right", os.path.join(folder, "right.png"), (40, 44, 52))
+    render("front", os.path.join(folder, "front.png"), (40, 44, 52), figure)
+    render("right", os.path.join(folder, "right.png"), (40, 44, 52), figure)
