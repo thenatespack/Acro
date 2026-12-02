@@ -155,7 +155,7 @@ extension World {
         let here = abilityPosition(mob)
         var best: (Entity, Float)?
         for (unit, isPlayer) in list where unit != mob {
-            guard isPlayer || behavior.aggroOnNPCs, reaction(mob, unit) == .hostile, !isEvading(unit) else { continue }
+            guard isPlayer || behavior.aggroOnNPCs, reaction(mob, unit) == .hostile, !isEvading(unit), isVisible(mob, toPlayer: unit) else { continue }
             let d = length(abilityPosition(unit) - here)
             guard d <= aggroRadius(of: mob, against: unit), d < (best?.1 ?? .infinity) else { continue }
             if behavior.lineOfSight, !hasLineOfSight(mob, unit) { continue }

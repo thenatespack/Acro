@@ -3,7 +3,7 @@
 Gameplay building blocks that live in `EngineScene/Gameplay` (components and world API) and
 `Engine/Gameplay` (the play-mode systems `world.addGameplay` installs). Damage, hitboxes and
 interaction are described in [Tools.md](../Tools.md) ("Combat and interaction"); this page covers
-stats, abilities, targeting, threat and combat state, items, loot and vendors, and MMO NPC behavior (aggro, leash, spawners, encounters).
+stats, abilities, targeting, threat and combat state, items, loot and vendors, MMO NPC behavior (aggro, leash, spawners, encounters), and quests with per-player phasing.
 
 ## Stats, attributes and modifiers (ACRO_NEEDS 7)
 
@@ -776,7 +776,7 @@ SplitMix64) and `table.simulate(rolls:seed:)` (`loot.preview`) for drop rates.
 ```swift
 let ogre = world.spawn(Transform(), Name("Ogre"), Health(max: 5000, team: "mobs"), MobBehavior(), LootDropper(table: "Loot/Ogre Boss.loot"))
 world.setLootGroup(LootGroup(id: "party-7", members: ["char-1", "char-2", "char-3"], mode: .needBeforeGreed, threshold: .rare))
-world.loot.hasQuest = { world, player, quest in questLog(of: player).contains(quest) }
+world.loot.hasQuest = { world, player, quest in questLog(of: player).contains(quest) }   // quests (item 12) set it when it is nil
 // … the group kills it; the "loot" system fills its Loot:
 world.lootItem(from: ogre, index: 0, by: hero)      // an index into what the hero sees: shared items, then its own
 world.lootMoney(from: ogre, by: hero)               // split evenly among the group (the looter gets the remainder)
@@ -1028,4 +1028,182 @@ wait), `mob.get` (mode, home, distance from it, evade reason, level, victim, eve
 the aggro radius against it, distance, reaction and whether it would pull it), `encounter.get`
 (phase, players, adds, phases passed, wipes, warnings). The Scene view draws spawners' radius and
 points (rare points gold), encounter areas, and selected mobs' aggro radius and leash circle. See
+[MCPTools.md](MCPTools.md).
+
+## Quests, objectives and per-player phasing (ACRO_NEEDS 12)
+
+Quests from `.quest` files, each player's quest log in a store, objective credit from kills,
+loot, interactions, places and events, turn-in rewards, chains, and entities only some players
+see. Sources: `EngineScene/Gameplay/Quests/` (`QuestDefinition.swift` the format,
+`QuestStore.swift` per-player records and stores, `QuestWorld.swift` the World API and the
+"quests" system, `Phase.swift` phasing, `QuestExamples.swift`), `EngineAssets/Assets/QuestImporter.swift`
+(the importer, project checks, `useQuests(from:)`, the dialogue bridge), `EngineNet/Net/QuestNet.swift`,
+tools in `EditorCore/EditorQuestCommands.swift`. Tests: `QuestTests`, `QuestToolsTests`.
+
+### The `.quest` file
+
+```json
+{"id": "wolfCull", "title": "Wolf Cull", "description": "Thin the pack.", "giver": "Ranger Ilsa", "next": "peltsForIlsa",
+ "objectives": [{"type": "kill", "target": "Wolf", "count": 5, "text": "Wolves slain"}],
+ "rewards": {"xp": 250, "money": 40, "choices": [{"item": "copperSword"}, {"item": "buckler"}], "reputation": {"hunters": 100}}}
+```
+
+| Key | Meaning |
+|---|---|
+| `id` | What everything else calls it (loot `quest` entries, `Phase.quest`, dialogues, `prerequisites`, `next`); the file name when empty |
+| `title`, `description`, `summary`, `completion` | Texts for the giver, the log and the turn-in |
+| `itemTable` | For warnings (players use their own inventory's table) |
+| `giver`, `turnIn` | The NPCs (a `Name`, any case, or a `Tag`); `turnIn` defaults to the giver; both empty: anywhere |
+| `dialogue` | A `.dialogue` with `quest.accept` / `quest.turnIn` event nodes for it (checked) |
+| `objectives` | See below |
+| `prerequisites` | Quest ids the player must have turned in |
+| `level`, `classes`, `factions`, `flags`, `requires` | The `level` stat; `Inventory.characterClass`; `Health.team`; game flags (`"!name"`: must not have); a stat formula |
+| `next`, `autoAcceptNext` | The chain's next quest; accept it at turn-in without a second conversation |
+| `repeatable`, `daily` | Again after turning in; once per UTC day |
+| `shareable` | Group members can be offered it (default true) |
+| `rewards` | `xp`, `money`, `items`, `choices` (one is picked at turn-in), `reputation` {faction: amount}, `loot` (a `.loot` rolled for the player), `flags` (set at turn-in) |
+
+Objectives (`count` 1, `text` for the log, `optional`, `groupCredit` true):
+
+| `type` | Done when |
+|---|---|
+| `kill` | `count` units matching `target` died with the player (or its pet) as killer: the mobs system's tapper (`mobs.onDeath`), else the killing `Health` hit. Group members within `groupCreditRange` (100 m) of the corpse count it too |
+| `collect` | `count` of `item` are in the bags (counted live; taken at turn-in unless `keep`) |
+| `gather` | The player used `count` interactables matching `target`; with an `item`, each use also grants one |
+| `interact` | The player used `count` entities matching `target` |
+| `deliver` | `count` of `item` handed to the NPC `target`: when the player uses that NPC, or at turn-in when it is the turn-in NPC |
+| `escort` | The NPC `target` came within `radius` of `area` while the player was within `range` (30 m) of it; its death fails the quest |
+| `reach` | The player came within `radius` (5 m) of an `area` entity or a `position` |
+| `useItem` | The player used `item` (`world.useItem`) `count` times, near `area` when given |
+| `event` | `world.questEvent(event, by: player)` was fired `count` times (game code, Visual Script) |
+
+A `target` or `area` matches an entity by its `Name` (any case), a `Tag`, or, for a mob a spawner
+made, the spawner's prefab path or file name (`"Mobs/Wolf.prefab"` or `"Wolf"`).
+
+### Per-player state and stores
+
+A player's quests are one `PlayerQuests` record keyed by `Inventory.owner`: `log` (accepted quests,
+each with `status` active / ready / failed, a count per objective and deliveries made), `completed`
+(times turned in), `lastCompleted` (dailies) and `flags`. Every change is one commit to
+`world.quests.store`, a `QuestStore` (`load(owner:)`, `commit(_:expectedRevision:reason:)`, refused
+when the stored revision moved on): `MemoryQuestStore`, `SaveGameQuestStore(saves:slot:)` (a
+`SaveGames` slot rewritten atomically), and the database later (ACRO_NEEDS 14). If the store
+refuses, the request is refused and nothing changes. The log holds `quests.logLimit` (25) quests.
+
+```swift
+world.quests.store = try SaveGameQuestStore(saves: saves)
+world.acceptQuest("wolfCull", by: hero, from: ilsa)          // requirements, room, at the giver (npcRange 6 m, in phase)
+world.questStatus("peltsForIlsa", for: hero)                 // unavailable, available, active, ready, failed, done
+world.turnInQuest("peltsForIlsa", choice: 1, by: hero, at: ilsa)
+world.shareQuest("wolfCull", by: hero)                       // offers it to group members near (they accept without the giver)
+world.abandonQuest("escortTobin", by: hero)
+world.questEvent("banditCampBurned", by: hero)               // a custom objective
+world.setQuestFlag("metIlsa", for: hero)                     // phasing, prerequisites, loot flags
+world.creditInteraction(lever, by: hero)                     // Engine's interaction system calls it
+```
+
+**Turn-in** checks the quest is ready, the player is at the turn-in NPC (alive, within `npcRange`,
+in the player's phase) and the reward choice; then, in one inventory edit, it takes collected
+items (unless `keep`) and deliveries due at turn-in and gives the reward items, the choice, money
+and a `rewards.loot` roll. The edit is dry-run first (full bags refuse with `inventory`, changing
+nothing), the quest record is committed, then the edit; if the edit still fails the record is put
+back. Experience goes to the `xp` pool when the player has one, else to the `xp` base stat
+(`quests.xpStat`); reputation to the `reputation.<faction>` base stat (a placeholder until a
+reputation system exists). `QuestFailure`: unknownQuest, noPlayer, requirementsNotMet,
+alreadyInLog, alreadyDone, logFull, notInLog, notReady, notNearNPC, badChoice, inventory,
+notShareable, storeFailed, duplicateRequest, notAuthority.
+
+The **"quests" system** (`addGameplay`, after "loot"; `world.updateQuests()`) installs the hooks:
+loot's `hasQuest` (a player on the quest that still needs drops: in the log, not failed, a collect
+or deliver objective not full) and `hasFlag` (the player's flags), when the game hasn't set them,
+and kill credit from `mobs.onDeath` (keeping a hook set before). Each frame it credits killing
+`Health` hits of units the mobs system doesn't run, item uses (the item log), and refreshes loaded
+players' collected items, places and escorts. Events: `world.quests.events` (accepted, abandoned,
+progress, ready, failed, turnedIn, offered, flag, refused).
+
+**Groups**: shared kill credit and sharing use the loot code's `LootGroup` until the social item
+(ACRO_NEEDS 18) owns groups.
+
+### Dialogue
+
+`.dialogue` event nodes act on quests: `quest.accept` {quest}, `quest.turnIn` {quest, choice},
+`quest.abandon`, `quest.share` and `quest.event` {event}. `world.connectQuestDialogues(player:)`
+(after `addDialogueSystem`) returns a `QuestDialogueBridge` that runs them as that player with the
+NPC whose `DialoguePlayer` sent them (so the giver and turn-in checks apply) and keeps text
+variables `quest.<id>` (`unavailable`, `available`, `active`, `ready`, `failed`, `done`) in the
+dialogue system for conditions such as `quest.wolfCull == "ready"` (call `update()` each frame;
+declare the variables in the dialogue so a conversation loaded later starts with them). A network
+client passes `send:` to forward each action to `NetQuestClient` instead.
+
+### Phasing
+
+A `Phase` component makes an entity (and its children) exist only for players who meet every
+condition it gives: `quest` with `state` (`inLog`, `notInLog`, `active`, `ready`, `turnedIn`,
+`notTurnedIn`, `accepted`, `notAccepted`), `flag` (`"!name"`: must not have), `requires` (a stat
+formula); `showToNPCs` (true) for units that aren't players. `world.isVisible(entity, toPlayer:)`
+answers it (then any `quests.visibilityRules` a game adds), and `world.phasedOut(for:)` lists the
+phased entities a player can't see.
+
+```json
+{"Name": "Old Brann", "Phase": {"quest": "peltsForIlsa", "state": "turnedIn"}}
+```
+
+On the server, out-of-phase entities don't exist for that player: the interaction system neither
+focuses nor uses them (and credits nothing), `setTarget` refuses them (`gone`), tab-targeting skips
+them, unit-targeted casts refuse them (`invalidTarget`), mobs don't aggro players they aren't
+phased for, corpses can't be looted, quest NPCs out of phase don't count as the giver or turn-in
+NPC, and `NetQuestServer` refuses `interact` on them.
+
+**Relevance:** replication must not send a phased entity to a client whose player can't see it.
+Per-client relevance is ACRO_NEEDS 2 (interest management), which isn't on main yet; it must call
+`world.isVisible(entity, toPlayer: player)` for each candidate entity and the client's player
+entity (`NetServerMessages.players[client]`) and drop those that return false (and re-send them
+when it turns true). Until then `NetServer` sends every `Replicated` entity to everyone, so a
+phased NPC that is `Replicated` is visible on every client, but the server ignores it for players
+out of phase.
+
+### Networking
+
+Server-authoritative, nothing predicted. `NetQuestServer` (with `NetInventoryServer`, so reward
+items reach the mirror before the reply) handles `QuestRequest {request, op, quest, npc, choice}`:
+`accept`, `abandon`, `turnIn` (with the reward choice), `share` and `interact` (an entity within
+reach and in phase: interact, gather and deliver credit). Each is checked by the World API above;
+request numbers must increase (a replay is refused as `duplicateRequest`), quest ids are capped at
+128 bytes, the default rate limit is 10 per second. It replies `QuestReply` (accepted or the
+`QuestFailure`, message, what was granted) and sends the owner, and only the owner,
+`QuestLogUpdate` (log, progress, completed, flags) whenever the record changes (kills, loot,
+places included); `QuestOffer` goes to group members a quest was shared with. `NetQuestClient`
+sends requests (`accept`, `abandon`, `turnIn`, `share`, `interact`), keeps `record` and `offers`,
+and mirrors the record into the client world's `world.quests` (`isAuthority = false`), so
+`questStatus` and the dialogue bridge work on clients. Call `update()` on the server after each
+frame.
+
+`QuestToolsTests.aNetworkedSessionCompletesTheChainWithPhasing` is the "done when": an agent
+makes `Data/Items.table`, `Loot/Wolf.loot` (a per-player pelt entry for the quest) and three
+quests over MCP (`quest.new`: kill three wolves → collect four pelts → deliver them to Old Brann,
+who has `Phase {quest: "peltsForIlsa", state: "turnedIn"}`); a server world reads them from the
+project and two clients connect over a loopback link with 80 ms latency, 20 ms jitter and 5% loss.
+The hero accepts at Ilsa (the second quest is refused until the first is done), kills wolves on the
+server (its log updates arrive, the other client is sent nothing), turns in, accepts step 2,
+kills wolves whose pelts drop only for it and loots them through `LootWindow`s, is refused a
+turn-in without a reward choice, turns in for the buckler, and only then is Brann visible to it
+(not to the other player, whose `interact` on him is refused). It accepts step 3, is refused at
+Ilsa, turns in to Brann: the server, the store, the client's mirror and its inventory mirror agree
+(the pelts gone, buckler and pack in the bags, 950 xp, 250 reputation), and a replayed request is
+refused.
+
+**Agent playtests:** the playtest framework (docs/Playtesting.md) drives one in-process play
+session; it can't drive a networked one: playtest files record input, frames and assertions (no
+tool calls such as `quest.state`), and editor network play (`net.start`) has no
+`NetServerMessages`, so typed quest requests have nowhere to go. An agent can play quests in a
+play session with `quest.state` (it acts through the same World API the server runs), and the
+networked chain is the test above.
+
+### Tools
+
+`quest.new` (from a definition or `quest.examples`), `quest.get`, `quest.set`, `quest.edit`
+(fields, rewards, objectives by index), `quest.open` (the Inspector), `quest.preview` (chain and
+totals, quest drops and expected kills, where its names are in the open scene), `quest.examples`
+(Wolf Cull, Pelts for Ilsa, Brann's Delivery, Errands, Escort, Daily Bounty) and while playing
+`quest.state` (a player's log, statuses, flags and events; acts as the player). See
 [MCPTools.md](MCPTools.md).

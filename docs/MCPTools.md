@@ -2,7 +2,7 @@
 
 Generated from the editor's command registry by `swift run Editor --mcp-tool-docs > docs/MCPTools.md`;
 `swift test --filter ToolReferenceTests` fails when it is out of date. Every editor command is a tool
-named by its id (see README › Use the editor › AI control). 382 tools.
+named by its id (see README › Use the editor › AI control). 390 tools.
 
 Hints: **read-only** (changes nothing), **undoable** (one undo step, labeled "AI: …" when an MCP client
 made it), **destructive** (can lose work undo can't bring back; needs `confirm: true`), **idempotent**
@@ -62,6 +62,7 @@ optional arguments.
 | `postfx` | [`postfx.assign`](#postfxassign), [`postfx.edit`](#postfxedit), [`postfx.get`](#postfxget), [`postfx.new`](#postfxnew), [`postfx.open`](#postfxopen), [`postfx.set`](#postfxset) |
 | `prefab` | [`prefab.apply`](#prefabapply), [`prefab.create`](#prefabcreate), [`prefab.createVariant`](#prefabcreatevariant), [`prefab.overrides`](#prefaboverrides), [`prefab.revert`](#prefabrevert), [`prefab.unpack`](#prefabunpack) |
 | `project` | [`project.close`](#projectclose), [`project.new`](#projectnew), [`project.open`](#projectopen), [`project.recent.list`](#projectrecentlist), [`project.recent.locate`](#projectrecentlocate), [`project.recent.pin`](#projectrecentpin), [`project.recent.remove`](#projectrecentremove), [`project.recent.reveal`](#projectrecentreveal) |
+| `quest` | [`quest.edit`](#questedit), [`quest.examples`](#questexamples), [`quest.get`](#questget), [`quest.new`](#questnew), [`quest.open`](#questopen), [`quest.preview`](#questpreview), [`quest.set`](#questset), [`quest.state`](#queststate) |
 | `scene` | [`scene.discardRecovery`](#scenediscardrecovery), [`scene.hierarchy`](#scenehierarchy), [`scene.listRecovery`](#scenelistrecovery), [`scene.new`](#scenenew), [`scene.open`](#sceneopen), [`scene.raycast`](#sceneraycast), [`scene.recover`](#scenerecover), [`scene.save`](#scenesave), [`scene.saveAs`](#scenesaveas) |
 | `script` | [`script.list`](#scriptlist), [`script.new`](#scriptnew), [`script.open`](#scriptopen), [`script.save`](#scriptsave) |
 | `selection` | [`selection.clear`](#selectionclear), [`selection.get`](#selectionget), [`selection.set`](#selectionset) |
@@ -5494,6 +5495,183 @@ Arguments:
 Result:
 
 - `path`: string
+
+## quest
+
+### `quest.edit`
+
+**Edit Quest** · _undoable_
+
+Changes part of a .quest file in one undoable step, in this order: fields (top-level keys), rewards (reward keys), updateObjectives (by index), removeObjectives (indices), addObjectives (appended). Returns the quest, its outline and warnings. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `addObjectives?`: [{area?: string, count?: integer, event?: string, groupCredit?: boolean, item?: string, keep?: boolean, optional?: boolean, position?: number[3], radius?: number, range?: number, target?: string, text?: string, type?: string (9 cases)}]
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `fields?`: any — Any JSON value.
+- `id?`: string
+- `path?`: string
+- `removeObjectives?`: [integer]
+- `rewards?`: any — Any JSON value.
+- `updateObjectives?`: object
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `outline`: [string]
+- `path`: string
+- `quest`: {autoAcceptNext?: boolean, classes?: [string], completion?: string, daily?: boolean, description?: string, dialogue?: string, factions?: [string], flags?: [string], giver?: string, id?: string, itemTable?: string, level?: integer, next?: string, objectives?: [object], prerequisites?: [string], repeatable?: boolean, requires?: string, rewards?: {choices?: [object], flags?: [string], items?: [object], loot?: string, money?: integer, reputation?: object, xp?: integer}, shareable?: boolean, summary?: string, title?: string, turnIn?: string}
+- `summary`: string
+- `warnings`: [string]
+
+### `quest.examples`
+
+**Quest Examples** · _read-only_, _idempotent_
+
+Returns .quest files to copy or adapt, written for the starter item table (item.newTable): a three-step chain (Wolf Cull: kill; Pelts for Ilsa: collect a quest drop, a reward choice, auto-accepting the next; Brann's Delivery: deliver to an NPC phased in after step 2), Errands (gather, interact, reach, an optional use item), Escort, Daily Bounty (a daily with class / faction requirements and a custom event). Pass `name` for one; quest.new {example} writes one.
+
+Arguments:
+
+- `name?`: string
+
+Result:
+
+- `examples`: [{description: string, name: string, quest: object}]
+
+### `quest.get`
+
+**Get Quest** · _read-only_, _idempotent_
+
+Reads a .quest file (by asset, path or quest id) as stored (defaults left out), with a summary, an outline and warnings (no objectives, impossible counts, objectives missing a target / item / area, formulas that don't parse, items missing from its itemTable, files and quests that aren't in the project, a duplicate id, a dialogue without quest.accept / quest.turnIn nodes for it). quest.preview also checks the names it uses against the open scene.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `id?`: string
+- `path?`: string
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `outline`: [string]
+- `path`: string
+- `quest`: {autoAcceptNext?: boolean, classes?: [string], completion?: string, daily?: boolean, description?: string, dialogue?: string, factions?: [string], flags?: [string], giver?: string, id?: string, itemTable?: string, level?: integer, next?: string, objectives?: [object], prerequisites?: [string], repeatable?: boolean, requires?: string, rewards?: {choices?: [object], flags?: [string], items?: [object], loot?: string, money?: integer, reputation?: object, xp?: integer}, shareable?: boolean, summary?: string, title?: string, turnIn?: string}
+- `summary`: string
+- `warnings`: [string]
+
+### `quest.new`
+
+**New Quest**
+
+Writes a .quest file in `folder` (default: the Assets root) and imports it: `quest` as given, else the example `example` (quest.examples), else Wolf Cull. Returns the quest, a summary, an outline and warnings (including next / prerequisite quests no file defines yet: make the chain's files and the warnings go). Change it with quest.edit, check it with quest.preview. A .quest file (every key optional): id (what loot `quest` entries, Phase components, dialogues and other quests call it; default the file name), title, description, summary, completion, itemTable (for warnings), giver (the NPC offering it: a Name or Tag; empty: anywhere), turnIn (default the giver), dialogue (a .dialogue whose event nodes quest.accept / quest.turnIn {quest} offer and complete it), objectives [{type: kill (target: a creature's name, tag or spawner prefab) | collect (item; counted from the bags, taken at turn-in unless keep) | gather (target interactable, optional item given per use) | interact (target) | deliver (item to the NPC target; at turn-in when it is the turn-in NPC) | escort (target NPC to area; its death fails the quest) | reach (area entity or position, radius 5) | useItem (item, optionally near area) | event (event: fired by world.questEvent / Visual Script), count (1), text, optional, groupCredit (true: kills and events count for group members near)}], prerequisites (quest ids turned in), level, classes, factions (Health.team), flags ("name" or "!name"), requires (a stat formula), next (the chain's next quest), autoAcceptNext, repeatable, daily, shareable (true), rewards {xp (the xp pool, else xp base stat), money, items [{item, count}], choices [{item, count}] (pick one at turn-in), reputation {faction: amount} (reputation.<faction> base stat), loot (a .loot rolled for the player), flags (set at turn-in)}. A Phase component {quest, state: inLog/notInLog/active/ready/turnedIn/notTurnedIn/accepted/notAccepted, flag, requires} shows an entity only to players who meet it. Problems come back as `warnings`.
+
+Arguments:
+
+- `example?`: string
+- `folder?`: string
+- `name?`: string
+- `quest?`: {autoAcceptNext?: boolean, classes?: [string], completion?: string, daily?: boolean, description?: string, dialogue?: string, factions?: [string], flags?: [string], giver?: string, id?: string, itemTable?: string, level?: integer, next?: string, objectives?: [object], prerequisites?: [string], repeatable?: boolean, requires?: string, rewards?: {choices?: [object], flags?: [string], items?: [object], loot?: string, money?: integer, reputation?: object, xp?: integer}, shareable?: boolean, summary?: string, title?: string, turnIn?: string}
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `outline`: [string]
+- `path`: string
+- `quest`: {autoAcceptNext?: boolean, classes?: [string], completion?: string, daily?: boolean, description?: string, dialogue?: string, factions?: [string], flags?: [string], giver?: string, id?: string, itemTable?: string, level?: integer, next?: string, objectives?: [object], prerequisites?: [string], repeatable?: boolean, requires?: string, rewards?: {choices?: [object], flags?: [string], items?: [object], loot?: string, money?: integer, reputation?: object, xp?: integer}, shareable?: boolean, summary?: string, title?: string, turnIn?: string}
+- `summary`: string
+- `warnings`: [string]
+
+### `quest.open`
+
+**Open Quest** · _idempotent_
+
+Selects a .quest file in the asset browser and shows it in the Inspector: its summary, objectives, requirements, rewards, chain, the names it uses and where they are in the open scene, warnings and a Preview button. Edit it with quest.edit / quest.set or the JSON. view.screenshot {source: "panel", panel: "inspector"} shows it.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `id?`: string
+- `path?`: string
+
+Result:
+
+- `path`: string
+
+### `quest.preview`
+
+**Preview Quest** · _read-only_, _idempotent_
+
+Checks a quest (by asset, path or id, or an inline `quest`) without playing: its chain through prerequisites and next with the total xp and money, each collect or deliver objective's quest drops (.loot tables with a per-player entry for this quest and item: items per kill and kills expected, simulated), where every NPC, creature and area name it uses is found (entities in the open scene by name or tag, spawners and prefabs; phased ones say so), and warnings, including names found nowhere.
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `id?`: string
+- `path?`: string
+- `quest?`: {autoAcceptNext?: boolean, classes?: [string], completion?: string, daily?: boolean, description?: string, dialogue?: string, factions?: [string], flags?: [string], giver?: string, id?: string, itemTable?: string, level?: integer, next?: string, objectives?: [object], prerequisites?: [string], repeatable?: boolean, requires?: string, rewards?: {choices?: [object], flags?: [string], items?: [object], loot?: string, money?: integer, reputation?: object, xp?: integer}, shareable?: boolean, summary?: string, title?: string, turnIn?: string}
+- `rolls?`: integer
+
+Result:
+
+- `chain`: [string]
+- `chainMoney`: integer
+- `chainXP`: integer
+- `drops`: [{expectedKills: number, item: string, objective: integer, perKill: number, table: string}]
+- `outline`: [string]
+- `references`: [{found: [string], name: string, role: string}]
+- `summary`: string
+- `warnings`: [string]
+
+### `quest.set`
+
+**Set Quest** · _undoable_, _idempotent_
+
+Replaces a .quest file's whole contents and reimports it (a running game reads it for the next request; players' progress is kept by objective index). Undoable. For a few changes, quest.edit is shorter. Undoable (one step; edit.undo reverts it).
+
+Arguments:
+
+- `asset?`: asset id — An asset: "asset:<id>" (a bare id works too) for a file, "asset:<id>#<object>" for one object in it (see editor://assets).
+- `id?`: string
+- `path?`: string
+- `quest`: {autoAcceptNext?: boolean, classes?: [string], completion?: string, daily?: boolean, description?: string, dialogue?: string, factions?: [string], flags?: [string], giver?: string, id?: string, itemTable?: string, level?: integer, next?: string, objectives?: [object], prerequisites?: [string], repeatable?: boolean, requires?: string, rewards?: {choices?: [object], flags?: [string], items?: [object], loot?: string, money?: integer, reputation?: object, xp?: integer}, shareable?: boolean, summary?: string, title?: string, turnIn?: string}
+
+Result:
+
+- `asset`: asset id — An asset id: 32 hex digits, with or without the "asset:" prefix (see the editor://assets resource).
+- `outline`: [string]
+- `path`: string
+- `quest`: {autoAcceptNext?: boolean, classes?: [string], completion?: string, daily?: boolean, description?: string, dialogue?: string, factions?: [string], flags?: [string], giver?: string, id?: string, itemTable?: string, level?: integer, next?: string, objectives?: [object], prerequisites?: [string], repeatable?: boolean, requires?: string, rewards?: {choices?: [object], flags?: [string], items?: [object], loot?: string, money?: integer, reputation?: object, xp?: integer}, shareable?: boolean, summary?: string, title?: string, turnIn?: string}
+- `summary`: string
+- `warnings`: [string]
+
+### `quest.state`
+
+**Quest State**
+
+While playing: a player's quest log (status and each objective's progress), what it turned in, its flags, every quest's status for it (unavailable, available, active, ready, failed, done) and its last quest events. With `op` it first acts as that player through the same World API a server runs: accept (quest, at npc or any giver in range), abandon, turnIn (quest, choice, at npc), share (to its loot group), event (name: a custom objective event), flag (name, on), interact (npc: credits interact / gather / deliver).
+
+Arguments:
+
+- `choice?`: integer
+- `entity`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `name?`: string
+- `npc?`: entity id — An entity id: 32 lowercase hex digits (see the editor://scene resource).
+- `on?`: boolean
+- `op?`: string
+- `quest?`: string
+
+Result:
+
+- `completed`: object
+- `events`: [string]
+- `failure?`: string
+- `flags`: [string]
+- `granted`: [string]
+- `log`: [{objectives: [string], quest: string, status: string}]
+- `message`: string
+- `ok`: boolean
+- `owner`: string
+- `statuses`: object
 
 ## scene
 
