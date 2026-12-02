@@ -55,8 +55,12 @@ that test component names and demo scene names don't clash between tasks.
 
 Lane: rendering. Touches `EngineRendering` (sky, fog, shadows) and a new `.sky` tab.
 
-- A physically based sky with a time-of-day cycle and raymarched clouds that cast shadows. Works
-  with the existing `VolumetricFog`. Uses a `.sky` file and `sky.*` tools.
+Shipped (ACRO_NEEDS item 23): `SkyMode.atmosphere` (Hillaire 2020 LUTs, aerial perspective, sun,
+moon, stars), volumetric clouds with temporal reprojection and cloud shadows, `TimeOfDay` replicated from
+the server, `.sky` profiles with tints by hour and `SkyVolume` zone blending, `sky.*` tools and the Sky tab.
+Notes, measurements and gaps in Tools.md ("Sky Builder, time of day and volumetric clouds"); left to do:
+aerial perspective in editor views, clouds intersecting tall geometry, a better cloud upsample, weather
+(9A).
 
 ### 4B. Replication and network debugger
 

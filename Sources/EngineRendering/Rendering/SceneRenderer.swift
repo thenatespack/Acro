@@ -131,6 +131,14 @@ public final class SceneRenderer {
     private var textures: [String: GPUTexture] = [:]
     /// The sky and image-based lighting of `SceneEnvironment`.
     let environmentLighting: EnvironmentLighting
+    /// `SkyMode.atmosphere`: the physically based sky, clouds and aerial perspective (SkyAtmosphere.swift).
+    let atmosphere: AtmosphereRenderer
+    /// The frame's resolved sky (`SkyResolver`): set when the world has a `TimeOfDay` or an
+    /// atmosphere sky, nil otherwise.
+    public internal(set) var skyState: SkyState?
+    /// The render size of `beginViews`' `shadowFocus` view, so an atmosphere sky marches its
+    /// clouds for it (nil: `renderView` views get the sky without clouds).
+    public var atmosphereViewSize: (width: Int, height: Int)?
     /// The view and (jittered) projection `draw` draws the sky for.
     private var skyView: (view: Mat4, projection: Mat4)?
     private let whiteTexture: GPUTexture
@@ -478,6 +486,8 @@ public final class SceneRenderer {
         whiteTexture = try device.makeTexture(pixels: [255, 255, 255, 255], width: 1, height: 1, format: .rgba8Unorm)
         emptyLightBuffer = try device.makeBuffer([Vec4](repeating: .zero, count: LightClusters.GPUData.entries), usage: .uniform)
         environmentLighting = try EnvironmentLighting(device: device, placeholder: whiteTexture)
+        atmosphere = try AtmosphereRenderer(device: device, placeholder: whiteTexture)
+        environmentLighting.atmosphere = atmosphere
         probes = try ProbeState(device: device)
 
         try registerMesh(.cube(), key: MeshHandle.cube.key)
@@ -685,10 +695,11 @@ public final class SceneRenderer {
         let eye = Vec3(cameraWorld.c3.x, cameraWorld.c3.y, cameraWorld.c3.z)
         shadowEye = eye
 
-        let environment = RenderPrep.findEnvironment(in: world)
+        var environment = RenderPrep.findEnvironment(in: world)
+        let sky = resolveSky(world: world, environment: &environment, eye: eye)
         let viewFrustum = Frustum(viewProjection: jittered)
         let light = lightSetup(world: world, focus: ShadowSetup.Focus(
-            view: view, projection: camera.projection(aspect: engine.aspectRatio), frustum: viewFrustum))
+            view: view, projection: camera.projection(aspect: engine.aspectRatio), frustum: viewFrustum), sky: sky)
         shadowsActive = light.shadows != nil
 
         list.build(items: prep.items, view: viewFrustum, cameraPosition: eye, shadows: nil)
@@ -699,6 +710,8 @@ public final class SceneRenderer {
         previousViewProj = viewProj
         uniforms = makeUniforms(viewProj: jittered, current: viewProj, previous: previous, eye: eye, light: light,
                                 environment: environment)
+        prepareAtmosphere(sky, environment: environment, eye: eye, view: view, projection: camera.projection(aspect: engine.aspectRatio),
+                          previousViewProj: previous, size: engine.renderSize, elapsed: world.time.elapsed)
         prepareEnvironment(environment, light: light)
         uniforms!.environment = environmentLighting.lighting
         probes.frameLight = light
@@ -727,6 +740,7 @@ public final class SceneRenderer {
         prepareParticles(world: world, cameraPosition: eye)
         prepareWorldText(world: world)
         prepareVolumetricFog(environment: environment, engine: engine, size: size)
+        prepareAerialPerspective(engine: engine, viewProjection: jittered, eye: eye, reversedZ: camera.reversedZ, size: size)
         prepareDepthOfField(engine: engine, projection: camera.projection(aspect: engine.aspectRatio), viewProjection: jittered,
                             eye: eye, reversedZ: camera.reversedZ, size: size)
         prepareReflection(view: view, projection: camera.projection(aspect: engine.aspectRatio), reversedZ: camera.reversedZ, eye: eye,
@@ -773,7 +787,7 @@ public final class SceneRenderer {
 
     /// The first directional light's parameters and the frame's shadows (`ShadowSetup`: the
     /// light's cascades or fixed map, and the shadowed point / spot lights), set up for `focus`.
-    private func lightSetup(world: World, focus: ShadowSetup.Focus) -> LightSetup {
+    private func lightSetup(world: World, focus: ShadowSetup.Focus, sky: SkyState? = nil) -> LightSetup {
         var setup = LightSetup(toLight: normalize(Vec3(0.5, 0.75, 0.35)), color: .zero, intensity: 0, bias: 0, shadows: nil)
         let found = RenderPrep.findLight(in: world)
         if let (light, lightWorld) = found {
@@ -782,6 +796,12 @@ public final class SceneRenderer {
             setup.intensity = light.intensity
             setup.bias = light.shadowBias
             setup.contactLength = light.castsShadows ? max(light.contactShadowLength, 0) : 0
+            // The clock moves the light: the sun by day, the moon by night, colored by the air.
+            if let sky, sky.clock?.drivesLight == true {
+                setup.toLight = sky.lightDirection
+                setup.color = sky.lightColor
+                setup.intensity = sky.lightIntensity
+            }
         }
         setup.shadows = ShadowSetup.build(light: found?.light, toLight: setup.toLight, focus: focus, lights: &punctualLights,
                                           items: prep.items, quality: quality, showCascades: showsShadowCascades)
@@ -846,6 +866,7 @@ public final class SceneRenderer {
         guard uniforms != nil else { return }
         uploaded = list.instances.isEmpty ? nil : frame.upload(list.instances)
         uploadHair(frame: frame)
+        atmosphere.render()
         environmentLighting.render()
         if renderProbeBake(frame: frame) { uniforms?.probes = probes.uniform }
         renderShadowAtlas(shadowsActive ? shadowSetup : nil, frame: frame)
@@ -853,6 +874,7 @@ public final class SceneRenderer {
         renderParticleDepth(frame: frame)
         renderVolumetricDepth(frame: frame)
         renderContactShadows(frame: frame)
+        renderAtmosphereDepth(frame: frame)
         renderDepthOfFieldDepth(frame: frame)
         renderSubsurfaceDepth(frame: frame)
         particles?.simulate(frame: frame)
@@ -931,11 +953,21 @@ public final class SceneRenderer {
             let view = RenderPrep.findCamera(in: world, preferred: camera).map { Camera.viewMatrix(world: $0.world) } ?? .identity
             focus = ShadowSetup.Focus(view: view, projection: nil, frustum: nil)
         }
-        let light = lightSetup(world: world, focus: focus)
-        shadowEye = shadowFocus?.eye ?? Vec3(focus.view.inverse.c3.x, focus.view.inverse.c3.y, focus.view.inverse.c3.z)
-        let environment = RenderPrep.findEnvironment(in: world)
+        let viewsEye = shadowFocus?.eye ?? Vec3(focus.view.inverse.c3.x, focus.view.inverse.c3.y, focus.view.inverse.c3.z)
+        var environment = RenderPrep.findEnvironment(in: world)
+        let sky = resolveSky(world: world, environment: &environment, eye: viewsEye)
+        let light = lightSetup(world: world, focus: focus, sky: sky)
+        shadowEye = viewsEye
         views = ViewsFrame(light: light, environment: environment)
+        // The atmosphere's clouds follow `shadowFocus` when `atmosphereViewSize` gives its target
+        // size (the editor's views); else the sky has no clouds (no single camera).
+        let cloudView = shadowFocus.flatMap { focus in atmosphereViewSize.map { (focus, $0) } }
+        prepareAtmosphere(sky, environment: environment, eye: viewsEye, view: focus.view,
+                          projection: shadowFocus?.projection ?? Mat4.perspective(fovY: 1, aspect: 1, near: 0.1, far: 100),
+                          previousViewProj: cloudView?.0.viewProjection ?? .identity, size: cloudView?.1 ?? (0, 0),
+                          elapsed: world.time.elapsed, views: cloudView == nil)
         prepareEnvironment(environment, light: light)
+        atmosphere.render()
         environmentLighting.render()
         buildShadowCasters(light.shadows)
         probes.frameLight = light

@@ -52,6 +52,9 @@ final class ContactShadowState {
     var blurPipeline: ComputePipeline?
     var pipelineFailed = false
     var sampler: GPUSampler?
+    /// Cloud shadows: a linear sampler, and a white texture bound when the frame has none.
+    var cloudSampler: GPUSampler?
+    var placeholder: GPUTexture?
     /// One word per pixel (or per 2x2 pixels), plus a spare row of zeros: what
     /// contact_shadows.comp writes and the lit shaders read.
     var buffer: GPUBuffer?
@@ -82,6 +85,10 @@ struct ContactShadowParams: BitwiseCopyable {
     var linearize: Vec4
     /// xy: the mask's words per row and rows, z: log2 of pixels per word along each axis.
     var mask: Vec4
+    /// Cloud shadows: xy the map's center (world x, z), z its extent (0: none), w its ground height.
+    var cloud: Vec4 = .zero
+    /// xyz: toward the light the clouds shadow.
+    var cloudLight: Vec4 = .zero
 }
 
 extension SceneRenderer {
@@ -97,7 +104,9 @@ extension SceneRenderer {
                                size: (width: Int, height: Int), noiseFrame: Float, temporal: Bool) {
         contactShadows.setup = nil
         contactShadows.depth = nil
-        guard contactShadowsAvailable(quality: quality), light.sunShadows, light.contactLength > 0,
+        // Cloud shadows (SkyMode.atmosphere) ride on the same mask, with or without a contact march.
+        let clouds = atmosphere.cloudShadowsActive
+        guard contactShadowsAvailable(quality: quality), light.sunShadows, light.contactLength > 0 || clouds,
               size.width > 0, size.height > 0, uniforms != nil else { return }
         let viewProjection = projection * view
         let inverseProjection = projection.inverse
@@ -111,10 +120,12 @@ extension SceneRenderer {
             depthRow: Vec4(forward, -dot(forward, eye)),
             toLight: Vec4(normalize(light.toLight), length),
             // The thickness each depth-buffer pixel is assumed to have: the ray's length.
-            params: Vec4(Float(quality.contactShadowSteps), noiseFrame, reversedZ ? 1 : 0, length),
+            params: Vec4(Float(length > 0 ? quality.contactShadowSteps : 0), noiseFrame, reversedZ ? 1 : 0, length),
             size: Vec4(Float(size.width), Float(size.height), 1 / Float(size.width), 1 / Float(size.height)),
             linearize: Vec4(inverseProjection.c2.z, inverseProjection.c3.z, inverseProjection.c2.w, inverseProjection.c3.w),
-            mask: Vec4(Float(maskSize.width), Float(maskSize.height), Float(shift), 0))
+            mask: Vec4(Float(maskSize.width), Float(maskSize.height), Float(shift), 0),
+            cloud: clouds ? atmosphere.cloudShadowPlacement : .zero,
+            cloudLight: Vec4(atmosphere.cloudLightDirection, 0))
         contactShadows.setup = .init(viewProjection: viewProjection, eye: eye, reversedZ: reversedZ, size: size,
                                      maskSize: maskSize, params: params,
                                      blurRadius: temporal ? 2 : 4)
@@ -138,6 +149,8 @@ extension SceneRenderer {
                 contactShadows.blurPipeline = try device.makeComputePipeline(
                     shader: ShaderSource.load(compute: "contact_shadows_blur", bundle: .engineResources))
                 contactShadows.sampler = try device.makeSampler(SamplerDescriptor(minFilter: .nearest, magFilter: .nearest))
+                contactShadows.cloudSampler = try device.makeSampler(SamplerDescriptor(filter: .linear))
+                contactShadows.placeholder = try device.makeTexture(pixels: [255, 255, 255, 255], width: 1, height: 1, format: .rgba8Unorm)
             }
             // Made at the exact size, so the spare row is zeros (they never match a fragment's depth).
             if contactShadows.buffer?.length != length {
@@ -174,6 +187,8 @@ extension SceneRenderer {
             pass.setPipeline(pipeline)
             pass.setTexture(texture, index: 1)
             pass.setSampler(sampler, index: 1)
+            pass.setTexture(atmosphere.cloudShadowTexture ?? contactShadows.placeholder ?? texture, index: 2)
+            pass.setSampler(contactShadows.cloudSampler ?? sampler, index: 2)
             pass.setStorageBuffer(buffer, index: 0)
             pass.setUniformData(setup.params, index: 2)
             pass.dispatch(threads: threads, of: pipeline)
