@@ -45,9 +45,63 @@ extension VisualScriptRuntime {
 
 @MainActor
 enum VisualScriptWorldNodes {
-    static func all() -> [VSDef] { world() + transforms() + components() + engine() }
+    static func all() -> [VSDef] { world() + transforms() + components() + engine() + weather() }
 
     static let entity = VSPin("entity", .entity, doc: "Unconnected: this entity")
+
+    // MARK: Weather (ACRO_NEEDS 25)
+
+    /// Where a weather node asks: `position` if connected, else the entity's (this entity's when unconnected).
+    private static func weatherPoint(_ c: VisualScriptNodeContext) throws -> Vec3 {
+        if c.isConnected("position") { return try c.vec3("position") }
+        let m = c.world.get(GlobalTransform.self, for: c.entity)?.matrix ?? c.world.worldMatrix(of: c.entity)
+        return Vec3(m.c3.x, m.c3.y, m.c3.z)
+    }
+
+    static func weather() -> [VSDef] {
+        let position = VSPin("position", .vec3, doc: "Unconnected: this entity's position")
+        return [
+            VSNode.pure("weather.get", "Get Weather", "Weather",
+                        "The weather at `position`: the dominant type and zone, precipitation by kind (0-1), wind strength, the fog's density, how wet and snowy surfaces are, and whether it is outdoors.",
+                        [position],
+                        [VSPin("type", .string), VSPin("zone", .string), VSPin("rain", .float), VSPin("snow", .float), VSPin("sand", .float),
+                         VSPin("ash", .float), VSPin("wind", .float), VSPin("fog", .float), VSPin("wetness", .float), VSPin("snowCover", .float),
+                         VSPin("outdoors", .float)]) { c in
+                let w = c.world.weather.conditions(at: try weatherPoint(c))
+                c.set("type", .string(w.presence > 0 ? w.dominant : "clear"))
+                c.set("zone", .string(w.zone))
+                c.set("rain", .float(Double(w.rain * w.presence)))
+                c.set("snow", .float(Double(w.snow * w.presence)))
+                c.set("sand", .float(Double(w.sand * w.presence)))
+                c.set("ash", .float(Double(w.ash * w.presence)))
+                c.set("wind", .float(Double(w.windStrength)))
+                c.set("fog", .float(Double(w.fogDensity * w.presence)))
+                c.set("wetness", .float(Double(c.world.weather.surfaceWetness)))
+                c.set("snowCover", .float(Double(c.world.weather.surfaceSnow)))
+                c.set("outdoors", .float(Double(w.outdoors)))
+            },
+            VSNode.pure("weather.isRaining", "Is Raining", "Weather", "Whether rain (or snow, with `orSnow`) falls at `position`.",
+                        [position, VSPin("orSnow", .bool)], [VSPin("raining", .bool)]) { c in
+                let w = c.world.weather.conditions(at: try weatherPoint(c))
+                let amount = (w.rain + (try c.bool("orSnow") ? w.snow : 0)) * w.presence * w.outdoors
+                c.set("raining", .bool(amount > 0.05))
+            },
+            VSNode.pure("weather.modifier", "Weather Modifier", "Weather",
+                        "A gameplay multiplier the weather sets at `position` (e.g. visibility, aggroRadius; 1 where none applies).",
+                        [VSPin("name", .string, default: .string("visibility")), position], [VSPin("value", .float)]) { c in
+                c.set("value", .float(Double(c.world.weather.modifier(try c.string("name"), at: try weatherPoint(c)))))
+            },
+            VSNode.action("weather.force", "Force Weather", "Weather",
+                          "Forces weather `type` on `zone` for `duration` seconds (a GM; empty type clears it). On a server, every client follows.",
+                          [VSPin("zone", .string), VSPin("type", .string), VSPin("duration", .float, default: .float(1800))]) { c in
+                let zone = try c.string("zone")
+                let profile = c.world.weather.zones().first { $0.zone == zone }?.profile ?? ""
+                let type = try c.string("type")
+                c.world.weather.force(zone: zone, profileKey: profile, type: type.isEmpty ? nil : type, duration: Double(try c.float("duration")))
+                return .next
+            },
+        ]
+    }
 
     // MARK: Entities
 

@@ -25,8 +25,8 @@ import EngineScene
 
 /// Which gameplay services a `NetGameplayServer` / `NetGameplayClient` runs.
 public struct NetGameplayServices: OptionSet, Sendable, Hashable, Codable {
-    public let rawValue: UInt8
-    public init(rawValue: UInt8) { self.rawValue = rawValue }
+    public let rawValue: UInt16
+    public init(rawValue: UInt16) { self.rawValue = rawValue }
 
     public static let abilities = NetGameplayServices(rawValue: 1 << 0)
     public static let targeting = NetGameplayServices(rawValue: 1 << 1)
@@ -38,12 +38,14 @@ public struct NetGameplayServices: OptionSet, Sendable, Hashable, Codable {
     public static let social = NetGameplayServices(rawValue: 1 << 6)
     /// The world's clock: the server's `TimeOfDay` sent to every client (ACRO_NEEDS 23, TimeOfDayNet.swift).
     public static let timeOfDay = NetGameplayServices(rawValue: 1 << 7)
-    public static let all: NetGameplayServices = [.abilities, .targeting, .inventory, .loot, .vendors, .quests, .social, .timeOfDay]
+    /// Each zone's weather: the server's schedule and GM overrides sent to every client (ACRO_NEEDS 25, WeatherNet.swift).
+    public static let weather = NetGameplayServices(rawValue: 1 << 8)
+    public static let all: NetGameplayServices = [.abilities, .targeting, .inventory, .loot, .vendors, .quests, .social, .timeOfDay, .weather]
 
     /// The services by name ("abilities", "targeting", "inventory", "loot", "vendors", "quests", "social").
     public static let names: [(String, NetGameplayServices)] = [
         ("abilities", .abilities), ("targeting", .targeting), ("inventory", .inventory), ("loot", .loot), ("vendors", .vendors), ("quests", .quests),
-        ("social", .social), ("timeOfDay", .timeOfDay),
+        ("social", .social), ("timeOfDay", .timeOfDay), ("weather", .weather),
     ]
 
     /// The names of the services in this set.
@@ -162,6 +164,8 @@ public final class NetGameplayServer {
     public let social: NetSocialServer?
     /// Sends the world's clock (nil without the `.timeOfDay` service).
     public let timeOfDay: NetTimeOfDayServer?
+    /// Sends each zone's weather (nil without the `.weather` service).
+    public let weather: NetWeatherServer?
     /// The social hub this server made (nil when it joined another's bus, or runs no social service).
     public var socialHub: SocialHub? { social == nil ? nil : world.social.hub }
     /// The services running.
@@ -211,6 +215,7 @@ public final class NetGameplayServer {
             social = nil
         }
         timeOfDay = services.contains(.timeOfDay) ? NetTimeOfDayServer(messages: messages, world: world) : nil
+        weather = services.contains(.weather) ? NetWeatherServer(messages: messages, world: world) : nil
         configuration.didCreate?(self)
     }
 
@@ -227,6 +232,7 @@ public final class NetGameplayServer {
         quests?.update()
         social?.update()
         timeOfDay?.update(time: Double(monotonicNanoseconds()) * 1e-9)
+        weather?.update(time: Double(monotonicNanoseconds()) * 1e-9)
     }
 
     /// Faction languages from the world's faction table: friendly factions understand each other
@@ -324,6 +330,8 @@ public final class NetGameplayClient {
     public let social: NetSocialClient?
     /// Follows the server's clock (nil without the `.timeOfDay` service).
     public let timeOfDay: NetTimeOfDayClient?
+    /// Follows the server's zone weather (nil without the `.weather` service).
+    public let weather: NetWeatherClient?
 
     /// The player entity the server assigned (nil: none yet).
     public private(set) var playerID: EntityID?
@@ -347,6 +355,7 @@ public final class NetGameplayClient {
         quests = services.contains(.quests) ? NetQuestClient(messages: messages, world: world) : nil
         social = services.contains(.social) ? NetSocialClient(messages: messages, world: world) : nil
         timeOfDay = services.contains(.timeOfDay) ? NetTimeOfDayClient(messages: messages, world: world) : nil
+        weather = services.contains(.weather) ? NetWeatherClient(messages: messages, world: world) : nil
         messages.on(NetPlayerAssignment.self) { [unowned self] assignment in
             playerID = assignment.entity
             resolvePlayer()

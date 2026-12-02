@@ -3328,6 +3328,189 @@ Not done:
 - The 8 built-in races live in code (`RaceLibrary.builtIn`); `race.new` writes any of them as a
   `.race` file to change; SampleGame has no `.race` files of its own.
 
+### Weather (`.weather`, `WeatherVolume`, `world.weather`, ACRO_NEEDS item 25, Roadmap 9A)
+
+`.weather` profiles (`WeatherProfile`: `types` of `WeatherType`, each from a built-in `base` with overrides;
+`transitionTime`, `windDirection`, `seed`, wetting / drying / snowing / melting times; `WeatherImporter`;
+presets temperate, greyhollow, frostquill, paleReaches, saltpanFlats, blackglassWaste and single-type clear,
+rain, storm, snow, sandstorm, ashfall, fog) describe a zone's climate. `WeatherVolume` places zones (box or
+sphere, blend distance, priority, `isGlobal`, `indoor` masks). `world.weather` (`WeatherNode`) resolves each
+zone's state (`WeatherSchedule`, a GM `force`, or the server's `replicated` states), blends `WeatherConditions`
+at any point, accumulates surface wetness and snow, finds `LightningFlash`es and exposes gameplay `modifier`s.
+Code: EngineScene/Gameplay/Weather (WeatherProfile.swift, WeatherSchedule.swift, WeatherWorld.swift),
+EngineAssets/Rendering/WeatherAsset.swift, EngineAssets/Audio/WeatherAudio.swift, EngineNet/Net/WeatherNet.swift
+(and `NetGameplayServices.weather` in GameplayNet.swift, now a `UInt16` option set),
+EngineRendering/Rendering/SceneRenderer+Weather.swift, the shaders weather_surface.glsl (included by
+mesh_surface.glsl under `WEATHER_SURFACE`), mesh_weather / mesh_mask_weather / mesh_paint_weather /
+mesh_paint_mask_weather / mesh_terrain_weather.frag, weather_occlusion.comp, weather_precip.vert/.frag/.glsl and
+weather_screen.frag; MobBehavior.swift (`aggroRadius(of:against:)` times the `aggroRadius` modifier);
+VisualScriptWorldNodes.swift (`weather.get`, `weather.isRaining`, `weather.modifier`, `weather.force`);
+EditorCore/EditorWeatherCommands.swift and WeatherWorkspace.swift. Docs: docs/Builders.md "Weather Builder".
+Demo scene `weather` (`DEMO_WEATHER=<preset>|off`, `DEMO_FLASH=1`, `DEMO_TIME`, `DEMO_YAW`, `DEMO_PITCH`,
+`DEMO_DISTANCE`).
+
+Tests:
+- `WeatherTests` (10 tests):
+  - Schedule: two "servers" asked in different orders get the same schedule; segments chain; only `next`
+    successions occur; durations stay in range; every type comes up within a week; different zones get
+    different weather; single-type presets never change.
+  - The weekly restart keeps `previous`.
+  - A forced storm blends in monotonically and then expires.
+  - Neighbor zones blend at a border, and nothing applies far from any volume.
+  - Indoor volumes mask the weather, and fog's `aggroRadius` modifier shortens a mob's aggro radius.
+  - Surfaces settle, dry over minutes and gather snow.
+  - Lightning: about 5 flashes a minute, the same on every machine, 2-4 strokes each, thunder delayed by
+    distance / 343.
+  - Profiles decode from the built-in types, warn about bad values and round-trip.
+  - A loopback server replicates zone weather and its clock to two clients with skewed clocks, including a
+    late joiner and a GM-forced storm.
+  - The occlusion test, run on the CPU, shelters a floor under a roof but not the roof or the open yard.
+- `WeatherToolsTests`: new, edit by type, warnings, undo, assign, state, force, schedule determinism, examples.
+
+Research, done before writing any shader. Every source below was fetched and read unless noted:
+- Lagarde 2013, "Water drop 3b – Physically based wet surfaces" (seblagarde.wordpress.com/2013/04/14/...):
+  - wet darkening: `factor = lerp(1, 0.2, (1 - metalness) × porosity)`, then `diffuse *= lerp(1, factor, wet)`;
+  - gloss rises toward 1 by `lerp(1, factor, 0.5 wet)`, with porosity estimated from roughness;
+  - water has f0 0.02, and deep puddles flatten the surface to the vertex normal.
+- Lagarde 2013, "Water drop 2b – Dynamic rain and its effects" (2013/01/03):
+  - Remember Me's 256² rain occlusion depth map rendered from above (0.2-0.32 ms);
+  - the procedural ripple formula `saturate(0.2 + 0.8 rain - frac(A + t)) × R × sin(clamp((frac - 1 + R) × 9, 0, 3) π)`;
+  - puddles appear where a flood level passes a height.
+- Tatarchuk 2006, "Artist-Directable Real-Time Rain Rendering in City Environments" (SIGGRAPH course,
+  advances.realtimerendering.com/s2006): milky drops; each lightning flash brightens the scene.
+- Garg and Nayar 2006, "Photorealistic Rendering of Rain Streaks" (ACM TOG 25(3)): a streak is the drop's
+  motion during the exposure. Its length is about v × T_exp and its opacity is proportional to 2r / (v T_exp).
+- Tariq 2007, NVIDIA "Rain" SDK whitepaper: rain as GPU particles drawn as streak billboards.
+- Wronski 2014, "Assassin's Creed 4: Road to next-gen graphics" (GDC): rain clusters follow the camera, so
+  drops don't pop in, and a 128² top-down "rain map" gives sky occlusion.
+- Wronski 2014, "Volumetric Fog" (SIGGRAPH Advances): fog density from noise animated by the wind,
+  accumulated with Beer-Lambert.
+- Schneider 2015 (Horizon Zero Dawn clouds) and Schneider and Vos 2017 ("Nubis"): the weather map's
+  precipitation channel makes clouds denser and darker and drops rain under them.
+- Ohlsson and Seipel 2004, "Real-time Rendering of Accumulated Snow" (SIGRAD): snow lies where `cos θ + noise`
+  passes a threshold, times an exposure term from a depth map that looks down from the sky.
+- Barrero 2013 (Company of Heroes 2): a top-down snow height map. The slides were blocked, so this comes from a
+  search snippet only.
+- Richardson 1981, "Stochastic simulation of daily precipitation, temperature, and solar radiation" (Water
+  Resources Research 17(1)): weather as a Markov chain (the WGEN generator). Only the DOI was checked, not the
+  full text. No public MMO talk on seeded weather turned up, so the schedule hashes seed + zone + time on a
+  clock every machine shares.
+- NOAA JetStream, "distance to a thunderstorm": thunder takes about 3 s per km. NWS, "What is lightning":
+  strokes are 20-50 ms apart, a flash lasts under half a second, and thunder is heard to about 16 km. The
+  343 m/s (sound at 20 °C) comes from the standard formula, not from a fetched page.
+
+How it renders. Nothing below runs unless the world has a `WeatherVolume`.
+
+Each frame, `resolveWeather` (in `prepare` and `beginViews`) takes the conditions at the eye. Then:
+- the weather's fog density adds to the scene's;
+- the weather's wind (direction, strength, gusts) replaces the environment's for foliage (`weatherWind`, one
+  frame late), cloud drift and particles;
+- an atmosphere sky's clouds take the weather's coverage, type and density, and darken by `cloudDarkness`;
+- the sun is dimmed by `sunlight`, and the ambient and image-based lighting are scaled by `ambient`;
+- a lightning flash multiplies the ambient (up to 3x at its peak), the clouds' color and the sky (in the screen
+  pass). When the flash has a bolt, it is drawn as a 20-point jagged additive ribbon at 60x HDR.
+
+Occlusion map:
+- an orthographic depth pass looking straight down over 80 m around the camera, snapped to texels: 128² on
+  low, 256² on medium, 512² on high and ultra;
+- it draws every opaque item, shadow caster or not, so splashes can find the ground;
+- it is redrawn every 4 frames while the snapped center stays put;
+- weather_occlusion.comp copies it into a storage buffer, because the lit shaders have no texture slot left.
+
+Lit surfaces use the weather variants only while the frame has wetness, puddles or snow (the variants include
+the light probes; `PipelineKey.weather`). Every other frame and scene keeps exactly the shaders it had.
+
+Precipitation is drawn after the particles, as procedural instanced quads (six vertices, no vertex buffers):
+- Each particle is a hashed spot in a box around the eye that moves with gravity plus wind and wraps inside
+  the box. Box sizes: rain 30 x 16 x 30 m, snow and ash 24 x 14 x 24 m, sand 30 x 10 x 30 m.
+- Particles fade near the box's sides and near the eye, and are culled below the occlusion map's surface.
+- Rain and sand are streaks along their velocity, over a 22 ms (rain) or 16 ms (sand) exposure. They are kept
+  at least about a pixel wide, with their opacity spread over the extra width.
+- Snow and ash are tumbling discs; 3% of the ash flakes glow as embers.
+- Rain splashes are squashed rings on the occlusion map's surface within 14 m, each cycle at a new random spot.
+- Counts at full intensity on high: rain 16,000, snow 9,000, sand 14,000, ash 6,000, splashes 1,800. Low draws
+  0.25x, medium 0.5x, ultra 1.6x.
+
+The screen pass is a scene effect after volumetric fog and aerial perspective, over a shared depth prepass. It
+draws:
+- dust: three noise samples over the first 300 m, Beer-Lambert, plus fine grit streaks;
+- the weather's fog on sky pixels, and on geometry beyond 1.2 km (see diagnosis 5);
+- rain shafts: six samples from 600 m to 8 km under the cloud base;
+- the flash in the sky.
+
+Diagnosis while tuning (Metal, 2560 x 1440, high quality, the `weather` scene, crops at 1x and 3x):
+1. The first storm flash washed the whole frame out to white. The flash was added as absolute light (image-based
+   lighting x4, plus 1.6 of sky radiance). It now multiplies the light already there, so it reads at any hour
+   without clipping.
+2. Snowflakes, sand grains and ash were near-black dots against a bright scene. Their light was the hemisphere
+   ambient, which an atmosphere sky keeps small because image-based lighting lights the scene. Particles now
+   take the horizon's radiance (the fog color) plus a little sun.
+3. Sand streaks then became saturated orange lines that looked like a jump to light speed. Fixed with a shorter
+   exposure (16 ms), lower opacity and a 1.5 m fade near the eye.
+4. Splash crowns read as "U" shapes. They are now thin squashed rings.
+5. Storms showed a one-pixel bright line at the horizon. The depth prepass has one sample per pixel, so the
+   ground's far rim (an MSAA edge) was geometry in the prepass but sky-colored in the scene, and got no sky fog.
+   Far geometry now gets the sky fog too.
+6. Storm skies were pale under a full cloud deck. The fog color (the clear-sky horizon) is now scaled by the
+   weather's ambient.
+7. Where the four-tap exposure is partial, the roof's dry patch has a slightly glossier rim, like a damp edge.
+   Left as is.
+
+GPU time per pass, Apple M5, 2560 x 1440, release build, `ENGINE_SCREENSHOT_FRAME=300 ENGINE_VSYNC=0`, the
+`weather` scene. Other agents were building, so allow ±0.5 ms. Times are ms per frame, averaged over the frames
+each pass ran:
+
+| Tier | scene pass: no weather / rain / snow / sandstorm | occlusion depth + copy | screen pass: rain and sand / snow | frame GPU: no weather / rain |
+|---|---|---|---|---|
+| low | 1.9 / 3.2 / 2.7 / 1.8 | 0.01 + 0.01 | 1.0 / 0.2 | 2.7 / 5.2 |
+| medium | 2.6 / 3.7 / 3.5 / 3.2 | 0.02 + 0.28 | 0.9-1.2 / 0.2 | 7.3 / 9.5 |
+| high | 2.8 / 4.2 / 3.9 / 3.6 | 0.05 + 0.4-0.5 | 0.9-1.1 / 0.2 | 8.7 / 10.5 |
+| ultra | 3.0 / 4.4 / 4.0 / 3.4 | 1.5 + 1.2-1.6 | 0.9 / 0.2 | 14.7 / 17.1 |
+
+- On high, rain adds 1.1-1.4 ms to the scene pass: the precipitation draws plus the weather shader variants.
+- The screen pass cost 1.4-1.8 ms before its loops were trimmed: rain-shaft samples from 8 to 6, dust samples
+  from 4 to 3, one noise octave per sample.
+- The ultra occlusion numbers look wrong: the same 512² depth pass and copy cost 0.05 + 0.4 ms on high. They
+  rise with ultra's contact-shadow pass (0.7 → 2.8 ms), so they are probably GPU timestamps attributed wrongly
+  under contention. They were not measured in isolation.
+
+Backends:
+- Vulkan (MoltenVK): rain, snow and the storm with a flash render byte-identical to Metal, except 2 sky pixels
+  that differ by one level in rain.
+- The `atmosphere`, `sky` and `pbr` scenes render byte-identical on Metal and Vulkan with this branch. They
+  were not compared against a build of main (there is no current main build here). The weather code only runs
+  when a `WeatherVolume` exists, and the plain mesh shader outputs did not change (recompiled, no diff).
+- WebGPU and WebGL 2: every new shader compiles to WGSL and GLSL ES (compile-shaders: no failures). The WebGL 2
+  variants are built with `-DWEATHER_NO_MAP`. Not run in a browser.
+
+Gaps:
+- WebGL 2's lit shaders don't read the occlusion map (it has no storage buffers), so surfaces under roofs get
+  wet and snowy there too. Its precipitation should still be culled by the map (vertex-stage read; unverified in a browser).
+- Puddles reflect only the sky and image-based lighting (no screen-space or planar reflection), so objects
+  standing in a puddle look a little like they float over a bright patch.
+- These don't get wet or snowy: skin, fur, transparent surfaces, and material-graph materials other than
+  terrains. Characters stay dry.
+- Missing effects: raindrops on glass or the camera lens, drips from roof edges, wet footprints, snow
+  deformation, and snow on vertical surfaces beyond the noise.
+- The occlusion map covers 80 m around the camera; beyond it, everything counts as open sky. Moving objects lag
+  up to 4 frames in it.
+- Indoor `WeatherVolume`s mask the conditions at the camera (sounds, dust, precipitation) but aren't drawn into
+  the occlusion map. The floor inside an indoor volume with no roof mesh still gets wet.
+- Rain shafts are a 2D screen-space approximation under the cloud base, not part of the volumetric cloud march,
+  so they don't follow the actual clouds. There is still only one cloud layer.
+- Lightning lights the scene uniformly (no direction and no shadows from the bolt). The bolt is a single
+  ribbon, not branched.
+- Dust, sky fog, rain shafts and the sky flash belong to the game camera's post-processing, so the editor's
+  Scene view, the Weather tab and `weather.preview` don't show them.
+- Settled ash reuses the snow cover with a grey color: there is one cover amount for both.
+- The weather clock is the wall clock (UTC) by default, so zone servers agree only as well as their clocks do
+  (clients take the server's clock).
+- The schedule restarts every week, and a GM override isn't kept across server restarts.
+- Neighbor zones blend only where the zone server's world has their volumes (border mirrors).
+- The sounds are synthesized placeholders (filtered noise). Indoors they only drop to a third of their volume;
+  there is no occlusion or reverb change.
+- The GPU numbers were taken while other agents were building; the ultra occlusion figure needs a clean run.
+
 ### Bot clients and load testing (`AcroBots`, ACRO_NEEDS item 34)
 
 docs/Server.md "Load testing". `AcroBots load --bots 300 --world-service …` starts swarm processes

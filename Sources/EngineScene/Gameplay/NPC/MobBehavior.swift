@@ -370,11 +370,14 @@ extension World {
         return nil
     }
 
-    /// `mob`'s aggro radius against `unit` (its level difference applied).
+    /// `mob`'s aggro radius against `unit` (its level difference applied, times the weather's `aggroRadius` modifier there).
     public func aggroRadius(of mob: Entity, against unit: Entity) -> Float {
         guard let behavior = get(MobBehavior.self, for: mob) else { return 0 }
         let diff: Int? = { guard let a = unitLevel(unit), let b = unitLevel(mob) else { return nil }; return a - b }()
-        return behavior.aggroRadius(levelDifference: diff)
+        let radius = behavior.aggroRadius(levelDifference: diff)
+        // Weather (ACRO_NEEDS 25): fog, storms and sandstorms shorten how far mobs notice players.
+        guard existingStore(WeatherVolume.self) != nil else { return radius }
+        return radius * max(weather.modifier("aggroRadius", at: abilityPosition(mob)), 0)
     }
 
     /// Whether `unit` counts as a player (see `MobState.isPlayer`).
