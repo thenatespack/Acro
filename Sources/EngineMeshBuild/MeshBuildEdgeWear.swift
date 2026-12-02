@@ -264,10 +264,12 @@ enum MeshBuildEdgeWear {
     }
 
     /// Computes and stores the edge coordinates of a part's mesh for `wear` of `look`.
-    static func apply(to geometry: inout MeshGeometry, wear: Float, look: MeshBuildLook) {
+    /// `edgesFrom`: find the convex edges on this mesh instead (a decimated sculpt's full mesh: big
+    /// triangles over gentle bumps meet at angles that would read as edges).
+    static func apply(to geometry: inout MeshGeometry, wear: Float, look: MeshBuildLook, edgesFrom source: MeshGeometry? = nil) {
         let b = geometry.bounds
         let width = bandWidth(size: b.halfExtent * 2, wear: wear, look: look)
-        let edges = convexEdges(geometry, width: width)
+        let edges = convexEdges(source ?? geometry, width: width)
         store(coordinates(geometry, edges: edges, width: width), in: &geometry)
     }
 }

@@ -40,6 +40,23 @@ public struct MeshBuildSculptMesh: Sendable {
     /// One per triangle (empty: every triangle is group 0).
     public var triangleGroups: [UInt16]
     public var groupCount: Int
+    /// Detail levels 1 and 2, coarser decimations of the same surface (MeshBuildSculptReduce.swift); empty unless asked for.
+    public var detailLevels: [MeshBuildSculptMesh] = []
+    /// A baked sculpt's (`bake`) full mesh in the sculpt's space, which the bake reads normals and
+    /// occlusion from (MeshBuildBake.swift); `geometry` is then the low mesh with atlas UVs.
+    public var bakeSource: MeshGeometry? = nil
+    /// A decimated sculpt's full mesh and its triangles' groups (nil when not decimated).
+    public var fullGeometry: MeshGeometry? = nil
+    public var fullTriangleGroups: [UInt16] = []
+
+    /// The full mesh as a sculpt mesh (itself when not decimated).
+    var full: MeshBuildSculptMesh {
+        guard let fullGeometry else { return self }
+        return MeshBuildSculptMesh(geometry: fullGeometry, triangleGroups: fullTriangleGroups, groupCount: groupCount)
+    }
+
+    /// How far the bake looks for the full surface from the low one, meters.
+    public var bakeRayDistance: Float = 0
 
     /// The groups that own triangles, in order.
     public var presentGroups: [Int] {
@@ -368,6 +385,22 @@ public struct MeshBuildSculptPieces: Sendable {
     /// The meshes of sculpts and look parts, and the sculpts' warnings.
     var meshes: [Int: MeshGeometry]
     var sculptWarnings: [Int: [String]]
+    /// With `detailLevels`: the meshes of sculpts, look parts and blend layers at detail levels 1
+    /// and 2 (MeshBuildSculptReduce.swift); an empty mesh draws nothing at that level.
+    var levelMeshes: [Int: [MeshGeometry]] = [:]
+    /// Simplified or baked sculpts' full (undecimated) meshes by drawing part, finished like theirs.
+    var fullMeshes: [Int: MeshGeometry] = [:]
+    /// Baked sculpts (`bake`, MeshBuildBake.swift) by the sculpt's index.
+    var bakes: [Int: Bake] = [:]
+
+    /// A baked sculpt: its full mesh (finished like its pieces), the parts drawing its low mesh
+    /// (the sculpt, or its look pieces and blend layers) and the texture's size.
+    struct Bake {
+        var high: MeshGeometry
+        var rayDistance: Float
+        var textureSize: Int
+        var parts: [Int]
+    }
 
     /// Part `i`'s mesh in its own space (nil for sculpted parts, groups and split sculpts).
     public func geometry(_ i: Int, warnings: inout [String]) -> MeshGeometry? {
@@ -391,12 +424,13 @@ extension MeshBuildSculpting {
     /// `blending`: their looks blend across the boundaries (MeshBuildSculptBlend.swift): blend
     /// layer parts are appended after the looks, and meshes carry group weights in their paint for
     /// `MeshBuildImporter.finishBlends` (without it, meshes have no paint).
-    public func splittingLooks(blending: Bool = false) -> MeshBuildSculptPieces {
+    /// `detailLevels`: also the meshes at detail levels 1 and 2 (`levelMeshes`).
+    public func splittingLooks(blending: Bool = false, detailLevels: Bool = false) -> MeshBuildSculptPieces {
         var out = MeshBuildSculptPieces(build: build, sculpted: sculpted, pieceOf: [:], owners: [:], meshes: [:], sculptWarnings: [:])
         var names = Set(build.parts.map(\.name))
         for (i, sculpt) in build.parts.enumerated() where sculpt.shape == .sculpt && !sculpted.contains(i) {
             var warnings = sculpt.fieldWarnings
-            var mesh = sculpt.sculptMesh(warnings: &warnings)
+            var mesh = sculpt.sculptMesh(warnings: &warnings, detailLevels: detailLevels)
             out.sculptWarnings[i] = warnings
             if !blending { mesh?.geometry.paint = nil }
             guard let mesh else { continue }
@@ -409,11 +443,29 @@ extension MeshBuildSculpting {
             }
             let groups = sculpt.sculptLookGroups()
             let present = mesh.presentGroups.filter { $0 < groups.lookSources.count }
+            func recordBake(_ parts: [Int]) {
+                guard let source = mesh.bakeSource, let bake = sculpt.bake else { return }
+                out.bakes[i] = MeshBuildSculptPieces.Bake(high: finished(source), rayDistance: mesh.bakeRayDistance,
+                                                          textureSize: bake.effectiveTextureSize, parts: parts)
+            }
             guard present.count > 1 else {
                 var whole = mesh.geometry
                 whole.paint = nil
                 out.meshes[i] = finished(whole)
                 if let g = present.first, groups.lookSources[g] != nil { out.build.parts[i] = sculpt.sculptLookPart(groups, group: g) }
+                if !mesh.detailLevels.isEmpty {
+                    out.levelMeshes[i] = mesh.detailLevels.map { level in
+                        var g = level.geometry
+                        g.paint = nil
+                        return finished(g)
+                    }
+                }
+                if mesh.fullGeometry != nil {
+                    var g = mesh.full.geometry
+                    g.paint = nil
+                    out.fullMeshes[i] = finished(g)
+                }
+                recordBake([i])
                 continue
             }
             out.build.parts[i].sculptChildren = []
@@ -449,9 +501,13 @@ extension MeshBuildSculpting {
                 (piece.position, piece.rotation, piece.size, piece.mirror, piece.repetition) = (.zero, .zero, Vec3(1, 1, 1), nil, nil)
                 (piece.deform, piece.subdivide, piece.resolution, piece.noise, piece.sculptChildren) = (nil, nil, nil, nil, [])
                 piece.reflection = Vec3(1, 1, 1)
-                blend.pieces[g] = addPart(piece, mesh.submesh(g))
+                let index = addPart(piece, mesh.submesh(g))
+                blend.pieces[g] = index
                 out.owners[name] = groups.members[g].map { sculpt.sculptChildren[$0].part.name }
+                if !mesh.detailLevels.isEmpty { out.levelMeshes[index] = mesh.detailLevels.map { finished($0.submesh(g)) } }
+                if mesh.fullGeometry != nil { out.fullMeshes[index] = finished(mesh.full.submesh(g)) }
             }
+            defer { recordBake(blend.pieces.compactMap { $0 } + blend.layers.compactMap { $0 }) }
             guard blending, mesh.geometry.paint != nil else { continue }
             // Blend layers: each look over the other looks' textures where it has weight.
             for g in present where blend.blends[g] {
@@ -469,6 +525,12 @@ extension MeshBuildSculpting {
                 let index = addPart(piece, layer)
                 blend.layers[g] = index
                 out.layers.insert(index)
+                if !mesh.detailLevels.isEmpty {
+                    out.levelMeshes[index] = mesh.detailLevels.map { level in
+                        let crossFades: (Int) -> Bool = { h in present.contains(h) && blend.blends[h] && blend.classes[h] != blend.classes[g] }
+                        return level.blendLayer(group: g, crossFades: crossFades).map(finished) ?? MeshGeometry(vertices: [], indices: [])
+                    }
+                }
             }
             out.blends[i] = blend
         }

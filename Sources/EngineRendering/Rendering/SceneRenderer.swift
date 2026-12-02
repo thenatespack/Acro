@@ -410,7 +410,9 @@ public final class SceneRenderer {
             case .astc4x4RG: 2
             default: 0
             }
-            flags = Vec4(material.alphaCutoff, material.normalTexture != nil ? 1 : 0, normalLayout, reflected ? 1 : 0)
+            // w: 1 the occlusion slot holds the planar reflection, -1 a baked normal and occlusion (`Material.bakedSurface`).
+            let occlusionSlot: Float = reflected ? 1 : material.bakedSurface && material.graph == nil ? -1 : 0
+            flags = Vec4(material.alphaCutoff, material.normalTexture != nil ? 1 : 0, normalLayout, occlusionSlot)
             triplanar = material.graph == nil ? material.triplanar?.packed ?? .zero : .zero
         }
     }

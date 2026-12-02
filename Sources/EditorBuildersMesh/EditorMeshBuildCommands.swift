@@ -1,5 +1,6 @@
 import EditorCore
 import Engine
+import EngineMCP
 import Foundation
 
 /// The mesh builder tools: `meshBuild.new`, `meshBuild.get`, `meshBuild.set`, `meshBuild.edit`.
@@ -456,5 +457,30 @@ public enum MeshBuildEditCommand: EditorCommand {
             build.animations[i].tracks += tracks
         }
         return build.materializingCages()  // a cage's `from` becomes points to edit
+    }
+}
+
+// A sculpt's `simplify` and `bake` take `true` or an object (MeshBuildSculptOptions.swift); the probe only sees the first.
+extension MeshBuildSimplify: JSONSchemaProviding {
+    public static var jsonSchema: JSON {
+        [
+            "description": "Sculpts only: decimate the mesh (true, or an object). tolerance: meters the surface may move (default a quarter cell); ratio (0-1) or triangles: a target count.",
+            "oneOf": [
+                ["type": "boolean"],
+                ["type": "object", "properties": ["ratio": ["type": "number"], "triangles": ["type": "integer"], "tolerance": ["type": "number"]]],
+            ],
+        ]
+    }
+}
+
+extension MeshBuildBake: JSONSchemaProviding {
+    public static var jsonSchema: JSON {
+        [
+            "description": "Sculpts only: a low mesh with the full mesh's normals and occlusion baked into a texture (true, or an object). textureSize 128-2048 (default 512), ratio: share of triangles kept (default 0.1).",
+            "oneOf": [
+                ["type": "boolean"],
+                ["type": "object", "properties": ["textureSize": ["type": "integer"], "ratio": ["type": "number"]]],
+            ],
+        ]
     }
 }
