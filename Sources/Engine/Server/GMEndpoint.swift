@@ -109,16 +109,19 @@ public final class GMAuthenticator: @unchecked Sendable {
         let key = parts[1].trimmingCharacters(in: .whitespaces)
         guard key.count >= 16, key.count <= 128 else { return count(nil) }
         let now = Date().timeIntervalSince1970
-        let tooMany = lock.withLock { () -> Bool in
-            failures = failures.filter { now - $0 < 60 }
-            return failures.count >= 30
-        }
-        if tooMany { return count(nil) }  // 30 failures a minute: everyone waits (keys are 256 bits; this only slows noise)
         if let consoleKey, Self.constantTimeEqual(key, consoleKey) {
             return count(MCPPrincipal(id: "console", name: "console", role: AcroRole.admin.rawValue, credential: "console"))
         }
         if let cached = lock.withLock({ cache[key] }), cached.until > now { return count(cached.principal) }
         guard let loginURL else { return count(nil) }
+        // 30 failures a minute pause new lookups at the login server (keys are 256 bits; this only
+        // slows noise and spares the login server). The console key and keys verified in the last
+        // 30 s are checked above, so a flood of bad keys can't lock out a GM who is working.
+        let tooMany = lock.withLock { () -> Bool in
+            failures = failures.filter { now - $0 < 60 }
+            return failures.count >= 30
+        }
+        if tooMany { return count(nil) }
         let principal = Self.whoami(loginURL: loginURL, key: key)
         lock.withLock {
             if cache.count > 1000 { cache = cache.filter { $0.value.until > now } }
