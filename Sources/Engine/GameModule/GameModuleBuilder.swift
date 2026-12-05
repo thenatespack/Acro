@@ -142,17 +142,22 @@ public struct GameModuleBuilder: Sendable {
     }
 
     /// Windows: the host's import library, which resolves Engine's symbols to imports from the
-    /// host executable, and an export of the entry point. SwiftPM compiles the game target with
-    /// `-static`, which leaves `@_cdecl` functions unexported, so the link exports it by name.
-    /// Empty elsewhere.
+    /// host executable, the engine module DLLs' import libraries beside it (`engineDLLModules`,
+    /// see Package.swift "Engine DLLs on Windows"), and an export of the entry point. SwiftPM
+    /// compiles the game target with `-static`, which leaves `@_cdecl` functions unexported, so
+    /// the link exports it by name. Empty elsewhere.
     func windowsLinkFlags(objects: [URL]) -> [String] {
         #if os(Windows)
         var flags: [String] = []
-        if let hostImportLibrary { flags.append(hostImportLibrary.path) }
+        if let hostImportLibrary {
+            flags.append(hostImportLibrary.path)
+            flags += Self.engineImportLibraries(besides: hostImportLibrary).map(\.path)
+        }
         // The objects ask for the libraries of Engine's C modules (autolinking through the
-        // module maps under Windows/). The host already has them and the module gets those
-        // symbols from it, and a machine with only the editor installed has no zlib.lib to
-        // find; Engine's own libraries would bind imports to the unused Engine.dll.
+        // module maps under Windows/). The engine DLLs already have them and the module gets those
+        // symbols from them, and a machine with only the editor installed has no zlib.lib to
+        // find. They ask for the engine modules' libraries too, by name: Engine.lib would bind
+        // imports to the unused Engine.dll, and the others are passed by path above.
         for library in Self.hostOnlyLibraries { flags += ["-Xlinker", "/NODEFAULTLIB:\(library).lib"] }
         return flags + Self.entryPointSymbols(in: objects).flatMap { ["-Xlinker", "/EXPORT:\($0)"] }
         #else
@@ -163,6 +168,17 @@ public struct GameModuleBuilder: Sendable {
     /// The engine's modules (Package.swift's `engineModules`): `Engine` re-exports the rest.
     static let engineModules = ["EngineCore", "EngineScene", "EngineGraphics", "EngineBackends", "EngineText", "EnginePhysics",
                                 "EngineAudio", "EngineAssets", "EngineMeshBuild", "EngineNet", "EngineUI", "EngineRendering", "Engine"]
+
+    /// The modules that are DLLs of their own on Windows (all but Engine, which the host links in).
+    static var engineDLLModules: [String] { Array(engineModules.dropLast()) }
+
+    /// The import libraries of the engine module DLLs (`EngineCore.lib` ...) in the folder of
+    /// `hostImportLibrary`, which builds of the engine write beside the executable. Windows only.
+    static func engineImportLibraries(besides hostImportLibrary: URL) -> [URL] {
+        let folder = hostImportLibrary.deletingLastPathComponent()
+        return engineDLLModules.map { folder.appendingPathComponent("\($0).lib") }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
 
     /// Libraries a game module's objects autolink that only the host links (Windows).
     static let hostOnlyLibraries = ["zlib", "vulkan-1", "glfw3", "EngineMCP"] + engineModules

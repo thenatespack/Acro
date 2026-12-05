@@ -13,3 +13,12 @@ package func registerMeshBuildImporters(_ registry: inout AssetImporterRegistry)
     registry.register(CharacterImporter())
     registry.register(GroomImporter())
 }
+
+#if ENGINE_DLLS
+/// The same for ENGINE_DLLS builds (Windows: each engine module is a DLL of its own), where
+/// EngineAssets looks this up at run time (`MeshBuildRegistration` there).
+@_cdecl("acro_engineMeshBuild_registerImporters_c")
+public func registerMeshBuildImportersFromC(_ registry: UnsafeMutableRawPointer) {
+    registerMeshBuildImporters(&registry.assumingMemoryBound(to: AssetImporterRegistry.self).pointee)
+}
+#endif

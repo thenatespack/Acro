@@ -161,24 +161,40 @@ let textureCodecCXXFlags: [CXXSetting] = isDependencyCheckout ? [] : [.unsafeFla
 // --export-dynamic. unsafeFlags, so only in a checkout of this package (see above).
 let exportsSymbols: [LinkerSetting] = isDependencyCheckout ? [] : [.unsafeFlags(["-Xlinker", "--export-dynamic"], .when(platforms: [.linux]))]
 
-// Windows: a DLL can't leave symbols undefined, so a game module links against its host's
-// import library and imports Engine from the running Editor.exe / GameRunner.exe by name. That
-// needs Engine compiled with its public symbols exported (dllexport) and its importers using
-// dllimport. SwiftPM compiles library targets with -static on Windows, which does neither,
-// except targets in a .dynamic product. So on Windows Engine's product is .dynamic: Engine is
-// compiled for export, the hosts (same package, so still linked statically) export its symbols
-// and get Editor.lib / GameRunner.lib beside them, and game targets in other packages compile
-// against it with dllimport. swift build also writes an Engine.dll that nothing loads.
+// Engine DLLs on Windows. A DLL can't leave symbols undefined, so a game module imports the
+// engine's symbols by name from the images that have them: that needs the engine compiled with
+// its public symbols exported (dllexport) and its importers using dllimport. SwiftPM compiles
+// library targets with -static on Windows, which does neither, except targets in a .dynamic
+// product. And a PE image exports at most 65,535 symbols, fewer than the engine has (89,000 in
+// a debug build, where -enable-testing exports internal ones too), so no one image can export
+// it all. On Windows (`engineDLLs`) the engine is therefore one DLL per module:
+// - Every module but Engine is a package of its own, Sources/<Module>/Package.swift (the same
+//   file for all, see Scripts/sync-windows-packages.sh), with a .dynamic product: EngineCore.dll
+//   ... EngineRendering.dll, each exporting its module's symbols. Their C libraries are packages
+//   too: Sources/Package.swift (vendored) and Windows/Package.swift (system module maps). This
+//   takes separate packages: SwiftPM links a same-package executable's targets statically
+//   whatever their products, and a .dynamic product copies in the targets of its own package
+//   it depends on, so products of one package can't share a module.
+// - Engine stays here, in a .dynamic product. The hosts (same package, so they link it
+//   statically) export its symbols and get Editor.lib / GameRunner.lib beside them; game modules
+//   link against that and the modules' import libraries (EngineCore.lib ...), see
+//   GameModuleBuilder. Exported games (another package) load Engine.dll; swift build writes one
+//   here too, which the hosts don't use.
+// `applyEngineDLLs` (at the end) rewrites the package for that. ACRO_ENGINE_DLLS=1 builds this
+// layout on macOS and Linux too (dylibs, .so), to check it there.
 #if os(Windows)
-let engineProductType: Product.Library.LibraryType? = .dynamic
+let engineDLLs = !wasmBuild
 #else
-let engineProductType: Product.Library.LibraryType? = nil
+let engineDLLs = ProcessInfo.processInfo.environment["ACRO_ENGINE_DLLS"].map { $0 != "0" && !$0.isEmpty } ?? false
 #endif
+let engineProductType: Product.Library.LibraryType? = engineDLLs ? .dynamic : nil
 
-// Every engine module is in the Engine product, so on Windows (a .dynamic product) all of them
-// are compiled with their public symbols exported.
+// The engine's modules, bottom up; the Engine product has all of them (only Engine with `engineDLLs`).
 let engineModules = ["EngineCore", "EngineScene", "EngineGraphics", "EngineBackends", "EngineText", "EnginePhysics", "EngineAudio",
                      "EngineAssets", "EngineMeshBuild", "EngineNet", "EngineUI", "EngineRendering", "Engine"]
+// On Windows each of these has its own package (Sources/<Module>/Package.swift, excluded from the
+// targets here).
+let engineModulePackages = Array(engineModules.dropLast())
 
 // The builder tabs' modules (see the EditorBuilders target).
 let editorBuilderModules = ["EditorBuildersMesh", "EditorBuildersWorld", "EditorBuilders2D", "EditorBuildersAnimation", "EditorBuildersLogic",
@@ -289,7 +305,7 @@ let package = Package(
     name: "Acro",
     platforms: [.macOS(.v14)],
     products: [
-        .library(name: "Engine", type: engineProductType, targets: engineModules),
+        .library(name: "Engine", type: engineProductType, targets: engineDLLs ? ["Engine"] : engineModules),
         .library(name: "EngineMCP", targets: ["EngineMCP"]),
         .executable(name: "Demo", targets: ["Demo"]),
         .executable(name: "Editor", targets: ["Editor"]),
@@ -320,32 +336,35 @@ let package = Package(
             // Only 4x4 blocks are used: smaller per-block working sets.
             cxxSettings: [.define("ASTCENC_BLOCK_MAX_TEXELS", to: "16")] + textureCodecCXXFlags + textureCodecWasmFlags
         ),
-        .target(name: "EngineCore", dependencies: zlibDependency + ["CStbImage"] + wasiFoundationDependency, resources: [.copy("Shaders"), .copy("Fonts")],
+        // The C targets above have Windows copies in Sources/Package.swift and Windows/Package.swift,
+        // and the engine modules below (but Engine) in Sources/<Module>/Package.swift, which is why
+        // they exclude it (see "Engine DLLs on Windows"): keep those in step.
+        .target(name: "EngineCore", dependencies: zlibDependency + ["CStbImage"] + wasiFoundationDependency, exclude: ["Package.swift"], resources: [.copy("Shaders"), .copy("Fonts")],
                 swiftSettings: engineSwiftSettings, linkerSettings: windowsLinkerSettings),
-        .target(name: "EngineScene", dependencies: ["EngineCore"], swiftSettings: engineSwiftSettings, linkerSettings: windowsLinkerSettings),
-        .target(name: "EngineGraphics", dependencies: ["EngineCore"] + textureCodecDependency, swiftSettings: engineSwiftSettings,
+        .target(name: "EngineScene", dependencies: ["EngineCore"], exclude: ["Package.swift"], swiftSettings: engineSwiftSettings, linkerSettings: windowsLinkerSettings),
+        .target(name: "EngineGraphics", dependencies: ["EngineCore"] + textureCodecDependency, exclude: ["Package.swift"], swiftSettings: engineSwiftSettings,
                 linkerSettings: windowsLinkerSettings),
-        .target(name: "EngineBackends", dependencies: ["EngineGraphics"] + backendDependencies + webDependencies, swiftSettings: engineSwiftSettings,
+        .target(name: "EngineBackends", dependencies: ["EngineGraphics"] + backendDependencies + webDependencies, exclude: ["Package.swift"], swiftSettings: engineSwiftSettings,
                 linkerSettings: windowsLinkerSettings),
         // UI/Icons: Lucide icon paths (ISC), see its LICENSES.md.
-        .target(name: "EngineText", dependencies: ["EngineScene", "EngineGraphics", "CStbTrueType"], exclude: ["UI/Icons/LICENSES.md"],
+        .target(name: "EngineText", dependencies: ["EngineScene", "EngineGraphics", "CStbTrueType"], exclude: ["Package.swift", "UI/Icons/LICENSES.md"],
                 swiftSettings: engineSwiftSettings, linkerSettings: windowsLinkerSettings),
-        .target(name: "EnginePhysics", dependencies: ["EngineScene", "EngineGraphics"], swiftSettings: engineSwiftSettings,
+        .target(name: "EnginePhysics", dependencies: ["EngineScene", "EngineGraphics"], exclude: ["Package.swift"], swiftSettings: engineSwiftSettings,
                 linkerSettings: windowsLinkerSettings),
-        .target(name: "EngineAudio", dependencies: ["EngineScene", "CAudio"] + webDependencies, swiftSettings: engineSwiftSettings,
+        .target(name: "EngineAudio", dependencies: ["EngineScene", "CAudio"] + webDependencies, exclude: ["Package.swift"], swiftSettings: engineSwiftSettings,
                 linkerSettings: windowsLinkerSettings),
-        .target(name: "EngineAssets", dependencies: ["EnginePhysics", "EngineAudio"], swiftSettings: engineSwiftSettings,
+        .target(name: "EngineAssets", dependencies: ["EnginePhysics", "EngineAudio"], exclude: ["Package.swift"], swiftSettings: engineSwiftSettings,
                 linkerSettings: windowsLinkerSettings),
         // The Mesh Builder's algorithms (sculpting, looks, AO, LOD, foliage...) and the importers
         // that run them. Nothing below Engine depends on it, so it compiles alongside EngineRendering.
-        .target(name: "EngineMeshBuild", dependencies: ["EngineAssets"], swiftSettings: engineSwiftSettings,
+        .target(name: "EngineMeshBuild", dependencies: ["EngineAssets"], exclude: ["Package.swift"], swiftSettings: engineSwiftSettings,
                 linkerSettings: windowsLinkerSettings),
         // WebAssembly: the browser's WebSocket (JavaScriptKit) is the client transport.
-        .target(name: "EngineNet", dependencies: ["EnginePhysics"] + zlibDependency + webDependencies + cryptoDependencies + quicDependencies, swiftSettings: engineSwiftSettings,
+        .target(name: "EngineNet", dependencies: ["EnginePhysics"] + zlibDependency + webDependencies + cryptoDependencies + quicDependencies, exclude: ["Package.swift"], swiftSettings: engineSwiftSettings,
                 linkerSettings: windowsLinkerSettings),
-        .target(name: "EngineUI", dependencies: ["EngineText", "EngineBackends", "EnginePhysics"], swiftSettings: engineSwiftSettings,
+        .target(name: "EngineUI", dependencies: ["EngineText", "EngineBackends", "EnginePhysics"], exclude: ["Package.swift"], swiftSettings: engineSwiftSettings,
                 linkerSettings: windowsLinkerSettings),
-        .target(name: "EngineRendering", dependencies: ["EngineAssets", "EngineText"], swiftSettings: engineSwiftSettings,
+        .target(name: "EngineRendering", dependencies: ["EngineAssets", "EngineText"], exclude: ["Package.swift"], swiftSettings: engineSwiftSettings,
                 linkerSettings: windowsLinkerSettings),
         // EngineMCP (Foundation only) lets any game host an MCP server (`EngineConfig.mcp`).
         .target(
@@ -412,3 +431,44 @@ let package = Package(
         .testTarget(name: "EngineMCPTests", dependencies: ["EngineMCP"]),
     ] as [Target])
 )
+
+// Engine DLLs on Windows (see above): the engine modules but Engine, and their C libraries, come
+// from packages of their own, so their targets go and dependencies on them become dependencies on
+// those packages' products. A module's dependents get the products of everything below it too: a
+// DLL or executable links only the import libraries of the products its targets name.
+func applyEngineDLLs(to package: Package) {
+    let cLibraryPackages = ["CZlib": "Windows", "CVulkan": "Windows", "CGLFW": "Windows", "CStbImage": "Sources",
+                            "CStbTrueType": "Sources", "CAudio": "Sources", "CTextureCodec": "Sources", "CQuic": "Sources"]
+    func named(_ dependency: Target.Dependency) -> (name: String, condition: TargetDependencyCondition?)? {
+        switch dependency {
+        case .targetItem(let name, let condition), .byNameItem(let name, let condition): return (name, condition)
+        default: return nil
+        }
+    }
+    var below: [String: Set<String>] = [:]
+    for module in engineModulePackages {  // bottom up
+        guard let target = package.targets.first(where: { $0.name == module }) else { fatalError("No \(module) target") }
+        let direct = target.dependencies.compactMap { named($0)?.name }.filter { engineModulePackages.contains($0) }
+        below[module] = direct.reduce(into: Set(direct)) { $0.formUnion(below[$1, default: []]) }
+    }
+    package.targets.removeAll { engineModulePackages.contains($0.name) || cLibraryPackages[$0.name] != nil }
+    var usedPackages = Set<String>()
+    for target in package.targets {
+        var seen = Set<String>()
+        target.dependencies = target.dependencies.flatMap { dependency -> [Target.Dependency] in
+            guard let (name, condition) = named(dependency) else { return [dependency] }
+            if engineModulePackages.contains(name) {
+                let modules = ([name] + below[name, default: []].sorted()).filter { seen.insert($0).inserted }
+                usedPackages.formUnion(modules)
+                return modules.map { .product(name: $0, package: $0, condition: condition) }
+            }
+            if let owner = cLibraryPackages[name] {
+                usedPackages.insert(owner)
+                return seen.insert(name).inserted ? [.product(name: name, package: owner, condition: condition)] : []
+            }
+            return [dependency]
+        }
+    }
+    package.dependencies += usedPackages.sorted().map { .package(path: $0 == "Windows" || $0 == "Sources" ? $0 : "Sources/\($0)") }
+}
+if engineDLLs { applyEngineDLLs(to: package) }

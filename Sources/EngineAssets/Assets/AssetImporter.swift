@@ -8,6 +8,9 @@ import EngineCore
 import EngineGraphics
 import EnginePhysics
 import EngineScene
+#if ENGINE_DLLS && os(Windows)
+import WinSDK
+#endif
 
 // Importers turn a source file in `Assets/` into CPU-side objects (`ImportedAsset`).
 //
@@ -342,5 +345,34 @@ package enum BuiltInImporterName {
 /// (EngineMeshBuild/MeshBuildRegistration.swift); the linker connects the two. Every product
 /// links all engine modules (the Engine library), so the definition is always present and
 /// `builtIn` is complete without a startup call.
+///
+/// ENGINE_DLLS (Windows, where each engine module is a DLL of its own: Package.swift, "Engine
+/// DLLs on Windows"): a DLL can't leave the symbol to be found later, so EngineMeshBuild exports a
+/// C function for it instead, looked up at run time (`MeshBuildRegistration`).
+#if ENGINE_DLLS
+func registerMeshBuildImporters(_ registry: inout AssetImporterRegistry) {
+    guard let function = MeshBuildRegistration.function else { return }
+    withUnsafeMutablePointer(to: &registry) { function(UnsafeMutableRawPointer($0)) }
+}
+
+/// EngineMeshBuild's `acro_engineMeshBuild_registerImporters_c(AssetImporterRegistry *)`.
+enum MeshBuildRegistration {
+    typealias Function = @convention(c) (UnsafeMutableRawPointer) -> Void
+    static let symbol = "acro_engineMeshBuild_registerImporters_c"
+
+    nonisolated(unsafe) static let function: Function? = {
+        #if os(Windows)
+        // From the executable's folder, where it is: the hosts and exported games load it anyway.
+        guard let library = "EngineMeshBuild.dll".withCString(encodedAs: UTF16.self, { LoadLibraryW($0) }),
+              let address = GetProcAddress(library, symbol) else { return nil }
+        return unsafeBitCast(address, to: Function.self)
+        #else
+        guard let address = dlsym(dlopen(nil, RTLD_NOW), symbol) else { return nil }
+        return unsafeBitCast(address, to: Function.self)
+        #endif
+    }()
+}
+#else
 @_silgen_name("acro_engineMeshBuild_registerImporters")
 func registerMeshBuildImporters(_ registry: inout AssetImporterRegistry)
+#endif
