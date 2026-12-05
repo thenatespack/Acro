@@ -217,7 +217,8 @@ final class WebTransportSession {
         guard let conn else { return }
         var buffer = [UInt8](repeating: 0, count: 1500)
         for _ in 0..<512 {
-            let count = buffer.withUnsafeMutableBufferPointer { acro_quic_write(conn, $0.baseAddress, $0.count) }
+            // Int(): the C `long` is 32-bit on Windows.
+            let count = Int(buffer.withUnsafeMutableBufferPointer { acro_quic_write(conn, $0.baseAddress, $0.count) })
             if count > 0 {
                 send(Array(buffer[0..<count]))
             } else {
