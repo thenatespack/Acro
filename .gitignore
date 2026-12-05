@@ -9,3 +9,4 @@ logos/*
 Assets/*
 # Scripts/make-editor-app.sh output
 /Build/
+ACRO_NEEDS.md

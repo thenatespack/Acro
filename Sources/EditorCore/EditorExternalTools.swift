@@ -159,6 +159,26 @@ public enum ExternalLaunch {
         return words
     }
 
+    #if os(Windows)
+    /// `name` as a full path: itself if it has a drive or folder; else the first match on the
+    /// PATH (trying the PATHEXT extensions when it has none); else System32 (cmd.exe, explorer.exe).
+    static func windowsExecutable(_ name: String) -> String {
+        if name.contains("\\") || name.contains(":") { return name }
+        let environment = ProcessInfo.processInfo.environment
+        let path = environment["Path"] ?? environment["PATH"] ?? ""
+        let extensions = name.contains(".") ? [""]
+            : [""] + (environment["PATHEXT"] ?? ".COM;.EXE;.BAT;.CMD").split(separator: ";").map(String.init)
+        for folder in path.split(separator: ";") where !folder.isEmpty {
+            for ext in extensions {
+                let candidate = "\(folder)\\\(name)\(ext)"
+                var isDirectory: ObjCBool = false
+                if FileManager.default.fileExists(atPath: candidate, isDirectory: &isDirectory), !isDirectory.boolValue { return candidate }
+            }
+        }
+        return "C:\\Windows\\System32\\\(name)"
+    }
+    #endif
+
     /// Runs `command` without waiting; when it exits with an error, `failed` gets a message.
     @MainActor
     static func launch(_ command: [String], failed: @escaping @MainActor (String) -> Void) {
@@ -168,11 +188,11 @@ public enum ExternalLaunch {
             process.executableURL = URL(fileURLWithPath: executable)
             process.arguments = Array(command.dropFirst())
         } else {
-            // cmd.exe / explorer.exe: found on the PATH.
+            // A bare name (code, cmd.exe, explorer.exe): found on the PATH.
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
             process.arguments = command
             #if os(Windows)
-            process.executableURL = URL(fileURLWithPath: "C:\\Windows\\System32\\\(executable)")
+            process.executableURL = URL(fileURLWithPath: windowsExecutable(executable))
             process.arguments = Array(command.dropFirst())
             #endif
         }

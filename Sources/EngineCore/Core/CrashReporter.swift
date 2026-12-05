@@ -78,9 +78,7 @@ public enum CrashReporter {
     /// nil if a report was already written or the file couldn't be created.
     @discardableResult
     public static func writeReport(reason: String, directory: URL? = nil, backtrace: [String]? = nil) -> URL? {
-        // A signal handler can't wait for this lock: if the crash happened inside `setInfo`, skip it.
-        let acquired = lock.try()
-        if !acquired && !Thread.isMainThread { return nil }
+        guard let acquired = acquireForCrash() else { return nil }
         defer { if acquired { lock.unlock() } }
         if reported { return nil }
         reported = true
@@ -155,11 +153,24 @@ public enum CrashReporter {
 
     nonisolated(unsafe) private static var hooksRan = false
 
+    /// Takes `lock` on a crash path, where waiting for it could deadlock (the crash may have
+    /// happened while this thread held it, inside `setInfo` or `addFatalHook`). Off the main
+    /// thread: one try, nil if it is held (skip). On the main thread, which must still report:
+    /// tries for up to 100 ms, so a background thread holding it briefly finishes first; false
+    /// after that (most likely this thread holds it; go on without it).
+    private static func acquireForCrash() -> Bool? {
+        if lock.try() { return true }
+        guard Thread.isMainThread else { return nil }
+        for _ in 0..<100 {
+            Thread.sleep(forTimeInterval: 0.001)
+            if lock.try() { return true }
+        }
+        return false
+    }
+
     /// Runs the fatal hooks once per process (a fatal error usually ends in a signal too).
     static func runFatalHooks() {
-        // Like `writeReport`: don't wait for the lock from a signal handler on another thread.
-        let acquired = lock.try()
-        if !acquired && !Thread.isMainThread { return }
+        guard let acquired = acquireForCrash() else { return }
         let hooks: [() -> Void]
         if hooksRan {
             hooks = []

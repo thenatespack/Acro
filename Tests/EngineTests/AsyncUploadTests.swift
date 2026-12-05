@@ -320,7 +320,10 @@ private func close(_ a: [Float], _ b: [Float]) -> Bool {
         release.signal()
         release.signal()
         // Polled rather than waited for: waiting for a background job helps run background jobs.
-        while !(blockers + queued).allSatisfy(\.isComplete) { Thread.sleep(forTimeInterval: 0.001) }
+        let deadline = Date().addingTimeInterval(30)
+        while !(blockers + queued).allSatisfy(\.isComplete) && Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
+        let finished = (blockers + queued).allSatisfy(\.isComplete)
+        try #require(finished, "background jobs didn't finish in 30 s")
         #expect(log.lock.withLock { log.backgroundRan } == 20)
         #expect(log.lock.withLock { log.backgroundOnCaller } == 0)
         #expect(blockers[0].priority == .background)
@@ -351,7 +354,9 @@ private func close(_ a: [Float], _ b: [Float]) -> Bool {
         let normal = jobs.schedule("normal") { order.lock.withLock { order.names.append("normal") } }
         gate.signal()
         // Not `wait`: a waiting thread would help and could take the background job first.
-        while !(blocker.isComplete && background.isComplete && normal.isComplete) { Thread.sleep(forTimeInterval: 0.001) }
+        let deadline = Date().addingTimeInterval(30)
+        while !(blocker.isComplete && background.isComplete && normal.isComplete) && Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
+        try #require(blocker.isComplete && background.isComplete && normal.isComplete, "jobs didn't finish in 30 s")
         #expect(order.names == ["normal", "background"])
     }
 }

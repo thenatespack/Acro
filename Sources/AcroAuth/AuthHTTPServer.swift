@@ -53,15 +53,18 @@ public final class AuthHTTPServer: @unchecked Sendable {
     public let options: AuthHTTPServerOptions
     private let group: MultiThreadedEventLoopGroup
     private var channel: Channel?
-    private let workers: DispatchQueue
-    private let workerSlots: DispatchSemaphore
+    /// Runs requests, at most `options.workers` at once. An OperationQueue rather than a
+    /// concurrent queue plus a semaphore: requests waiting their turn hold no thread (a burst
+    /// of blocked GCD workers could exhaust the process's thread pool).
+    private let workers: OperationQueue
 
     public init(service: AccountService, options: AuthHTTPServerOptions) {
         self.service = service
         self.options = options
         group = MultiThreadedEventLoopGroup(numberOfThreads: 2)
-        workers = DispatchQueue(label: "acro.auth.workers", attributes: .concurrent)
-        workerSlots = DispatchSemaphore(value: max(1, options.workers))
+        workers = OperationQueue()
+        workers.name = "acro.auth.workers"
+        workers.maxConcurrentOperationCount = max(1, options.workers)
     }
 
     /// The bound port (after `start`; useful with port 0).
@@ -144,9 +147,7 @@ public final class AuthHTTPServer: @unchecked Sendable {
     }
 
     func handle(_ request: Request, on eventLoop: EventLoop, reply: @escaping @Sendable (Response) -> Void) {
-        workers.async { [self] in
-            workerSlots.wait()
-            defer { workerSlots.signal() }
+        workers.addOperation { [self] in
             let response: Response
             let started = Date().timeIntervalSince1970
             do {

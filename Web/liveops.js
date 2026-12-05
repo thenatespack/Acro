@@ -61,15 +61,15 @@ export function startLiveOps({ query, app = document.title || "web", version = "
   if (Number.isFinite(crashTest)) setTimeout(() => { throw new Error("acro crash test (?crashtest)"); }, crashTest * 1000);
 
   // Telemetry: consent first.
-  const choice = query.get("telemetry");
-  if (choice === "on" || choice === "off") setTelemetry(choice === "on");
   let queue = [];
   let installID = storage("acro.telemetry.install");
+  let telemetryStarted = false;
 
   function setTelemetry(on) {
     storage("acro.telemetry", on ? "on" : "off");
     if (!on) storage("acro.telemetry.install", null);
     state.telemetry = on && !!base;
+    if (state.telemetry) startTelemetry();
   }
 
   function record(name, value, data) {
@@ -86,8 +86,11 @@ export function startLiveOps({ query, app = document.title || "web", version = "
     post("/v1/telemetry", { installID, sessionID, app, version, platform: "web", events }, keepalive);
   }
 
-  state.telemetry = storage("acro.telemetry") === "on" && !!base;
-  if (state.telemetry) {
+  // The FPS sampler, the 30 s flush and the pagehide flush: started once, when telemetry is
+  // first on (at load, or later from setTelemetry(true)); they do nothing while it is off.
+  function startTelemetry() {
+    if (telemetryStarted) return;
+    telemetryStarted = true;
     record("session.start");
     let frames = 0, since = performance.now();
     const tick = (now) => {
@@ -104,6 +107,10 @@ export function startLiveOps({ query, app = document.title || "web", version = "
     setInterval(() => flush(), 30000);
     addEventListener("pagehide", () => { record("session.end", (performance.now() - started) / 1000); flush(true); });
   }
+
+  const choice = query.get("telemetry");
+  if (choice === "on" || choice === "off") setTelemetry(choice === "on");
+  else if (storage("acro.telemetry") === "on" && base) setTelemetry(true);
 
   const api = { state, reportCrash, record, flush, setTelemetry };
   globalThis.acro = Object.assign(globalThis.acro ?? {}, { liveops: api });
