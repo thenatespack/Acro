@@ -113,17 +113,24 @@ var playtests: [String] = []
 var reportPath: String?
 var mcp = false
 var bot = false
+#if canImport(Darwin) || canImport(Glibc)
 // The dedicated server's options (DedicatedServerOptions); GameRunner logs text unless --log json.
+// Dedicated servers are macOS / Linux only (POSIX sockets).
 var serverOptions = DedicatedServerOptions()
 serverOptions.logFormat = .text
+#endif
 var arguments = Array(CommandLine.arguments.dropFirst())
 #if canImport(EngineDB)
 // PostgreSQL for `--server --database` and `GameRunner db migrate | status`.
 EngineDB.install()
 #endif
 if arguments.first == "db" {
+    #if canImport(Darwin) || canImport(Glibc)
     guard let command = GameplayStores.databaseCommand else { fail("this GameRunner was built without EngineDB: no database commands") }
     exit(command(Array(arguments.dropFirst()), ProcessInfo.processInfo.environment))
+    #else
+    fail("database commands need macOS or Linux")
+    #endif
 }
 #if canImport(Darwin) || canImport(Glibc)
 if arguments.first == "world" {
@@ -182,11 +189,15 @@ while !arguments.isEmpty {
          "--instance-host", "--instance-dedicated", "--instance-port",
          "--relevance", "--relevance-cell", "--gm-port", "--gm-host", "--gm-cert", "--gm-key", "--gm-login", "--gm-allowed-host":
         explicitServerFlags.insert(argument)
+        #if canImport(Darwin) || canImport(Glibc)
         do {
             _ = try serverOptions.apply(flag: argument) { value(argument) }
         } catch {
             fail("\(error)")
         }
+        #else
+        fail("\(argument) is a dedicated server option: servers need macOS or Linux")
+        #endif
     case "--connect":
         let address = value("--connect")
         guard let parsed = NetServerAddress(address) else { fail("--connect needs host:port (UDP), ws:// or wss://host:port (WebSocket) or https://host:port (WebTransport), not '\(address)'") }
