@@ -211,6 +211,8 @@ swift run -c release Demo
 
 The engine links `zlib.lib`. vcpkg's zlib installs it as `z.lib` (1.3.2 to 1.3.x) or `libz.lib` (1.4 and later), so copy that file to `%ZLIB_DIR%\lib\zlib.lib` if it's missing.
 
+On Windows each engine module is a DLL of its own (`EngineCore.dll`, `EngineScene.dll`, ...), because one Windows image can export at most 65,535 symbols and the engine has more. The executables load them from their own folder, and game modules link against their import libraries (`EngineCore.lib`, ...) next to `Editor.lib`. That is why `Sources/Engine*/Package.swift`, `Sources/Package.swift`, and `Windows/Package.swift` exist: on Windows each module is a package of its own. Other platforms ignore those files. See "Engine DLLs on Windows" in `Package.swift`.
+
 ### Using Acro as a package dependency
 
 The package exports the `Engine` and `EngineMCP` libraries. Add Acro with SwiftPM, then `import Engine` in a target that depends on the `Engine` product. On Windows the package currently needs unsafe compiler and linker flags, which limits its use as a dependency there.

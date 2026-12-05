@@ -21,7 +21,8 @@ import EngineUI
 //                                  /Resources/<Name>.pack              the cooked assets
 //                                  /Resources/Acro_EngineCore.bundle   shaders, fonts
 // Linux   <out>/<Name>/<Name>, <Name>.pack, Acro_EngineCore.bundle/ (or .resources/), lib/libglfw.so.3, run.sh
-// Windows <out>/<Name>/<Name>.exe, <Name>.pack, Acro_EngineCore.resources/, Engine.dll, the Swift runtime and zlib DLLs
+// Windows <out>/<Name>/<Name>.exe, <Name>.pack, EngineCore_EngineCore.resources/, Engine.dll and the engine module DLLs
+//         (EngineCore.dll ...), the Swift runtime and zlib DLLs
 // Web     <out>/<Name>/index.html, loader.js, app/, vendor/, engine/, game.pack, player.json, README.txt
 //         (a static site: GameExporterWeb.swift)
 // ```
@@ -768,8 +769,8 @@ public struct GameExporter: Sendable {
     }
 
     /// The DLLs a Windows export carries next to its .exe, as `Scripts/package-release.ps1` does
-    /// for the editor: every DLL in the build's products folder (`Engine.dll`: on Windows Engine
-    /// is a .dynamic product, see Package.swift), every DLL in the Swift runtime's folder (the one
+    /// for the editor: every DLL in the build's products folder (`Engine.dll` and the engine module DLLs: on Windows each engine module
+    /// is a DLL, see Package.swift "Engine DLLs on Windows"), every DLL in the Swift runtime's folder (the one
     /// on `Path` holding `swiftCore.dll`: the standard library, Foundation, ICU…), and zlib's
     /// (`$ZLIB_DIR\bin\z*.dll` and `libz*.dll`, else `zlib1.dll`, `z.dll` or `libz.dll` on `Path`; vcpkg's
     /// zlib 1.4 builds `libz.dll`). The Vulkan loader comes

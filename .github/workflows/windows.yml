@@ -91,8 +91,8 @@ jobs:
             .build
             !.build/debug
             !.build/release
-          key: windows-swift6.4-debug-${{ hashFiles('Package.swift') }}-${{ github.sha }}
-          restore-keys: windows-swift6.4-debug-${{ hashFiles('Package.swift') }}-
+          key: windows-swift6.4-debug-${{ hashFiles('Package.swift', 'Sources/Package.swift', 'Sources/*/Package.swift', 'Windows/Package.swift') }}-${{ github.sha }}
+          restore-keys: windows-swift6.4-debug-${{ hashFiles('Package.swift', 'Sources/Package.swift', 'Sources/*/Package.swift', 'Windows/Package.swift') }}-
 
       - name: Build
         shell: cmd
@@ -111,6 +111,20 @@ jobs:
             !.build/debug
             !.build/release
           key: ${{ steps.build-cache.outputs.cache-primary-key }}
+
+      # A PE image exports at most 65,535 symbols, which is why each engine module is a DLL of its
+      # own (Package.swift, "Engine DLLs on Windows"). Lists each image's count and warns well
+      # before one gets near the limit (time to split that module).
+      - name: Exported symbols per image
+        shell: pwsh
+        run: |
+          $bin = (swift build --show-bin-path).Trim()
+          $images = Get-ChildItem $bin -File | Where-Object { $_.Name -match '^(Engine\w*\.dll|Editor\.exe|GameRunner\.exe|Demo\.exe)$' }
+          foreach ($image in $images) {
+            $count = (llvm-readobj --coff-exports $image.FullName | Select-String -Pattern '^\s*Name: ').Count
+            "{0,-22} {1,6}" -f $image.Name, $count
+            if ($count -gt 48000) { "::warning::$($image.Name) exports $count symbols (the limit is 65,535)" }
+          }
 
       # Network transports over Winsock (docs/Networking.md, "Transports"): a server on UDP and
       # WebSocket and four clients (UDP and WebSocket, IPv4 and IPv6 loopback) in one process, each
