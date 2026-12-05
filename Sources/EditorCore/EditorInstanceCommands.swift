@@ -60,11 +60,16 @@ extension EditorSession {
 /// GET `path` of a world service (`url`: http://host:port).
 private func worldServiceGet(_ url: String, _ path: String, _ title: String) throws -> Data {
     guard let base = URL(string: url), let host = base.host else { throw CommandError.failed("\(title): bad world service URL \(url)") }
+    #if canImport(Darwin) || canImport(Glibc)
     guard let answer = ServerHealthEndpoint.get(host: host == "localhost" ? "127.0.0.1" : host, port: UInt16(base.port ?? 80), path: path, timeout: 3) else {
         throw CommandError.failed("\(title): no answer from \(url)\(path)")
     }
     guard answer.status == 200 else { throw CommandError.failed("\(title): \(url)\(path) answered \(answer.status): \(answer.body)") }
     return Data(answer.body.utf8)
+    #else
+    _ = (host, path)
+    throw CommandError.failed("\(title): world service requests need macOS or Linux")
+    #endif
 }
 
 // MARK: Scene
