@@ -4,8 +4,9 @@
 #   Scripts\package-release.ps1 [-OutDir Build\release] [-Msi]
 #
 # Needs VULKAN_SDK, GLFW_DIR and ZLIB_DIR set as for any Windows build (see README). Writes
-# <OutDir>\Acro-<version>-windows-x64.zip containing Editor.exe, its import library Editor.lib
-# (game modules link against it), the engine's resource folder, and the Swift runtime DLLs and
+# <OutDir>\Acro-<version>-windows-x64.zip containing Editor.exe, the engine module DLLs, their
+# import libraries Editor.lib, EngineCore.lib ... (game modules link against them), the engine's
+# resource folder, and the Swift runtime DLLs and
 # zlib1.dll it needs next to it. vulkan-1.dll comes with the GPU driver; GLFW is linked statically.
 # -Msi also writes <OutDir>\Acro-<version>-windows-x64.msi, an installer of the same files with
 # Start Menu and desktop shortcuts (Windows\Installer\Acro.wxs; needs the WiX v5 `wix` tool:
@@ -40,13 +41,25 @@ foreach ($product in $Products) {
     if (-not (Test-Path $importLibrary)) { throw "$product.lib is missing: Engine must be a .dynamic product on Windows (Package.swift)" }
     Copy-Item $importLibrary $Stage
 }
-# Resource bundles (shaders, fonts). SwiftPM names them Acro_<Target>.bundle on Windows and
-# Acro_<Target>.resources on Linux; Bundle.module looks for them next to the exe and traps if
-# EngineCore's (the engine's shaders and fonts) is missing, so the editor would exit at once.
-Get-ChildItem $Bin -Directory | Where-Object { $_.Name -match '^Acro_(.+)\.(bundle|resources)$' -and $Matches[1] -ne 'Demo' } |
+# The engine modules' DLLs, which the editor loads, and their import libraries, which game modules
+# link against (Package.swift, "Engine DLLs on Windows"). Not Engine.dll: the editor has Engine in it.
+$EngineModules = @('EngineCore', 'EngineScene', 'EngineGraphics', 'EngineBackends', 'EngineText', 'EnginePhysics', 'EngineAudio',
+                   'EngineAssets', 'EngineMeshBuild', 'EngineNet', 'EngineUI', 'EngineRendering')
+foreach ($module in $EngineModules) {
+    foreach ($ext in 'dll', 'lib') {
+        $file = Join-Path $Bin "$module.$ext"
+        if (-not (Test-Path $file)) { throw "$module.$ext is missing from $Bin" }
+        Copy-Item $file $Stage
+    }
+}
+# Resource bundles (shaders, fonts), named <Package>_<Target>.bundle (or .resources): Acro_ for
+# the root package's targets, EngineCore_EngineCore for the engine's shaders and fonts (EngineCore
+# is a package of its own on Windows). Bundle.module looks for them next to the exe and traps if
+# EngineCore's is missing, so the editor would exit at once.
+Get-ChildItem $Bin -Directory | Where-Object { $_.Name -match '^(Acro|Engine\w*)_(\w+)\.(bundle|resources)$' -and $Matches[2] -ne 'Demo' } |
     ForEach-Object { Copy-Item $_.FullName $Stage -Recurse }
-if (-not (Get-ChildItem $Stage -Directory | Where-Object Name -match '^Acro_EngineCore\.(bundle|resources)$')) {
-    throw "The engine's resource bundle (Acro_EngineCore.bundle) is missing from $Bin"
+if (-not (Get-ChildItem $Stage -Directory | Where-Object Name -match '^EngineCore_EngineCore\.(bundle|resources)$')) {
+    throw "The engine's resource bundle (EngineCore_EngineCore.bundle) is missing from $Bin"
 }
 Copy-Item README.md, LICENSE, CHANGELOG.md $Stage
 
